@@ -32,7 +32,7 @@ $BootstrapPy = Join-Path $LocalScriptsDir "worker_bootstrap.py"
 $EmbedPptPy = Join-Path $LocalRoot "postprocess\embed_ppt.py"
 
 if ($RawArgs.Count -eq 0) {
-    Write-Output "Usage: invoke_local.ps1 <doctor|switch-origin|init-preset|inspect|validate|run|run-batch|run-parallel|plot-and-embed|audit-pdf|embed-ppt> [args...]"
+    Write-Output "Usage: invoke_local.ps1 <doctor|switch-origin|recommend-style|audit-palette|init-preset|inspect|validate|run|run-batch|run-parallel|plot-and-embed|audit-pdf|embed-ppt> [args...]"
     exit 0
 }
 
@@ -78,6 +78,16 @@ for ($i = 0; $i -lt $Rest.Count; $i++) {
 }
 
 $PassArray = @($PassThrough.ToArray())
+
+if ($SubCmd -eq "recommend-style") {
+    & $Py -B $GuardPy recommend-style @PassArray
+    exit $LASTEXITCODE
+}
+
+if ($SubCmd -eq "audit-palette") {
+    & $Py -B $GuardPy audit-palette @PassArray
+    exit $LASTEXITCODE
+}
 
 if ($SubCmd -eq "init-preset") {
     & $Py -B $GuardPy init-preset @PassArray

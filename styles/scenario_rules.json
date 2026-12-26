@@ -1,0 +1,175 @@
+{
+  "_meta": {
+    "description": "Data-scenario to theme, color palette, and visual-encoding decision rules synthesized from Nature Methods (Okabe-Ito/Bang Wong), Fabio Crameri Scientific Colour Maps, SciencePlots (Paul Tol), ggsci, and scientific-ppt-illustration semantic palette discipline.",
+    "version": "1.0.0"
+  },
+  "scenarios": {
+    "truth_vs_models": {
+      "label_zh": "真值/实验对照 + 多模型曲线（如 DFT vs DPA-3 / MACE / NEP4）",
+      "data_type": "truth_models",
+      "when_to_use": "1 条实验或 DFT 基准真值 + 2~5 条机器学习势/仿真模型曲线，如 NEB 势垒、RDF g(r)、DOS、学习曲线。",
+      "recommended_theme": "dft_mlip_nature",
+      "recommended_palette": "dft_mlip_semantic",
+      "fallback_palettes": ["nature_jewel_crisp", "okabe_ito", "paul_tol_bright"],
+      "recommended_templates": ["tpl_neb_barrier", "tpl_line_band", "tpl_md_rdf", "tpl_mlip_learning_curve", "tpl_dft_dos"],
+      "max_recommended_series": 5,
+      "encoding_rules": {
+        "truth_series": "固定纯黑 #000000 + 空心大圆圈 ○（不参与彩色竞争，视觉锚点清晰）",
+        "model_series": "高饱和粗实线（期刊 1.6~2.0 pt，PPT/组合图 3.0~3.5 pt）+ 差异化实心标记",
+        "redundant_markers": ["circle_open (Truth)", "square_solid", "triangle_solid", "diamond_solid", "star_solid"],
+        "redundant_lines": ["none/solid (Truth)", "solid", "solid", "dash", "dot"]
+      },
+      "anti_patterns": [
+        "不要把真值画成彩色细线，否则会和模型曲线打架",
+        "同页多子图（正文 Fig 1~6 + SI）必须锁定同一实体到同一颜色，严禁按列顺序漂移"
+      ]
+    },
+    "categorical_benchmark": {
+      "label_zh": "无序多类别公平对比（模型横向评测、材料/构型分组统计）",
+      "data_type": "categorical",
+      "when_to_use": "3~6 个无先后顺序的独立模型、材料体系或实验组横向对比（盒须+散点、哑铃差值、森林图、小提琴图）。",
+      "recommended_theme": "nature_jewel_crisp",
+      "recommended_palette": "nature_jewel_crisp",
+      "fallback_palettes": ["okabe_ito", "paul_tol_bright", "paul_tol_muted", "nature_npg", "science_aaas", "ggsci_jama"],
+      "recommended_templates": ["tpl_box_jitter", "tpl_dumbbell_delta", "tpl_forest_ci", "tpl_violin_dist", "tpl_energy_pathway"],
+      "max_recommended_series": 6,
+      "encoding_rules": {
+        "salience": "各分类色相明度与饱和度均衡，避免某一组无故刺眼；超过 6 组时必须拆分子图或改为高亮+灰底",
+        "redundant_markers": ["circle_solid", "square_solid", "triangle_solid", "diamond_solid", "triangle_down", "star_solid"],
+        "redundant_lines": ["solid", "solid", "dash", "dot", "dash_dot", "short_dash"]
+      },
+      "anti_patterns": [
+        "不要用连续渐变色（如 viridis/batlow）表示无序分类，否则会误导读者以为存在大小顺序",
+        "不要同时使用高饱和纯红+纯绿（色盲最易混淆），优先蓝/橙/青绿/紫组合",
+        "类别超过 6 个不要硬塞进同一色板，优先合并基线或分面（small multiples）"
+      ]
+    },
+    "hero_vs_baselines": {
+      "label_zh": "主角高亮 + 消融/基线对比（Our Method vs Baselines）",
+      "data_type": "hero",
+      "when_to_use": "强调“我们的方法/最优策略”显著优于 2~5 个基线或消融版本，如误差 CDF、收敛曲线、前后改进哑铃图。",
+      "recommended_theme": "nature_hero_accent",
+      "recommended_palette": "nature_mono_accent",
+      "fallback_palettes": ["ggsci_jco", "semi_iedm_vlsi_bench"],
+      "recommended_templates": ["tpl_mlip_error_cdf", "tpl_dumbbell_delta", "tpl_line_band", "tpl_mlip_learning_curve"],
+      "max_recommended_series": 6,
+      "encoding_rules": {
+        "hero_series": "高饱和朱红 #D94E34（或钴蓝）+ 最粗实线 + 实心大符号，置于最顶层",
+        "baseline_series": "低饱和冷灰蓝 #64748B / #94A3B8 + 稍细虚线/点划线（即使黑白打印也能一眼分主次）",
+        "control_series": "低彩度中性灰 + 虚线，清晰区分对照组与主样本"
+      },
+      "anti_patterns": [
+        "不要给 5 条基线全上高饱和彩虹色，会稀释主角焦点",
+        "不要用纯浅灰（对比度 < 3:1）导致白底投影看不清，基线灰度最浅不浅于 #868686"
+      ]
+    },
+    "sequential_sweep": {
+      "label_zh": "有序连续参数扫描（温度/偏压/浓度/迭代步单调变化）",
+      "data_type": "sequential",
+      "when_to_use": "曲线或色阶对应单一有序物理量（如 300→1200 K 温度、V_gs 偏压、掺杂浓度、氧空位浓度梯度）。",
+      "recommended_theme": "crameri_batlow",
+      "recommended_palette": "crameri_batlow",
+      "fallback_palettes": ["sweep_green_teal", "device_family_green"],
+      "recommended_templates": ["tpl_line_band", "tpl_ridge_spectra", "tpl_arrhenius_fit", "tpl_dft_defect_formation"],
+      "max_recommended_series": 7,
+      "encoding_rules": {
+        "lightness_monotonicity": "严格按亮度由浅到深（或冷到暖）单调递进，黑白打印下仍保持清晰顺序",
+        "sweep_annotation": "3 条以上扫描曲线建议加单向箭头标注扫描方向（如 T: 300 → 1200 K），比纯图例更直观"
+      },
+      "anti_patterns": [
+        "严禁使用 Jet / Rainbow / Turbo 彩虹色表（存在伪边界、非线性感知畸变且对色盲极不友好）",
+        "最浅色阶在白底上对比度不足时（如淡黄），必须加细深色描边或截断色表最浅 10%"
+      ]
+    },
+    "diverging_signed": {
+      "label_zh": "有正负零点的发散数据（误差矩阵、相关性、电荷差分）",
+      "data_type": "diverging",
+      "when_to_use": "存在明确零点或中性基准的双向数据：ML−DFT 符号误差热图、ΔE 差值、相关系数 [-1, +1]、自旋上下差。",
+      "recommended_theme": "nature_jewel_crisp",
+      "recommended_palette": "crameri_vik",
+      "fallback_palettes": ["nature_materials_soft"],
+      "recommended_templates": ["tpl_heatmap", "tpl_dumbbell_delta", "tpl_forest_ci"],
+      "max_recommended_series": 2,
+      "encoding_rules": {
+        "zero_center": "零点/中心值必须锚定在纯白或极浅中性色，正负两翼使用对称亮度衰减的蓝-红（Vik/RdBu）",
+        "shared_scale": "多张热图并排对比时，必须强制锁定相同的 (vmin, vmax, center, unit) 色标范围",
+        "colorbar_label": "使用简短物理量+单位（如 Error (eV)），并确保与色条刻度数字留足间距无擦碰"
+      },
+      "anti_patterns": [
+        "严禁使用红-绿发散色表（红绿色盲无法区分正负）",
+        "零点不对称时不要直接套默认自动色标，必须显式设定 center=0 或对称 [-M, +M]"
+      ]
+    },
+    "dual_y_coupled": {
+      "label_zh": "双 Y 轴耦合曲线（如 Id-Vg 与 gm、能量与力收敛）",
+      "data_type": "dual_y",
+      "when_to_use": "同一横轴下需要同时展示两个不同量纲或量级的耦合观测量。",
+      "recommended_theme": "dft_mlip_nature",
+      "recommended_palette": "ted_crimson_violet",
+      "fallback_palettes": ["nelec_olive_teal", "okabe_ito"],
+      "recommended_templates": ["tpl_dual_y"],
+      "max_recommended_series": 2,
+      "encoding_rules": {
+        "axis_color_binding": "左 Y 轴曲线、刻度、轴标题统一用色 1（如绯红 #B22234 或深青 #008B8B），右 Y 轴统一用色 2（如靛紫 #5A21B5 或橄榄绿 #6B9E1F）",
+        "curve_limit": "双 Y 图原则上不超过 2~3 条主曲线，避免左右归属混淆"
+      },
+      "anti_patterns": [
+        "不要把左/右 Y 轴都保持纯黑而让读者去猜哪条线对应哪边坐标轴",
+        "不要在双 Y 图中叠加超过 4 条曲线，超过时改为上下共享 X 轴的双面板（1x2 堆叠）"
+      ]
+    },
+    "grayscale_print": {
+      "label_zh": "黑白印刷/IEEE 期刊严格色盲与灰度安全场景",
+      "data_type": "grayscale",
+      "when_to_use": "IEEE Transactions / IEDM / 学位论文黑白打印，或审稿要求严苛的色盲/灰度双安全图表。",
+      "recommended_theme": "ieee_bw_safe",
+      "recommended_palette": "ieee_bw_safe",
+      "fallback_palettes": ["okabe_ito", "crameri_batlow", "paul_tol_bright"],
+      "recommended_templates": ["tpl_line_band", "tpl_parity_scatter", "tpl_mlip_learning_curve", "tpl_arrhenius_fit"],
+      "max_recommended_series": 5,
+      "encoding_rules": {
+        "luminance_order": "颜色按灰度亮度阶梯排列（黑 #111111 -> 深蓝 #0072B2 -> 朱橙 #D55E00 -> 翠绿 #009E73 -> 中灰 #7F7F7F）",
+        "mandatory_redundancy": "每条曲线必须同时具备不同线型（solid / dash / dot / dash-dot）与不同标记形状（圆/方/三角/菱形）"
+      },
+      "anti_patterns": [
+        "不要只靠颜色区分系列，必须叠加线型与符号冗余编码",
+        "不要使用亮度接近的深红+深蓝+深绿组合（转灰度后全部变成同一种深灰）"
+      ]
+    },
+    "physics_serif": {
+      "label_zh": "物理/化学传统衬线顶刊（APS PRL / PRB / JACS / Angew）",
+      "data_type": "physics_serif",
+      "when_to_use": "投稿 Physical Review Letters/B、JACS、Angewandte Chemie 等偏爱全衬线体 + 严谨四边框风格。",
+      "recommended_theme": "aps_prl_serif",
+      "recommended_palette": "aps_prl_classic",
+      "fallback_palettes": ["nature_jewel_crisp", "acs_classic", "okabe_ito"],
+      "recommended_templates": ["tpl_dft_dos", "tpl_dft_defect_formation", "tpl_neb_barrier", "tpl_arrhenius_fit"],
+      "max_recommended_series": 5,
+      "encoding_rules": {
+        "typography": "全图统一 Times New Roman 衬线体，物理变量斜体、单位正体、四面纯黑封闭框 + 向内主次刻度",
+        "palette_tone": "克制沉稳的普鲁士蓝/砖红/森林绿/梅紫，避免荧光亮色"
+      },
+      "anti_patterns": [
+        "不要在同一张组合图里混用 Arial 无衬线体与 Times New Roman 衬线体",
+        "不要开启浅灰背景网格线"
+      ]
+    }
+  },
+  "journal_layout_specs": {
+    "nature": {"single_mm": 89.0, "double_mm": 183.0, "tag_style": "nature", "font": "Arial", "min_pt": 7.0, "dpi": 300},
+    "science": {"single_mm": 55.0, "double_mm": 184.0, "tag_style": "science", "font": "Arial", "min_pt": 7.0, "dpi": 300},
+    "cell": {"single_mm": 85.0, "double_mm": 174.0, "tag_style": "science", "font": "Arial", "min_pt": 7.0, "dpi": 300},
+    "acs": {"single_mm": 82.55, "double_mm": 178.0, "tag_style": "paren", "font": "Arial", "min_pt": 7.0, "dpi": 600},
+    "wiley": {"single_mm": 85.0, "double_mm": 178.0, "tag_style": "nature", "font": "Arial", "min_pt": 8.0, "dpi": 600},
+    "aps": {"single_mm": 86.0, "double_mm": 178.0, "tag_style": "paren", "font": "Times New Roman", "min_pt": 7.0, "dpi": 600},
+    "ieee": {"single_mm": 88.9, "double_mm": 181.0, "tag_style": "paren", "font": "Arial", "min_pt": 7.0, "dpi": 600}
+  },
+  "entity_color_lock_defaults": {
+    "DFT": {"color": "#000000", "marker": "circle_open", "line": "none", "role": "truth"},
+    "Exp": {"color": "#000000", "marker": "circle_open", "line": "none", "role": "truth"},
+    "DPA-3": {"color": "#008B8B", "marker": "square_solid", "line": "solid", "role": "model"},
+    "MACE": {"color": "#6B9E1F", "marker": "triangle_solid", "line": "solid", "role": "model"},
+    "NEP4": {"color": "#D64045", "marker": "diamond_solid", "line": "solid", "role": "model"},
+    "Control": {"color": "#64748B", "marker": "circle_solid", "line": "dash", "role": "control"}
+  }
+}

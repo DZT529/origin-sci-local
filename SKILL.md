@@ -66,13 +66,38 @@ pwsh -NoProfile -File $local plot-and-embed .\fig1.json .\fig2.json .\fig3.json 
 - **双版本 Origin（2025 / 2026）与窗口上限**：Windows COM（`Origin.Application`）同一时刻只绑定一个注册版本。运行 `switch-origin` 可立即查看本机已安装的 Origin 2025/2026 路径与当前 COM 绑定，并给出管理员一键切换命令（`/regserver`），方便在学习版（12 窗口上限）与完整版之间切换。
 - **`.opju` 数据表与标题自动补全**（`scripts\opju_polish.py`）：在 `op.save()` 前自动清理空默认 `Book1`（单图仅占 2 个窗口：1 个数据工作簿 + 1 个图窗，兼容学习版 12 窗口上限）；为数据表自动补全 X/Y 分离的 `Units` 与 `Comments`；在图顶居中补加原生 `GraphTitle`（按页面百分比坐标精确定位，通过 `rendered_audit` 100/100 校验）；并执行 `win -s T` 平铺，双击打开 `.opju` 时同时看到数据表和图。
 
-## 精选零网格高对比出版级主题库（`styles\themes.json`）
+## 精选零网格高对比出版级主题库与数据场景配色决策（`styles\themes.json` & `styles\scenario_rules.json`）
 - **全局默认主题：`dft_mlip_nature`**（未传 `--theme` 时所有模板统一套用，确保同页 PPT / 多面板风格完全一致；传入不存在的 `--theme` 返回 `UNKNOWN_THEME`）。
-- **统一视觉规范**：100% 纯白底 **零背景网格**、纯黑封闭四边框 + 向内刻度、粗体 Arial、无框图例、**黑色大空心圆 `○` 标 DFT/实验真值 + 3.0 pt（PPT）/ 1.6 pt（期刊）平滑粗实线画模型曲线**。
-- **7 套精选零网格主题**：
-  - **DFT / MLIP 核心（3 套）**：`dft_mlip_nature`（默认：`#000000` 空心圆真值 + `#008B8B` 深青 / `#6B9E1F` 橄榄绿 / `#D64045` 珊瑚红）、`nature_jewel_crisp`（高明度钴蓝/朱红/翠绿/琥珀）、`nature_hero_accent`（朱红主曲线高亮 + 灰蓝基线）。
-  - **连续/多曲线扫描（2 套）**：`sweep_green_teal`（绿-青顺滑渐变，适合 $V_\text{gs}$/温度/浓度扫描）、`crameri_batlow`（感知均匀/黑白打印与色盲安全）。
-  - **专项顶刊（2 套）**：`aps_prl_serif`（无网格全 Times New Roman 衬线体）、`semi_iedm_vlsi_bench`（无网格 IEEE IEDM/VLSI 深蓝/绯红高对比风，统一 57% PPT 大绘图区）。
+- **统一视觉规范**：100% 纯白底 **零背景网格**、纯黑封闭四边框 + 向内刻度、粗体 Arial、无框图例、**黑色大空心圆 `○` 标 DFT/实验真值 + 3.0~3.5 pt（PPT/组合图）/ 1.6 pt（期刊）平滑粗实线画模型曲线**。
+- **9 套精选零网格主题**：
+  - **DFT / MLIP 与无序分类核心（4 套）**：`dft_mlip_nature`（默认）、`nature_jewel_crisp`（高饱和钴蓝/朱红/翠绿/琥珀）、`nature_hero_accent`（朱红主角高亮 + 灰蓝基线）、`okabe_ito_cvd`（*Nature Methods* 推荐通用色盲安全色板）。
+  - **连续/多曲线扫描（2 套）**：`sweep_green_teal`（绿-青顺滑渐变）、`crameri_batlow`（Fabio Crameri 感知均匀、色盲与黑白打印双安全）。
+  - **专项顶刊与黑白安全（3 套）**：`aps_prl_serif`（无网格全 Times New Roman 衬线体）、`semi_iedm_vlsi_bench`（IEEE IEDM/VLSI 深蓝/绯红高对比）、`ieee_bw_safe`（亮度阶梯排序 + 强制线型/符号冗余编码）。
+- **不同数据场景 → 主题与配色速查决策表**（吸收 *Nature Methods* Okabe-Ito、Fabio Crameri *Scientific Colour Maps*、`SciencePlots` Paul Tol、`ggsci` 与 `scientific-ppt-illustration` 语义色板纪律）：
+  | 数据场景 | 推荐主题 (`--theme`) | 推荐色板 (`--palette`) | 推荐图型与编码铁律 | 避坑红线 |
+  | :--- | :--- | :--- | :--- | :--- |
+  | **真值 + 多模型曲线**（DFT vs MLIP） | `dft_mlip_nature` | `dft_mlip_semantic` | `tpl_neb_barrier` / `tpl_line_band` / `tpl_md_rdf`；真值固定纯黑空心圆 `○`，模型用粗实线 | 严禁把真值画成彩色细线；正文 Fig 1~6 + SI 锁定同一实体颜色 |
+  | **无序多类别对比**（3~6 组模型/材料） | `nature_jewel_crisp` / `okabe_ito_cvd` | `nature_jewel_crisp` / `okabe_ito` / `paul_tol_bright` | `tpl_box_jitter` / `tpl_dumbbell_delta` / `tpl_forest_ci`；各组明度均衡 | 严禁用连续渐变色画无序分类；严禁纯红+纯绿；>6 组拆分子图 |
+  | **主角高亮 + 基线/消融**（Ours vs Baselines） | `nature_hero_accent` | `nature_mono_accent` | `tpl_mlip_error_cdf` / `tpl_dumbbell_delta`；主角朱红粗实线置顶，基线冷灰蓝虚线 | 不要给 5 条基线全上高饱和彩虹色；基线灰度不浅于 `#868686` |
+  | **有序连续参数扫描**（温度/偏压/浓度） | `crameri_batlow` / `sweep_green_teal` | `crameri_batlow` / `sweep_green_teal` | `tpl_line_band` / `tpl_ridge_spectra`；亮度单调递进 + 扫描方向箭头 | 严禁使用 `jet` / `rainbow` / `turbo` 伪彩彩虹色表 |
+  | **有正负零点的发散数据**（误差矩阵/相关性） | `nature_jewel_crisp` | `crameri_vik` | `tpl_heatmap` / `tpl_dumbbell_delta`；零点锚定纯白，蓝-红对称衰减，同组锁定 `(vmin, vmax, center)` | 严禁红-绿发散色表；严禁非对称零点直接套自动色标 |
+  | **双 Y 轴耦合曲线**（$I_d$-$V_g$ & $g_m$） | `dft_mlip_nature` | `ted_crimson_violet` / `nelec_olive_teal` | `tpl_dual_y`；左/右轴刻度、标题、曲线颜色一一绑定 | 严禁双轴全黑让读者猜归属；超过 3~4 条线改上下共享 X 轴面板 |
+  | **黑白打印 / IEEE / 严苛色盲安全** | `ieee_bw_safe` | `ieee_bw_safe` / `okabe_ito` | 亮度阶梯排序 + 每条曲线强制不同线型（solid/dash/dot）与符号形状 | 严禁只靠颜色区分系列，或选灰度亮度接近的深红+深蓝+深绿 |
+  | **物理/化学衬线顶刊**（PRL / PRB / JACS） | `aps_prl_serif` | `aps_prl_classic` / `acs_classic` | 全图 Times New Roman，四面纯黑封闭框 + 向内主次刻度 | 严禁同图混用 Arial 与 Times New Roman |
+- **一键场景推荐与定量色盲/灰度体检命令**（纯 Python，基于 WCAG 2.1 对比度 + OKLab 灰度亮度差 + Machado 2009 红/绿色盲模拟）：
+```powershell
+# 查看全部 8 大数据场景与期刊版面规格
+pwsh -NoProfile -File $local recommend-style --list
+
+# 按数据特征自动推荐主题、色板、图型与 init-preset 命令
+pwsh -NoProfile -File $local recommend-style --data-type truth_models --n-series 4 --journal nature --target journal
+pwsh -NoProfile -File $local recommend-style --data-type diverging --n-series 2 --journal science
+pwsh -NoProfile -File $local recommend-style --has-hero --n-series 5 --grayscale-safe
+
+# 对任意内置或自定义色板做白底对比度 / 灰度 / 色盲可分性定量体检
+pwsh -NoProfile -File $local audit-palette --palette nature_jewel_crisp --n-series 5
+pwsh -NoProfile -File $local audit-palette --colors "#000000" "#1F6F9F" "#D94E34" "#1B9E77"
+```
 
 - **Nature / Science 多图组合大图规范（`postprocess\compose_journal_figure.py` 与 `embed_ppt.py --tag-style`）**：
   - 期刊投稿组合大图使用 `postprocess\compose_journal_figure.py`（默认 183mm 双栏、300 DPI、同步导出 PNG + 物理尺寸 PDF），自动裁切多余外白边、按行底边对齐坐标框、控制 4.5–5.0 mm 紧凑栏/行间距，并以齐左粗体小写 **`a b c d`**（`--tag-style nature`，或 `science` 大写 `A B C D` / `paren` `(a)`）标号。

@@ -1260,6 +1260,23 @@ def main() -> int:
     p_clean = sub.add_parser("cleanup-pids")
     p_clean.add_argument("--before", default="")
 
+    p_rec = sub.add_parser("recommend-style")
+    p_rec.add_argument("--scenario", default=None)
+    p_rec.add_argument("--data-type", default=None)
+    p_rec.add_argument("--n-series", type=int, default=4)
+    p_rec.add_argument("--has-truth", action="store_true")
+    p_rec.add_argument("--has-hero", action="store_true")
+    p_rec.add_argument("--journal", default="nature")
+    p_rec.add_argument("--grayscale-safe", action="store_true")
+    p_rec.add_argument("--target", choices=["journal", "ppt"], default="journal")
+    p_rec.add_argument("--list", action="store_true", dest="list_scenarios")
+
+    p_pal = sub.add_parser("audit-palette")
+    p_pal.add_argument("--palette", default=None)
+    p_pal.add_argument("--colors", nargs="+", default=None)
+    p_pal.add_argument("--n-series", type=int, default=None)
+    p_pal.add_argument("--background", default="#FFFFFF")
+
     args = parser.parse_args()
     if args.cmd == "validate":
         res = validate_config(args.config, target=args.target, fix=args.fix, default_journal_spec=args.default_journal_spec)
@@ -1340,6 +1357,42 @@ def main() -> int:
     if args.cmd == "cleanup-pids":
         before = {int(x) for x in args.before.split(",") if x.strip().isdigit()}
         print(json.dumps(cleanup_new_embedding_pids(before), ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "recommend-style":
+        if str(LOCAL_ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
+        import style_advisor  # type: ignore
+        if args.list_scenarios:
+            print(json.dumps(style_advisor.list_scenarios(), ensure_ascii=False, indent=2))
+            return 0
+        res = style_advisor.recommend_style(
+            scenario=args.scenario,
+            data_type=args.data_type,
+            n_series=args.n_series,
+            has_truth=args.has_truth,
+            has_hero=args.has_hero,
+            journal=args.journal,
+            grayscale_safe=args.grayscale_safe,
+            target=args.target,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "audit-palette":
+        if str(LOCAL_ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
+        import style_advisor  # type: ignore
+        cols = list(args.colors or [])
+        if args.palette and not cols:
+            pal_data = _load_json(LOCAL_ROOT / "styles" / "palettes.json").get("palettes") or {}
+            if args.palette not in pal_data:
+                print(json.dumps({"status": "error", "error_code": "UNKNOWN_PALETTE", "available": sorted(pal_data.keys())}, ensure_ascii=False, indent=2))
+                return 2
+            cols = list(pal_data[args.palette].get("colors") or [])
+        if not cols:
+            print(json.dumps({"status": "error", "error_code": "NO_COLORS", "message": "Provide --palette <name> or --colors #HEX ..."}, ensure_ascii=False))
+            return 2
+        res = style_advisor.screen_palette(cols, background=args.background, n_series=args.n_series)
+        print(json.dumps({"status": "ok", **res}, ensure_ascii=False, indent=2))
         return 0
     return 1
 

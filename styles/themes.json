@@ -3,9 +3,9 @@
     "description": "Curated zero-grid, high-contrast publication plotting themes (pure white background, crisp black closed box, inward ticks, open-circle truth + thick solid model curves).",
     "default": "dft_mlip_nature",
     "groups": {
-      "dft_mlip": ["dft_mlip_nature", "nature_jewel_crisp", "nature_hero_accent"],
+      "dft_mlip": ["dft_mlip_nature", "nature_jewel_crisp", "nature_hero_accent", "okabe_ito_cvd"],
       "sequential_sweep": ["sweep_green_teal", "crameri_batlow"],
-      "journal_specialty": ["aps_prl_serif", "semi_iedm_vlsi_bench"]
+      "journal_specialty": ["aps_prl_serif", "semi_iedm_vlsi_bench", "ieee_bw_safe"]
     }
   },
   "themes": {
@@ -30,6 +30,14 @@
       "label": "Hero Accent Focus (Zero grid, pure-black closed box, inward ticks, bold Vermilion hero curve vs restrained slate baselines for ablation/highlight)",
       "style_preset": "style_arial_clean",
       "palette": ["#000000", "#D94E34", "#64748B", "#94A3B8", "#1F6F9F", "#E69F00"],
+      "refined_profile": "device_crisp",
+      "soft_ink": false
+    },
+    "okabe_ito_cvd": {
+      "group": "dft_mlip",
+      "label": "Nature Methods Okabe-Ito Universal CVD-Safe (Zero grid, pure-black closed box, bold Arial, Bang Wong / Okabe-Ito colorblind-safe categorical palette)",
+      "style_preset": "style_arial_clean",
+      "palette": "okabe_ito",
       "refined_profile": "device_crisp",
       "soft_ink": false
     },
@@ -65,6 +73,14 @@
       "palette": ["#000000", "#1B3B6F", "#C82829", "#008B8B", "#D97706", "#6B7280"],
       "refined_profile": "device_crisp",
       "style_architecture": "semi_iedm_vlsi_bench",
+      "soft_ink": false
+    },
+    "ieee_bw_safe": {
+      "group": "journal_specialty",
+      "label": "IEEE Grayscale & Print-Safe (Zero grid, pure-black closed box, bold Arial, luminance-ordered palette + mandatory redundant line/marker styles)",
+      "style_preset": "style_arial_clean",
+      "palette": "ieee_bw_safe",
+      "refined_profile": "science_crisp_box",
       "soft_ink": false
     }
   }
