@@ -225,6 +225,53 @@ def _parse_xlsx(path: Path, sheet: Optional[str] = None) -> Tuple[List[str], Lis
     return headers, rows
 
 
+def _read_text_fallback(path: Path) -> str:
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8-sig", errors="replace")
+
+
+UNIT_CONVERTERS: Dict[str, Tuple[float, str, str]] = {
+    "eV_to_meV": (1000.0, r"\beV\b", "meV"),
+    "meV_to_eV": (0.001, r"\bmeV\b", "eV"),
+    "A_to_nm": (0.1, r"\b(?:A|Å)\b", "nm"),
+    "nm_to_A": (10.0, r"\bnm\b", "Å"),
+}
+
+
+def compute_auto_table_metrics(headers: List[str], rows: List[List[str]]) -> Dict[str, Any]:
+    """Auto-compare reference/truth Y column (DFT/Exp/Truth or Col 2) against all other numeric Y columns."""
+    if len(headers) < 3 or not rows:
+        return {}
+    ref_idx = 1
+    for idx in range(1, len(headers)):
+        hl = headers[idx].strip().lower()
+        if any(tok in hl for tok in ("dft", "exp", "truth", "ref", "aimd")):
+            ref_idx = idx
+            break
+    by_series: Dict[str, Dict[str, float]] = {}
+    for idx in range(1, len(headers)):
+        if idx == ref_idx:
+            continue
+        yt: List[float] = []
+        yp: List[float] = []
+        for r in rows:
+            if ref_idx < len(r) and idx < len(r):
+                a, b = _to_float_clean(r[ref_idx]), _to_float_clean(r[idx])
+                if a is not None and b is not None:
+                    yt.append(a)
+                    yp.append(b)
+        if yt:
+            by_series[headers[idx]] = compute_error_metrics(yt, yp)
+    if not by_series:
+        return {}
+    return {"reference_column": headers[ref_idx], "models": by_series}
+
+
 def ingest_table(
     path: Path,
     *,
@@ -236,16 +283,16 @@ def ingest_table(
     if not path.is_file():
         raise FileNotFoundError(f"Data file not found: {path}")
 
+    full_text = "" if path.suffix.lower() in {".xlsx", ".xls"} else _read_text_fallback(path)
     if format_hint == "auto":
-        head = "" if path.suffix.lower() in {".xlsx", ".xls"} else path.read_text(encoding="utf-8-sig", errors="replace")[:4096]
-        fmt = _detect_format(path, head)
+        fmt = _detect_format(path, full_text[:4096])
     else:
         fmt = format_hint.strip().lower()
 
     if fmt == "xlsx":
         headers, rows = _parse_xlsx(path, sheet=sheet)
     else:
-        lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        lines = full_text.splitlines()
         if fmt == "lammps_log":
             headers, rows = _parse_lammps_log(lines)
         elif fmt == "lammps_rdf":
@@ -256,16 +303,17 @@ def ingest_table(
             headers, rows = _parse_dirty_csv(lines)
 
     converted = False
-    if unit_convert == "eV_to_meV" and len(headers) >= 2:
+    if unit_convert in UNIT_CONVERTERS and len(headers) >= 2:
+        factor, src_pat, dst_unit = UNIT_CONVERTERS[unit_convert]
         new_headers = [headers[0]] + [
-            re.sub(r"\beV\b", "meV", h) for h in headers[1:]
+            re.sub(src_pat, dst_unit, h) for h in headers[1:]
         ]
         new_rows: List[List[str]] = []
         for r in rows:
             nr = [r[0]]
             for cell in r[1:]:
                 fv = _to_float_clean(cell)
-                nr.append(f"{fv * 1000.0:.6g}" if fv is not None else cell)
+                nr.append(f"{fv * factor:.6g}" if fv is not None else cell)
             new_rows.append(nr)
         headers, rows = new_headers, new_rows
         converted = True
@@ -283,12 +331,21 @@ def ingest_table(
 
 
 def main() -> int:
+    if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'reconfigure'): sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser(description="Clean and normalize scientific data (CSV/Excel/VASP NEB/LAMMPS log & RDF).")
     parser.add_argument("input", type=Path)
     parser.add_argument("--out", type=Path, default=None, help="Optional clean CSV output path")
     parser.add_argument("--format", default="auto", choices=["auto", "csv", "xlsx", "vasp_neb", "lammps_log", "lammps_rdf"])
     parser.add_argument("--sheet", default=None)
-    parser.add_argument("--unit-convert", default=None, choices=[None, "eV_to_meV"])
+    parser.add_argument(
+        "--unit-convert",
+        "--convert-unit",
+        dest="unit_convert",
+        default=None,
+        choices=[None, "eV_to_meV", "meV_to_eV", "A_to_nm", "nm_to_A"],
+    )
+    parser.add_argument("--metrics", action="store_true", help="Auto-compute MAE/RMSE/P90/R2 against reference column")
     parser.add_argument("--metrics-cols", nargs=2, default=None, metavar=("TRUE_COL", "PRED_COL"))
     args = parser.parse_args()
 
@@ -312,6 +369,13 @@ def main() -> int:
                 if a is not None and b is not None:
                     yt.append(a); yp.append(b)
             res["metrics"] = compute_error_metrics(yt, yp)
+        else:
+            print(json.dumps({"status": "error", "error_code": "METRICS_COL_NOT_FOUND", "requested": [tc, pc], "available": hdr}, ensure_ascii=False, indent=2))
+            return 10
+    elif args.metrics:
+        auto_m = compute_auto_table_metrics(res["headers"], res["rows"])
+        if auto_m:
+            res["metrics"] = auto_m
 
     summary = {k: v for k, v in res.items() if k != "rows"}
     print(json.dumps(summary, ensure_ascii=False, indent=2))

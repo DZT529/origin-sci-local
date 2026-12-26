@@ -220,6 +220,64 @@ def _load_previous_manifest(manifest_dir: Path, explicit_manifest: Optional[Path
     return {}
 
 
+def _resolve_primary_raster(
+    cfg_path: Path,
+    run_result: Optional[Dict[str, Any]] = None,
+    artifact_paths: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
+    """Deterministically pick the exact exported PNG/TIF for cfg_path even when multiple configs share output_dir."""
+    res = run_result or {}
+    arts = artifact_paths or {}
+    candidates: List[Path] = []
+    for key in ("png", "tif", "tiff"):
+        for p_s in (arts.get(key) or []):
+            if p_s and Path(p_s).is_file():
+                candidates.append(Path(p_s).resolve())
+    for fig in (res.get("figures") or res.get("exports") or []):
+        if isinstance(fig, str) and Path(fig).suffix.lower() in (".png", ".tif", ".tiff") and Path(fig).is_file():
+            candidates.append(Path(fig).resolve())
+        elif isinstance(fig, dict):
+            for k in ("png", "tif", "tiff", "path"):
+                v = fig.get(k)
+                if isinstance(v, str) and Path(v).suffix.lower() in (".png", ".tif", ".tiff") and Path(v).is_file():
+                    candidates.append(Path(v).resolve())
+    opju_s = res.get("opju")
+    preferred_stems: List[str] = []
+    if isinstance(opju_s, str) and opju_s.strip():
+        opju_p = Path(opju_s)
+        preferred_stems.append(opju_p.stem.lower())
+        if not candidates and opju_p.parent.is_dir():
+            for ext in ("*.png", "*.tif", "*.tiff"):
+                for f in sorted(opju_p.parent.glob(ext)):
+                    if "_panel_" not in f.stem and not f.stem.endswith(".tmp"):
+                        candidates.append(f.resolve())
+    if cfg_path.is_file():
+        try:
+            c_obj = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if c_obj.get("title"):
+                preferred_stems.append(str(c_obj["title"]).strip().replace(" ", "_").lower())
+            if not candidates and c_obj.get("output_dir"):
+                od = Path(str(c_obj["output_dir"]))
+                if not od.is_absolute():
+                    od = (cfg_path.parent / od).resolve()
+                if od.is_dir():
+                    for ext in ("*.png", "*.tif", "*.tiff"):
+                        for f in sorted(od.glob(ext)):
+                            if "_panel_" not in f.stem and not f.stem.endswith(".tmp"):
+                                candidates.append(f.resolve())
+        except Exception:
+            pass
+    preferred_stems.append(cfg_path.stem.lower())
+    if not candidates:
+        return None
+    for stem in preferred_stems:
+        for cand in candidates:
+            cs = cand.stem.lower()
+            if cs == stem or stem in cs or cs in stem:
+                return str(cand)
+    return str(candidates[0])
+
+
 def _can_resume_artifact(
     prev_item: Optional[Dict[str, Any]],
     expected_hashes: Dict[str, str],
@@ -710,6 +768,9 @@ def run_parallel(
                     "config": key,
                     "elapsed_s": 0.0,
                     "origin_pid": None,
+                    "primary_raster": _resolve_primary_raster(
+                        cp, prev.get("run_result"), prev.get("artifact_paths")
+                    ),
                     "result": prev.get("run_result") or {},
                 })
                 continue
@@ -756,7 +817,9 @@ def run_parallel(
                     st = "OK" if res.get("ok") else f"FAIL({res.get('error_code', 'ERR')})"
                     sys.stderr.write(f"[origin-batch {idx}/{total_n}] {st} {cp.name} ({res.get('elapsed_s')}s, attempts={attempts}, pid={res.get('origin_pid')})\n")
                     sys.stderr.flush()
-            ordered_results.append({**res, "resumed": False, "attempts": attempts, "config": key})
+            eff_for_raster = exec_path_by_orig.get(key, cp)
+            prim_raster = _resolve_primary_raster(eff_for_raster, res.get("result")) if res.get("ok") else None
+            ordered_results.append({**res, "resumed": False, "attempts": attempts, "config": key, "primary_raster": prim_raster})
     finally:
         if to_execute:
             slot.cleanup(log_stderr=len(ordered_results) != len(resolved) or any(not r.get("ok") for r in ordered_results))
@@ -842,6 +905,8 @@ def run_parallel(
 
 
 def main() -> int:
+    if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'reconfigure'): sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser(description="Run multiple OriginSci configs in one isolated Origin instance.")
     parser.add_argument("configs", nargs="*", type=Path)
     parser.add_argument("--manifest", type=Path, default=None)

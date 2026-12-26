@@ -441,6 +441,8 @@ def _write_msg(payload: Dict[str, Any]) -> None:
 
 
 def main() -> None:
+    if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'reconfigure'): sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     try:
         for line in sys.stdin:
             line = line.strip()

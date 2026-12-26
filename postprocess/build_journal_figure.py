@@ -127,6 +127,8 @@ def build_figure(
 
 
 def main() -> int:
+    if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'reconfigure'): sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser(description="One-command hybrid journal main-figure builder (crystal + Origin OLE -> PPTX + PNG previews).")
     parser.add_argument("--inputs", type=Path, nargs="*", default=[], help="Mix of .vasp/.cif/POSCAR, .png/.tif, and .opju files")
     parser.add_argument("--manifest", type=Path, default=None, help="Read verified PASS .opju paths from run_manifest.json")

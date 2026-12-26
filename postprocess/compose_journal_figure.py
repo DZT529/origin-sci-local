@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -58,22 +59,75 @@ def _trim_whitespace(im: Image.Image, pad_px: int = 8, white_thresh: int = 248) 
     return rgb.crop((x0, y0, x1, y1))
 
 
+EXPECTED_LAYOUT_PANELS: Dict[str, int] = {
+    "1x2": 2,
+    "1x3": 3,
+    "2x2": 4,
+    "2x3": 6,
+    "3x2": 6,
+    "hero_left_1x2": 3,
+    "hero_top_1x2": 3,
+    "hero_top_1x3": 4,
+    "mosaic_2plus3": 5,
+}
+
+
+def _longest_true_span(mask_1d: np.ndarray) -> Optional[Tuple[int, int]]:
+    """Find start & end indices of the longest nearly-contiguous True run (bridging <=3 px gaps)."""
+    idx = np.where(mask_1d)[0]
+    if len(idx) < 8:
+        return None
+    best_s = cur_s = int(idx[0])
+    best_e = prev = int(idx[0])
+    for v in idx[1:]:
+        iv = int(v)
+        if iv - prev <= 4:
+            prev = iv
+        else:
+            if (prev - cur_s) > (best_e - best_s):
+                best_s, best_e = cur_s, prev
+            cur_s = prev = iv
+    if (prev - cur_s) > (best_e - best_s):
+        best_s, best_e = cur_s, prev
+    return (best_s, best_e)
+
+
 def _detect_plot_box(im: Image.Image) -> Optional[Tuple[int, int, int, int]]:
-    """Detect the inner black axes frame (left, top, right, bottom) in pixel coords."""
+    """Detect inner axes frame (left, top, right, bottom) for BOTH 4-sided closed-box and Open-L themes."""
     arr = np.asarray(im.convert("RGB"))
-    dark = np.all(arr < 80, axis=2)
+    # Include charcoal editorial ink (#222222 / #1F242B / #334155) as axis spine candidates
+    dark = np.all(arr < 95, axis=2) & (np.max(arr, axis=2) - np.min(arr, axis=2) < 35)
     h, w = dark.shape
+    if h < 32 or w < 32:
+        return None
     row_frac = dark.mean(axis=1)
     col_frac = dark.mean(axis=0)
-    h_rows = np.where(row_frac >= 0.45)[0]
-    v_cols = np.where(col_frac >= 0.40)[0]
-    if len(h_rows) < 2 or len(v_cols) < 2:
-        return None
-    top, bottom = int(h_rows.min()), int(h_rows.max())
-    left, right = int(v_cols.min()), int(v_cols.max())
-    if (bottom - top) < int(h * 0.35) or (right - left) < int(w * 0.35):
-        return None
-    return (left, top, right, bottom)
+
+    # Pass 1: Classic 4-sided closed box
+    h_rows = np.where(row_frac >= 0.42)[0]
+    v_cols = np.where(col_frac >= 0.38)[0]
+    if len(h_rows) >= 2 and len(v_cols) >= 2:
+        top, bottom = int(h_rows.min()), int(h_rows.max())
+        left, right = int(v_cols.min()), int(v_cols.max())
+        if (bottom - top) >= int(h * 0.35) and (right - left) >= int(w * 0.35):
+            return (left, top, right, bottom)
+
+    # Pass 2: Open-L editorial axes (left vertical Y spine + bottom horizontal X spine)
+    left_v = [int(c) for c in np.where(col_frac >= 0.30)[0] if int(c) < int(w * 0.45)]
+    bot_h = [int(r) for r in np.where(row_frac >= 0.32)[0] if int(r) > int(h * 0.45)]
+    if left_v and bot_h:
+        lx = min(left_v)
+        by = max(bot_h)
+        v_band = dark[:, max(0, lx - 1) : min(w, lx + 2)].any(axis=1)
+        h_band = dark[max(0, by - 1) : min(h, by + 2), :].any(axis=0)
+        y_span = _longest_true_span(v_band)
+        x_span = _longest_true_span(h_band)
+        if y_span is not None and x_span is not None:
+            top, bottom = y_span
+            left, right = x_span
+            if (bottom - top) >= int(h * 0.35) and (right - left) >= int(w * 0.35):
+                return (left, top, right, bottom)
+    return None
 
 
 def _format_tag(idx: int, tag_style: str) -> str:
@@ -220,6 +274,15 @@ def compose_journal_figure(
     missing = [str(p) for p in panel_paths if not p.is_file()]
     if not panel_paths or missing:
         return {"status": "error", "error_code": "PANEL_NOT_FOUND", "missing": missing}
+    if layout in EXPECTED_LAYOUT_PANELS and len(panel_paths) != EXPECTED_LAYOUT_PANELS[layout]:
+        return {
+            "status": "error",
+            "error_code": "PANEL_COUNT_MISMATCH",
+            "layout": layout,
+            "expected_panels": EXPECTED_LAYOUT_PANELS[layout],
+            "actual_panels": len(panel_paths),
+            "message": f"Layout '{layout}' requires {EXPECTED_LAYOUT_PANELS[layout]} panel(s), got {len(panel_paths)}. Use --layout auto or match panel count.",
+        }
 
     px_per_mm = dpi / 25.4
     canvas_w = int(round(width_mm * px_per_mm))
@@ -328,14 +391,24 @@ def compose_journal_figure(
 
     out_png = out_png.resolve()
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(str(out_png), format="PNG", dpi=(dpi, dpi))
+    tmp_png = out_png.with_name(f"{out_png.stem}.tmp{out_png.suffix}")
+    try:
+        canvas.save(str(tmp_png), format="PNG", dpi=(dpi, dpi))
+        os.replace(str(tmp_png), str(out_png))
+    finally:
+        tmp_png.unlink(missing_ok=True)
 
     pdf_written: Optional[str] = None
     if out_pdf is not None:
         out_pdf = out_pdf.resolve()
         out_pdf.parent.mkdir(parents=True, exist_ok=True)
-        canvas.save(str(out_pdf), format="PDF", resolution=float(dpi))
-        pdf_written = str(out_pdf)
+        tmp_pdf = out_pdf.with_name(f"{out_pdf.stem}.tmp{out_pdf.suffix}")
+        try:
+            canvas.save(str(tmp_pdf), format="PDF", resolution=float(dpi))
+            os.replace(str(tmp_pdf), str(out_pdf))
+            pdf_written = str(out_pdf)
+        finally:
+            tmp_pdf.unlink(missing_ok=True)
 
     arr = np.asarray(canvas)
     edge_ink = {
@@ -361,6 +434,8 @@ def compose_journal_figure(
 
 
 def main() -> int:
+    if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'reconfigure'): sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser(description="Assemble independent Origin PNG panels into a Nature/Science 183mm composite figure (PNG + PDF).")
     parser.add_argument("--panels", type=Path, nargs="+", required=True, help="Ordered panel PNG paths (a, b, c, d...)")
     parser.add_argument("--out-png", type=Path, required=True, help="Output composite PNG path")

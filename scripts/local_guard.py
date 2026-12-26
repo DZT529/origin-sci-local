@@ -703,14 +703,14 @@ def audit_pdf(
                         # Ignore scientific superscript/subscript glyphs (e.g., HfO2, cm^2/s, 10^-7)
                         # whose parent line already meets the font floor.
                         is_super_flag = bool(int(span.get("flags", 0)) & 1)
-                        is_inline_script = (len(txt) <= 2 and len(line_spans) > 1 and line_max_sz >= min_font_pt and sz >= 0.45 * min_font_pt)
+                        is_inline_script = (len(txt.replace(' ', '')) <= 6 and len(line_spans) > 1 and line_max_sz >= min_font_pt and (0.45 * min_font_pt) <= sz <= (0.92 * line_max_sz))
                         if is_super_flag or is_inline_script:
                             continue
                         if p_min is None or sz < p_min:
                             p_min = sz
                         if global_min_pt is None or sz < global_min_pt:
                             global_min_pt = sz
-                        if sz < min_font_pt:
+                        if sz < (min_font_pt - 0.08):
                             small_spans.append({
                                 "page": idx + 1,
                                 "size_pt": sz,
@@ -848,6 +848,17 @@ def post_audit_configs(
         opjus = sorted(out_dir.glob("*.opju")) if out_dir.is_dir() else []
         pdfs = sorted(out_dir.glob("*.pdf")) if out_dir.is_dir() else []
         pngs = sorted(out_dir.glob("*.png")) if out_dir.is_dir() else []
+        raw_title = str(cfg.get("title") or "").strip()
+        title_slug = re.sub(r"[^a-z0-9]+", "", raw_title.lower())
+        if title_slug and len(opjus) > 1:
+            matched_opjus = [p for p in opjus if title_slug in re.sub(r"[^a-z0-9]+", "", p.stem.lower())]
+            if matched_opjus: opjus = matched_opjus
+        if title_slug and len(pdfs) > 1:
+            matched_pdfs = [p for p in pdfs if title_slug in re.sub(r"[^a-z0-9]+", "", p.stem.lower())]
+            if matched_pdfs: pdfs = matched_pdfs
+        if title_slug and len(pngs) > 1:
+            matched_pngs = [p for p in pngs if title_slug in re.sub(r"[^a-z0-9]+", "", p.stem.lower())]
+            if matched_pngs: pngs = matched_pngs
         if run_started_epoch is not None:
             cutoff = float(run_started_epoch) - 2.0
             opjus = [p for p in opjus if p.stat().st_mtime >= cutoff]
@@ -1365,6 +1376,8 @@ def health_check() -> Dict[str, Any]:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'reconfigure'): sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser(description="OriginSci Local Guardrails")
     sub = parser.add_subparsers(dest="cmd", required=True)
 

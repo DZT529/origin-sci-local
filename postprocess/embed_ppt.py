@@ -642,6 +642,23 @@ def _capture_origin_graphs(jobs: List[Dict[str, Any]], visible: bool) -> None:
         except FileNotFoundError:
             pass
 
+    from contextlib import contextmanager as _cm
+    import win32event as _w32ev
+
+    @_cm
+    def _clipboard_ole_mutex(wait_ms: int = 20000):
+        m = _w32ev.CreateMutex(None, False, r"Global\OriginSciLocal_ClipboardOLE")
+        try:
+            w = _w32ev.WaitForSingleObject(m, wait_ms)
+            if w not in (_w32ev.WAIT_OBJECT_0, _w32ev.WAIT_ABANDONED):
+                raise RuntimeError("Timed out waiting for Global\\OriginSciLocal_ClipboardOLE mutex")
+            try:
+                yield
+            finally:
+                _w32ev.ReleaseMutex(m)
+        finally:
+            m.Close()
+
     print("[embed_ppt] starting isolated Origin session", file=sys.stderr, flush=True)
     worker_bootstrap._install_multi_instance_patch()
     embed_source = clipboard.RegisterClipboardFormat("Embed Source")
@@ -714,48 +731,49 @@ def _capture_origin_graphs(jobs: List[Dict[str, Any]], visible: bool) -> None:
                     if last_exc is not None:
                         raise last_exc
 
-                snapshot = {}
-                # Only snapshot known HGLOBAL clipboard formats; GDI handles (CF_BITMAP=2, CF_ENHMETAFILE=14, etc.)
-                # cause native 0xc0000374 heap corruption if passed to GetGlobalMemory().
-                _SAFE_HGLOBAL_FMTS = {1, 7, 8, 13, 15, 17}
-                _open_clipboard_retry(window)
-                try:
-                    fmt = 0
-                    while fmt := clipboard.EnumClipboardFormats(fmt):
-                        if fmt not in _SAFE_HGLOBAL_FMTS:
-                            continue
-                        try:
-                            handle = clipboard.GetClipboardDataHandle(fmt)
-                            if handle:
-                                snapshot[fmt] = clipboard.GetGlobalMemory(handle)
-                        except Exception:
-                            pass
-                    sequence = clipboard.GetClipboardSequenceNumber()
-                finally:
-                    clipboard.CloseClipboard()
-                copy_error = None
-                try:
-                    graph.copy_page("OLE")
-                except Exception as exc:
-                    copy_error = exc
-                _open_clipboard_retry(window)
-                try:
-                    owner = clipboard.GetClipboardOwner()
-                    if not owner or win32process.GetWindowThreadProcessId(owner)[1] != pid:
-                        raise RuntimeError("Origin Copy Page did not own the clipboard") from copy_error
+                with _clipboard_ole_mutex():
+                    snapshot = {}
+                    # Only snapshot known HGLOBAL clipboard formats; GDI handles (CF_BITMAP=2, CF_ENHMETAFILE=14, etc.)
+                    # cause native 0xc0000374 heap corruption if passed to GetGlobalMemory().
+                    _SAFE_HGLOBAL_FMTS = {1, 7, 8, 13, 15, 17}
+                    _open_clipboard_retry(window)
                     try:
-                        if copy_error is not None:
-                            raise copy_error
-                        payload = clipboard.GetGlobalMemory(clipboard.GetClipboardDataHandle(embed_source))
-                    finally:
-                        clipboard.EmptyClipboard()
-                        for fmt, data in snapshot.items():
+                        fmt = 0
+                        while fmt := clipboard.EnumClipboardFormats(fmt):
+                            if fmt not in _SAFE_HGLOBAL_FMTS:
+                                continue
                             try:
-                                clipboard.SetClipboardData(fmt, data)
+                                handle = clipboard.GetClipboardDataHandle(fmt)
+                                if handle:
+                                    snapshot[fmt] = clipboard.GetGlobalMemory(handle)
                             except Exception:
                                 pass
-                finally:
-                    clipboard.CloseClipboard()
+                        sequence = clipboard.GetClipboardSequenceNumber()
+                    finally:
+                        clipboard.CloseClipboard()
+                    copy_error = None
+                    try:
+                        graph.copy_page("OLE")
+                    except Exception as exc:
+                        copy_error = exc
+                    _open_clipboard_retry(window)
+                    try:
+                        owner = clipboard.GetClipboardOwner()
+                        if not owner or win32process.GetWindowThreadProcessId(owner)[1] != pid:
+                            raise RuntimeError("Origin Copy Page did not own the clipboard") from copy_error
+                        try:
+                            if copy_error is not None:
+                                raise copy_error
+                            payload = clipboard.GetGlobalMemory(clipboard.GetClipboardDataHandle(embed_source))
+                        finally:
+                            clipboard.EmptyClipboard()
+                            for fmt, data in snapshot.items():
+                                try:
+                                    clipboard.SetClipboardData(fmt, data)
+                                except Exception:
+                                    pass
+                    finally:
+                        clipboard.CloseClipboard()
                 with olefile.OleFileIO(payload) as compound:
                     if compound.root.clsid != "64CC80B2-4FA1-4F7B-9D6F-1BFACF5715DC" or compound.openstream("Contents").read(5) != b"CPYUA":
                         raise RuntimeError(f"Origin did not produce a native graph object for {source}")
@@ -835,21 +853,28 @@ def embed_opjus_to_pptx(
                                          env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
             except subprocess.TimeoutExpired as exc:
                 claim = local_guard.read_pid_claim(pid_file)
-                owned = {int(claim["pid"])} if claim else set()
-                detail = exc.stderr.decode("utf-8", errors="replace").strip() if exc.stderr else ""
+                if claim and claim.get("pid"):
+                    local_guard.reap_claimed_pid(int(claim["pid"]), expected_create_time=claim.get("create_time"), grace_s=0.3)
+                unclaimed = set(local_guard.list_embedding_origin_pids()) - before_pids
+                detail = exc.stderr if isinstance(exc.stderr, str) else (exc.stderr.decode("utf-8", errors="replace").strip() if exc.stderr else "")
                 return {"status": "error", "error_code": "OLE_CAPTURE_TIMEOUT", "timeout_s": timeout,
                         "files": [job["name"] for job in chunk], "detail": detail,
-                        "cleanup": local_guard.cleanup_new_embedding_pids(before_pids, owned_pids=owned)}
+                        "cleanup": local_guard.cleanup_new_embedding_pids(before_pids, owned_pids=unclaimed)}
             if capture.returncode:
                 if capture.returncode == 2 and capture.stdout.strip():
-                    failure = json.loads(capture.stdout)
+                    try:
+                        failure = json.loads(capture.stdout)
+                    except Exception:
+                        failure = {"status": "error", "error_code": "OLE_CAPTURE_FAILED", "returncode": capture.returncode, "detail": capture.stdout.strip()}
                 else:
                     failure = {"status": "error", "error_code": "OLE_CAPTURE_FAILED", "returncode": capture.returncode,
                                "detail": capture.stderr.strip() or capture.stdout.strip()}
                 claim = local_guard.read_pid_claim(pid_file)
-                if claim:
-                    owned = {int(claim["pid"])}
-                    failure["cleanup"] = local_guard.cleanup_new_embedding_pids(before_pids, owned_pids=owned)
+                if claim and claim.get("pid"):
+                    local_guard.reap_claimed_pid(int(claim["pid"]), expected_create_time=claim.get("create_time"), grace_s=0.4)
+                unclaimed = set(local_guard.list_embedding_origin_pids()) - before_pids
+                if unclaimed:
+                    failure["cleanup"] = local_guard.cleanup_new_embedding_pids(before_pids, owned_pids=unclaimed)
                 return {**failure, "files": [job["name"] for job in chunk]}
         per_slide_panels: Dict[int, List[Dict[str, Any]]] = {}
         for item in tasks:
@@ -994,6 +1019,8 @@ def embed_opjus_to_pptx(
 
 
 def main() -> int:
+    if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'reconfigure'): sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     if sys.argv[1:2] == ["--capture-origin"]:
         request = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
         try:

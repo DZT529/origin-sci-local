@@ -210,6 +210,8 @@ def run_live_check() -> dict:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'reconfigure'): sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser(description="Self-test & regression suite for origin-sci-local.")
     parser.add_argument("--quick", action="store_true", help="Fast static checks only")
     parser.add_argument("--live", action="store_true", help="Also run a live Origin 2025b 2-plot + 1x2 composite smoke test.")

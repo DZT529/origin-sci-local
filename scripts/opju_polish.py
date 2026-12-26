@@ -273,6 +273,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                         polished_sheets.append(f"{wb_name}!{sname}")
 
                         ncols = int(getattr(wks, "cols", 0) or 0)
+                        y_col_seen = 0
                         for c_idx in range(ncols):
                             try:
                                 cur_l = str(wks.get_label(c_idx, "L") or "").strip()
@@ -292,13 +293,17 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                         wks.set_label(c_idx, series_hint, "C")
                                         updated_cols += 1
                                 else:
-                                    # Sync Y Long Name with Y axis title and place series name cleanly into Comments
-                                    series_hint = cur_l if (cur_l and cur_l != pmeta["y_label"]) else cur_c
-                                    if pmeta["y_label"]:
-                                        wks.set_label(c_idx, pmeta["y_label"], "L")
+                                    use_y2 = bool(pmeta.get("y2_label")) and y_col_seen >= 1
+                                    y_col_seen += 1
+                                    eff_yl = pmeta["y2_label"] if use_y2 else pmeta["y_label"]
+                                    eff_yu = pmeta["y2_unit"] if use_y2 else pmeta["y_unit"]
+                                    # Sync Y Long Name with Y1/Y2 axis title and place series name cleanly into Comments
+                                    series_hint = cur_l if (cur_l and cur_l != eff_yl) else cur_c
+                                    if eff_yl:
+                                        wks.set_label(c_idx, eff_yl, "L")
                                         updated_cols += 1
-                                    if pmeta["y_unit"]:
-                                        wks.set_label(c_idx, pmeta["y_unit"], "U")
+                                    if eff_yu:
+                                        wks.set_label(c_idx, eff_yu, "U")
                                         updated_cols += 1
                                     if series_hint:
                                         wks.set_label(c_idx, series_hint, "C")
@@ -470,7 +475,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                     op.lt_exec(f'win -a "{gname}"; page.color = color(255, 255, 255);')
                     if arch == "nature_editorial_open":
                         lw_ed = "1.4" if is_ppt else "0.9"
-                        leg_ed = "18.0" if is_ppt else "7.0"
+                        leg_ed = "18.0" if is_ppt else "7.5"
                         for gl in gp:
                             gl.lt_exec(
                                 "layer.color = color(255, 255, 255); "
@@ -485,6 +490,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 "layer.x.grid.show = 0; layer.y.grid.show = 0; "
                                 "layer.x.label.font = font(\"Arial\"); layer.y.label.font = font(\"Arial\"); "
                                 "layer.x.label.bold = 0; layer.y.label.bold = 0; "
+                                + ("" if is_ppt else "if (layer.x.label.fsize < 7.5) { layer.x.label.fsize = 7.5; }; if (layer.y.label.fsize < 7.5) { layer.y.label.fsize = 7.5; }; ") +
                                 "layer.x.label.color = color(51, 65, 85); layer.y.label.color = color(51, 65, 85); "
                                 "if (exist(xb, 16)) { xb.font = font(\"Arial\"); xb.color = color(30, 41, 59); }; "
                                 "if (exist(yl, 16)) { yl.font = font(\"Arial\"); yl.color = color(30, 41, 59); }; "
@@ -940,132 +946,157 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 pass
                 except Exception:
                     pass
-        # 2d. Editorial storytelling annotations: native LabTalk highlight_bands & callouts
+        # 2d. Editorial storytelling annotations: native LabTalk highlight_bands & callouts (supports single & multi-panel layers)
         bands_applied = 0
         callouts_applied = 0
-        h_bands = list(meta.get("highlight_bands") or [])
-        c_outs = list(meta.get("callouts") or [])
-        if (h_bands or c_outs) and graph_names:
+        layer_ann_specs: List[Tuple[int, List[Any], List[Any]]] = []
+        raw_panels_ann = cfg_data.get("panels") if isinstance(cfg_data.get("panels"), list) else []
+        top_bands = list(cfg_data.get("highlight_bands") or [])
+        top_callouts = list(cfg_data.get("callouts") or [])
+        if raw_panels_ann:
+            for p_idx, p_obj in enumerate(raw_panels_ann):
+                p_b = list(p_obj.get("highlight_bands") or []) if isinstance(p_obj, dict) else []
+                p_c = list(p_obj.get("callouts") or []) if isinstance(p_obj, dict) else []
+                if p_idx == 0:
+                    p_b = top_bands + p_b
+                    p_c = top_callouts + p_c
+                if p_b or p_c:
+                    layer_ann_specs.append((p_idx, p_b, p_c))
+        elif top_bands or top_callouts:
+            layer_ann_specs.append((0, top_bands, top_callouts))
+
+        if layer_ann_specs and graph_names:
             try:
                 gp_ann = op.find_graph(graph_names[0])
                 if gp_ann is not None and len(gp_ann) >= 1:
-                    gl_ann = gp_ann[0]
-                    gl_ann.activate()
-                    is_ppt_ann = ("presentation" in str(meta.get("journal_spec") or "").lower())
-                    def _hex_to_rgb_ann(hx: str, default_rgb: Tuple[int, int, int]) -> Tuple[int, int, int]:
-                        s = str(hx or "").strip().lstrip("#")
-                        if len(s) == 6:
+                    for lyr_idx, h_bands, c_outs in layer_ann_specs:
+                        if lyr_idx >= len(gp_ann):
+                            continue
+                        gl_ann = gp_ann[lyr_idx]
+                        gl_ann.activate()
+                        is_ppt_ann = ("presentation" in str(meta.get("journal_spec") or "").lower())
+                        base_j_fs = 7.6
+                        if not is_ppt_ann:
                             try:
-                                return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+                                _tk_fs = float(app.LT_evaluate("layer.x.label.fsize") or 0.0)
+                                if _tk_fs >= 7.5:
+                                    base_j_fs = max(7.6, round(_tk_fs, 2))
                             except Exception:
-                                pass
-                        return default_rgb
+                                base_j_fs = 7.6
+                        def _hex_to_rgb_ann(hx: str, default_rgb: Tuple[int, int, int]) -> Tuple[int, int, int]:
+                            s = str(hx or "").strip().lstrip("#")
+                            if len(s) == 6:
+                                try:
+                                    return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+                                except Exception:
+                                    pass
+                            return default_rgb
 
-                    for bi, hb in enumerate(h_bands, start=1):
-                        if not isinstance(hb, dict):
-                            continue
-                        axis_kind = str(hb.get("axis") or "").strip().lower()
-                        rng = hb.get("range") if isinstance(hb.get("range"), (list, tuple)) and len(hb.get("range")) == 2 else None
-                        is_y_band = False
-                        b_lo: Optional[float] = None
-                        b_hi: Optional[float] = None
-                        try:
-                            if "x_min" in hb and "x_max" in hb:
-                                b_lo, b_hi = float(hb["x_min"]), float(hb["x_max"])
-                            elif "x0" in hb and "x1" in hb:
-                                b_lo, b_hi = float(hb["x0"]), float(hb["x1"])
-                            elif "y_min" in hb and "y_max" in hb:
-                                b_lo, b_hi = float(hb["y_min"]), float(hb["y_max"])
-                                is_y_band = True
-                            elif "y0" in hb and "y1" in hb:
-                                b_lo, b_hi = float(hb["y0"]), float(hb["y1"])
-                                is_y_band = True
-                            elif rng is not None:
-                                b_lo, b_hi = float(rng[0]), float(rng[1])
-                                is_y_band = (axis_kind == "y")
-                        except Exception:
-                            continue
-                        if b_lo is None or b_hi is None:
-                            continue
-                        v1, v2 = (b_lo, b_hi) if b_lo <= b_hi else (b_hi, b_lo)
-                        try:
-                            r, g, b = _hex_to_rgb_ann(str(hb.get("color") or "#DBEAFE"), (219, 234, 254))
-                            if "transparency" in hb:
-                                transp = max(0, min(100, int(hb["transparency"])))
-                            elif "alpha" in hb:
-                                transp = max(0, min(100, int(round((1.0 - float(hb["alpha"])) * 100.0))))
-                            else:
-                                transp = 72
-                            obj_n = f"HBand{bi}"
-                            if is_y_band:
-                                draw_cmd = (
-                                    f'double _xlo = layer.x.from; double _xhi = layer.x.to; '
-                                    f'draw -n {obj_n} -r _xlo {v1} _xhi {v2}; '
-                                )
-                            else:
-                                draw_cmd = (
-                                    f'double _ylo = layer.y.from; double _yhi = layer.y.to; '
-                                    f'draw -n {obj_n} -r {v1} _ylo {v2} _yhi; '
-                                )
-                            gl_ann.lt_exec(
-                                draw_cmd
-                                + f'{obj_n}.attach = 2; '
-                                + f'{obj_n}.border = 0; '
-                                + f'{obj_n}.color = color({r},{g},{b}); '
-                                + f'{obj_n}.transparency = {transp}; '
-                                + f'{obj_n}.back = 1;'
-                            )
-                            lbl_esc = _sanitize_lt_str(hb.get("label") or "")
-                            if lbl_esc:
-                                yfrac = float(hb.get("label_y_frac", 0.93))
-                                fsz = float(hb.get("fsize", 14.0 if is_ppt_ann else 6.5))
-                                ln_obj = f"HBandLbl{bi}"
+                        for bi, hb in enumerate(h_bands, start=1):
+                            if not isinstance(hb, dict):
+                                continue
+                            axis_kind = str(hb.get("axis") or "").strip().lower()
+                            rng = hb.get("range") if isinstance(hb.get("range"), (list, tuple)) and len(hb.get("range")) == 2 else None
+                            is_y_band = False
+                            b_lo: Optional[float] = None
+                            b_hi: Optional[float] = None
+                            try:
+                                if "x_min" in hb and "x_max" in hb:
+                                    b_lo, b_hi = float(hb["x_min"]), float(hb["x_max"])
+                                elif "x0" in hb and "x1" in hb:
+                                    b_lo, b_hi = float(hb["x0"]), float(hb["x1"])
+                                elif "y_min" in hb and "y_max" in hb:
+                                    b_lo, b_hi = float(hb["y_min"]), float(hb["y_max"])
+                                    is_y_band = True
+                                elif "y0" in hb and "y1" in hb:
+                                    b_lo, b_hi = float(hb["y0"]), float(hb["y1"])
+                                    is_y_band = True
+                                elif rng is not None:
+                                    b_lo, b_hi = float(rng[0]), float(rng[1])
+                                    is_y_band = (axis_kind == "y")
+                            except Exception:
+                                continue
+                            if b_lo is None or b_hi is None:
+                                continue
+                            v1, v2 = (b_lo, b_hi) if b_lo <= b_hi else (b_hi, b_lo)
+                            try:
+                                r, g, b = _hex_to_rgb_ann(str(hb.get("color") or "#DBEAFE"), (219, 234, 254))
+                                if "transparency" in hb:
+                                    transp = max(0, min(100, int(hb["transparency"])))
+                                elif "alpha" in hb:
+                                    transp = max(0, min(100, int(round((1.0 - float(hb["alpha"])) * 100.0))))
+                                else:
+                                    transp = 72
+                                obj_n = f"HBand{lyr_idx + 1}_{bi}"
                                 if is_y_band:
-                                    pos_cmd = (
-                                        f'double _xm = layer.x.from + (layer.x.to - layer.x.from) * {yfrac}; '
-                                        f'double _yl = ({v1} + {v2}) / 2.0; '
+                                    draw_cmd = (
+                                        f'double _xlo = layer.x.from; double _xhi = layer.x.to; '
+                                        f'draw -n {obj_n} -r _xlo {v1} _xhi {v2}; '
                                     )
                                 else:
-                                    pos_cmd = (
-                                        f'double _xm = ({v1} + {v2}) / 2.0; '
-                                        f'double _yl = layer.y.from + (layer.y.to - layer.y.from) * {yfrac}; '
+                                    draw_cmd = (
+                                        f'double _ylo = layer.y.from; double _yhi = layer.y.to; '
+                                        f'draw -n {obj_n} -r {v1} _ylo {v2} _yhi; '
                                     )
                                 gl_ann.lt_exec(
-                                    pos_cmd
-                                    + f'label -s -n {ln_obj} "{lbl_esc}"; '
-                                    + f'{ln_obj}.attach = 2; {ln_obj}.x = _xm; {ln_obj}.y = _yl; '
-                                    + f'{ln_obj}.font = font("Arial"); {ln_obj}.fsize = {fsz}; '
-                                    + f'{ln_obj}.color = color(55,65,81); {ln_obj}.background = 0; {ln_obj}.frame = 0;'
+                                    draw_cmd
+                                    + f'{obj_n}.attach = 2; '
+                                    + f'{obj_n}.border = 0; '
+                                    + f'{obj_n}.color = color({r},{g},{b}); '
+                                    + f'{obj_n}.transparency = {transp}; '
+                                    + f'{obj_n}.back = 1;'
                                 )
-                            bands_applied += 1
-                            legend_polished = True
-                        except Exception:
-                            pass
+                                lbl_esc = _sanitize_lt_str(hb.get("label") or "")
+                                if lbl_esc:
+                                    yfrac = float(hb.get("label_y_frac", 0.93))
+                                    fsz = float(hb.get("fsize", 14.0 if is_ppt_ann else base_j_fs))
+                                    ln_obj = f"HBandLbl{lyr_idx + 1}_{bi}"
+                                    if is_y_band:
+                                        pos_cmd = (
+                                            f'double _xm = layer.x.from + (layer.x.to - layer.x.from) * {yfrac}; '
+                                            f'double _yl = ({v1} + {v2}) / 2.0; '
+                                        )
+                                    else:
+                                        pos_cmd = (
+                                            f'double _xm = ({v1} + {v2}) / 2.0; '
+                                            f'double _yl = layer.y.from + (layer.y.to - layer.y.from) * {yfrac}; '
+                                        )
+                                    gl_ann.lt_exec(
+                                        pos_cmd
+                                        + f'label -s -n {ln_obj} "{lbl_esc}"; '
+                                        + f'{ln_obj}.attach = 2; {ln_obj}.x = _xm; {ln_obj}.y = _yl; '
+                                        + f'{ln_obj}.font = font("Arial"); {ln_obj}.fsize = {fsz}; '
+                                        + f'{ln_obj}.color = color(55,65,81); {ln_obj}.background = 0; {ln_obj}.frame = 0;'
+                                    )
+                                bands_applied += 1
+                                legend_polished = True
+                            except Exception:
+                                pass
 
-                    for ci, co in enumerate(c_outs, start=1):
-                        if not isinstance(co, dict):
-                            continue
-                        txt_esc = _sanitize_lt_str(co.get("text") or "")
-                        if not txt_esc or "x" not in co or "y" not in co:
-                            continue
-                        try:
-                            cx = float(co["x"])
-                            cy = float(co["y"])
-                            r, g, b = _hex_to_rgb_ann(str(co.get("color") or "#1F2937"), (31, 41, 55))
-                            fsz = float(co.get("fsize", co.get("font_size", 15.0 if is_ppt_ann else 6.5)))
-                            use_box = bool(co.get("box", True))
-                            co_obj = f"Callout{ci}"
-                            bg_cmd = f'{co_obj}.background = 1; {co_obj}.frame = 1;' if use_box else f'{co_obj}.background = 0; {co_obj}.frame = 0;'
-                            gl_ann.lt_exec(
-                                f'label -s -n {co_obj} "{txt_esc}"; '
-                                f'{co_obj}.attach = 2; {co_obj}.x = {cx}; {co_obj}.y = {cy}; '
-                                f'{co_obj}.font = font("Arial"); {co_obj}.fsize = {fsz}; '
-                                f'{co_obj}.color = color({r},{g},{b}); {bg_cmd}'
-                            )
-                            callouts_applied += 1
-                            legend_polished = True
-                        except Exception:
-                            pass
+                        for ci, co in enumerate(c_outs, start=1):
+                            if not isinstance(co, dict):
+                                continue
+                            txt_esc = _sanitize_lt_str(co.get("text") or "")
+                            if not txt_esc or "x" not in co or "y" not in co:
+                                continue
+                            try:
+                                cx = float(co["x"])
+                                cy = float(co["y"])
+                                r, g, b = _hex_to_rgb_ann(str(co.get("color") or "#1F2937"), (31, 41, 55))
+                                fsz = float(co.get("fsize", co.get("font_size", 15.0 if is_ppt_ann else base_j_fs)))
+                                use_box = bool(co.get("box", True))
+                                co_obj = f"Callout{lyr_idx + 1}_{ci}"
+                                bg_cmd = f'{co_obj}.background = 1; {co_obj}.frame = 1;' if use_box else f'{co_obj}.background = 0; {co_obj}.frame = 0;'
+                                gl_ann.lt_exec(
+                                    f'label -s -n {co_obj} "{txt_esc}"; '
+                                    f'{co_obj}.attach = 2; {co_obj}.x = {cx}; {co_obj}.y = {cy}; '
+                                    f'{co_obj}.font = font("Arial"); {co_obj}.fsize = {fsz}; '
+                                    f'{co_obj}.color = color({r},{g},{b}); {bg_cmd}'
+                                )
+                                callouts_applied += 1
+                                legend_polished = True
+                            except Exception:
+                                pass
             except Exception:
                 pass
 
@@ -1100,13 +1131,21 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
         reexported_files: List[str] = []
         if primary_graph and (arch_applied or meta.get("subtle_grid") or meta.get("soft_ink") or legend_polished):
             search_dirs: List[Path] = []
+            expected_stem = save_path.stem.lower() if save_path is not None else ""
             if save_path is not None and save_path.parent.is_dir():
+                # Upstream commits from transactional _staging dir; never touch already-committed sibling files outside _staging
                 search_dirs.append(save_path.parent)
-            out_dir_str = meta.get("output_dir") or (str(cfg_path.parent) if cfg_path is not None else "")
-            if out_dir_str:
-                od = Path(out_dir_str)
-                if od.is_dir() and od not in search_dirs:
-                    search_dirs.append(od)
+            else:
+                out_dir_str = meta.get("output_dir") or (str(cfg_path.parent) if cfg_path is not None else "")
+                if out_dir_str and Path(out_dir_str).is_dir():
+                    search_dirs.append(Path(out_dir_str))
+            def _matches_current_fig(fp: Path) -> bool:
+                if "_panel_" in fp.stem or fp.stem.endswith(".tmp"):
+                    return False
+                if not expected_stem:
+                    return True
+                st = fp.stem.lower()
+                return st == expected_stem or st.startswith(expected_stem)
             gp_primary = op.find_graph(primary_graph)
             if gp_primary is not None and search_dirs:
                 op.lt_exec(f'win -a "{primary_graph}";')
@@ -1114,7 +1153,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                     candidates: List[Path] = []
                     for ext in ("*.png", "*.tif", "*.tiff"):
                         for f in sorted(target_dir.glob(ext)):
-                            if "_panel_" not in f.stem:
+                            if _matches_current_fig(f):
                                 candidates.append(f)
                     for raster_p in candidates:
                         if raster_p.stem.endswith(".tmp"):
@@ -1166,6 +1205,52 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 tmp_raster.unlink(missing_ok=True)
                             except Exception:
                                 pass
+                    # Also re-export vector PDFs (Page crop tr.margin:=2) so journal PDFs match polished .opju/.tif 100%
+                    if not is_wide_canvas:
+                        for pdf_p in sorted(target_dir.glob("*.pdf")):
+                            if not _matches_current_fig(pdf_p):
+                                continue
+                            tmp_pdf = pdf_p.with_name(f"{pdf_p.stem}.tmp.pdf")
+                            orig_pdf_w_mm = 0.0
+                            try:
+                                try:
+                                    import pymupdf as _fitz  # type: ignore
+                                except ImportError:
+                                    import fitz as _fitz  # type: ignore
+                                _doc0 = _fitz.open(str(pdf_p))
+                                if len(_doc0) > 0:
+                                    orig_pdf_w_mm = float(_doc0[0].rect.width) * 25.4 / 72.0
+                                _doc0.close()
+                            except Exception:
+                                orig_pdf_w_mm = 0.0
+                            try:
+                                pdf_dir_lt = str(tmp_pdf.parent.resolve())
+                                op.lt_exec(
+                                    f'win -a "{primary_graph}"; '
+                                    f'expGraph type:=pdf path:="{pdf_dir_lt}" filename:="{tmp_pdf.name}" overwrite:=1 tr.margin:=2;'
+                                )
+                                if tmp_pdf.is_file() and tmp_pdf.stat().st_size > 512:
+                                    with tmp_pdf.open("rb") as _pf:
+                                        is_valid_pdf = _pf.read(5) == b"%PDF-"
+                                    width_ok = True
+                                    if is_valid_pdf and orig_pdf_w_mm > 0.0:
+                                        try:
+                                            _doc1 = _fitz.open(str(tmp_pdf))
+                                            new_w_mm = float(_doc1[0].rect.width) * 25.4 / 72.0 if len(_doc1) > 0 else 0.0
+                                            _doc1.close()
+                                            width_ok = abs(new_w_mm - orig_pdf_w_mm) <= 1.5
+                                        except Exception:
+                                            width_ok = True
+                                    if is_valid_pdf and width_ok:
+                                        os.replace(str(tmp_pdf), str(pdf_p))
+                                        reexported_files.append(str(pdf_p))
+                            except Exception:
+                                pass
+                            finally:
+                                try:
+                                    tmp_pdf.unlink(missing_ok=True)
+                                except Exception:
+                                    pass
                     prev_dir = target_dir / "_qa_previews"
                     if reexported_files and prev_dir.is_dir():
                         try:

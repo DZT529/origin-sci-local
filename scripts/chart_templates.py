@@ -666,6 +666,12 @@ def _apply_real_data(
                 panel["layers"] = panel["layers"][:2]
         else:
             panel["layers"][0]["series"] = series_list
+            if len(panel["layers"]) > 1:
+                panel["layers"] = [panel["layers"][0]]
+            if all_y and isinstance(panel.get("y1_axis"), dict):
+                y_lo, y_hi = min(all_y), max(all_y)
+                y_span = max(y_hi - y_lo, 1e-3)
+                panel["y1_axis"]["limits"] = [round(y_lo - 0.07 * y_span, 4), round(y_hi + 0.24 * y_span, 4)]
     return cfg
 TEMPLATE_CATALOG: Dict[str, Dict[str, str]] = {
     "tpl_neb_barrier": {
@@ -923,8 +929,8 @@ def _build_skeleton_config(
                     "panel_id": "panel_neb",
                     "title": t,
                     "x_axis": {"label": "Reaction coordinate", "unit": "norm."},
-                    "y1_axis": {"label": "Relative energy", "unit": "eV", "limits": [-0.08, 1.55]},
-                    "legend_style": "interior_upper_left",
+                    "y1_axis": {"label": "Relative energy", "unit": "eV", "limits": [-0.08, 1.62]},
+                    "legend_style": "interior_upper_right",
                     "layers": [
                         {
                             "mark": "line_scatter",

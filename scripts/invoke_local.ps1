@@ -46,7 +46,7 @@ $AdapterPy  = Join-Path $LocalScriptsDir "data_adapter.py"
 $SelfTestPy = Join-Path $LocalScriptsDir "self_test.py"
 
 if ($RawArgs.Count -eq 0) {
-    Write-Output "Usage: invoke_local.ps1 <doctor|sync-junction|init-workspace|switch-origin|recommend-style|audit-palette|ingest-data|self-test|init-preset|inspect|validate|run|run-batch|run-parallel|plot-and-embed|plot-and-compose|audit-pdf|embed-ppt> [args...]"
+    Write-Output "Usage: invoke_local.ps1 <doctor|sync-junction|init-workspace|switch-origin|recommend-style|audit-palette|ingest-data|self-test|init-preset|inspect|validate|run|run-batch|run-parallel|plot-and-compose|compose|plot-and-embed|embed-ppt|build-hybrid|audit-pdf> [args...]"
     exit 0
 }
 
@@ -147,6 +147,17 @@ if ($SubCmd -eq "self-test") {
     exit $LASTEXITCODE
 }
 
+if ($SubCmd -eq "compose") {
+    & $Py -B $ComposePy @PassArray
+    exit $LASTEXITCODE
+}
+
+if ($SubCmd -eq "build-hybrid") {
+    $HybridPy = Join-Path $LocalRoot "postprocess\build_journal_figure.py"
+    & $Py -B $HybridPy @PassArray
+    exit $LASTEXITCODE
+}
+
 if ($SubCmd -in @("run", "run-batch", "run-parallel", "plot-and-embed", "plot-and-compose", "embed-ppt")) {
     $preflightOut = & $Py -B $GuardPy preflight
     if ($LASTEXITCODE -ne 0) {
@@ -187,28 +198,38 @@ if ($SubCmd -eq "doctor" -and $PassThrough -notcontains "--live") {
     exit $ec
 }
 
-function Get-TargetConfigs([System.Collections.Generic.List[string]]$Tokens) {
+function Get-TargetConfigs([System.Collections.Generic.List[string]]$Tokens, [string]$CmdName) {
     $cfgs = New-Object System.Collections.Generic.List[string]
+    $outputValueFlags = @("--out", "-o", "--output", "--manifest-out", "--color-lock")
     for ($j = 0; $j -lt $Tokens.Count; $j++) {
+        $prevTok = if ($j -gt 0) { $Tokens[$j - 1] } else { "" }
         if ($Tokens[$j] -eq "--manifest" -and ($j + 1) -lt $Tokens.Count) {
             $mf = $Tokens[$j + 1]
-            if (Test-Path -LiteralPath $mf) {
-                $expanded = & $Py -B $GuardPy expand-manifest $mf
-                foreach ($ep in $expanded) {
-                    if ($ep -and (Test-Path -LiteralPath $ep)) { $cfgs.Add($ep) }
-                }
+            if (-not (Test-Path -LiteralPath $mf)) {
+                [Console]::Out.WriteLine(([ordered]@{ status = "error"; error_code = "MANIFEST_NOT_FOUND"; path = $mf } | ConvertTo-Json -Compress))
+                exit 10
+            }
+            $expanded = & $Py -B $GuardPy expand-manifest $mf
+            foreach ($ep in $expanded) {
+                if ($ep -and (Test-Path -LiteralPath $ep)) { $cfgs.Add($ep) }
             }
             $j++
             continue
         }
-        if ($Tokens[$j] -match '\.json$' -and (Test-Path -LiteralPath $Tokens[$j])) {
-            $cfgs.Add($Tokens[$j])
+        if ($outputValueFlags -contains $prevTok) { continue }
+        if ($Tokens[$j] -match '\.json$') {
+            if (Test-Path -LiteralPath $Tokens[$j]) {
+                $cfgs.Add($Tokens[$j])
+            } elseif ($CmdName -in @("validate", "run", "run-batch", "run-parallel", "plot-and-compose", "plot-and-embed")) {
+                [Console]::Out.WriteLine(([ordered]@{ status = "error"; error_code = "CONFIG_NOT_FOUND"; path = $Tokens[$j] } | ConvertTo-Json -Compress))
+                exit 10
+            }
         }
     }
     return $cfgs
 }
 
-$ConfigList = @(Get-TargetConfigs $PassThrough)
+$ConfigList = @(Get-TargetConfigs $PassThrough $SubCmd)
 
 # Batch commands reuse one isolated worker unless --skip-origin is passed.
 $SkipOrigin = ($PassThrough -contains "--skip-origin")
@@ -238,7 +259,10 @@ if ($UseParallel) {
         $run = ($runOutput -join "`n") | ConvertFrom-Json
         $imgArr = @(foreach ($item in $run.items) {
             $chosen = ""
-            if ($item.result -and $item.result.exports) {
+            if ($item.PSObject.Properties["primary_raster"] -and $item.primary_raster -and (Test-Path -LiteralPath $item.primary_raster -PathType Leaf)) {
+                $chosen = [string]$item.primary_raster
+            }
+            if (-not $chosen -and $item.result -and $item.result.PSObject.Properties["exports"] -and $item.result.exports) {
                 foreach ($ex in $item.result.exports) {
                     if ([string]$ex -match '\.(png|tif|tiff)$' -and (Test-Path -LiteralPath $ex -PathType Leaf)) {
                         $chosen = [string]$ex
@@ -248,7 +272,10 @@ if ($UseParallel) {
             }
             if (-not $chosen -and $item.result -and $item.result.opju) {
                 $od = Split-Path -Parent $item.result.opju
-                $cand = Get-ChildItem -LiteralPath $od -Filter "*.png" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*_panel_*" } | Select-Object -First 1
+                $opjuStem = [System.IO.Path]::GetFileNameWithoutExtension([string]$item.result.opju)
+                $cands = @(Get-ChildItem -LiteralPath $od -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\.(png|tif|tiff)$' -and $_.Name -notlike "*_panel_*" -and $_.BaseName -notlike "*.tmp" })
+                $exact = $cands | Where-Object { $_.BaseName -ieq $opjuStem -or $_.BaseName -like "*$opjuStem*" } | Select-Object -First 1
+                $cand  = if ($exact) { $exact } else { $cands | Select-Object -First 1 }
                 if ($cand) { $chosen = $cand.FullName }
             }
             if (-not $chosen) {
@@ -307,8 +334,17 @@ if ((-not $SkipLocalGuard) -and ($SubCmd -in @("validate", "run", "run-batch", "
 }
 
 $RunStartedEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-& $Py -B $BootstrapPy $EffectiveSub @PassArray
-$ExitCode = $LASTEXITCODE
+if ($SubCmd -eq "validate" -and $ConfigList.Count -gt 1) {
+    $ExitCode = 0
+    $NonCfgFlags = @($PassArray | Where-Object { $ConfigList -notcontains $_ })
+    foreach ($cfg in $ConfigList) {
+        & $Py -B $BootstrapPy validate $cfg @NonCfgFlags
+        if ($LASTEXITCODE -ne 0) { $ExitCode = $LASTEXITCODE; break }
+    }
+} else {
+    & $Py -B $BootstrapPy $EffectiveSub @PassArray
+    $ExitCode = $LASTEXITCODE
+}
 
 if ($ExitCode -eq 0 -and (-not $NoPostAudit) -and ($SubCmd -in @("run", "run-batch", "plot-and-embed")) -and $ConfigList.Count -gt 0) {
     Write-Output "=== LOCAL POST-EXPORT AUDIT ==="
