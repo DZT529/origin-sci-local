@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.bak
+*.tmp
+*.log
+*.opju
+*.png
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+*.pdf
+*.pptx
+*.xlsx
+.DS_Store
+Thumbs.db
+run_manifest.json

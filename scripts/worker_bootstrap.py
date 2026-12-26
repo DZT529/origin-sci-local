@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""Isolated OriginPro parallel worker bootstrap (zero edits to upstream origin-sci-pipeline).
+
+Each worker runs in its own Python subprocess with its own isolated TEMP/TMP directory and
+monkey-patches `origin_builder._initialize_origin_handle` to instantiate `OriginExt.Application()`
+(instead of `ApplicationCOMSI`, which shares a single Origin process on Origin 2025b).
+
+Safety guarantees:
+- Queries the COM server's real PID via `__so_owner_pid`, verifies `CreationTime >= started`
+  and `-embedding` cmdline, and writes the PID to `SCIORIGIN_WORKER_PID_FILE` so the parent
+  supervisor can force-reap it even if this Python process hangs inside COM.
+- Injects `@N=1; @V=1; doc -s;` to suppress modal dialogs.
+- Reuses one warm Origin instance across tasks assigned to this worker slot, then exits and
+  reaps ONLY its own owned Origin PID handle (never touches other workers or desktop Origin).
+"""
+from __future__ import annotations
+
+import atexit
+import json
+import math
+import os
+import runpy
+import sys
+import time
+from functools import partial
+from pathlib import Path
+from typing import Any, Optional, Tuple
+
+import local_guard
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+UPSTREAM_SCRIPTS = Path(
+    os.environ.get(
+        "SCIORIGIN_UPSTREAM_SCRIPTS",
+        str(SCRIPT_DIR.parent.parent / "origin-sci-pipeline" / "scripts"),
+    )
+)
+if not UPSTREAM_SCRIPTS.is_dir():
+    UPSTREAM_SCRIPTS = Path(os.path.expanduser("~")) / ".claude" / "skills" / "origin-sci-pipeline" / "scripts"
+
+if str(UPSTREAM_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(UPSTREAM_SCRIPTS))
+
+PID_FILE = Path(os.environ["SCIORIGIN_WORKER_PID_FILE"]) if os.environ.get("SCIORIGIN_WORKER_PID_FILE") else None
+SLOT_ID = os.environ.get("SCIORIGIN_PARALLEL_SLOT", "0")
+
+
+def _write_pid_file(pid: int) -> None:
+    if PID_FILE is None:
+        return
+    try:
+        nonce = os.environ.get("SCIORIGIN_RUN_NONCE", "")
+        local_guard.write_pid_claim(PID_FILE, pid, nonce=nonce)
+    except Exception:
+        pass
+
+
+def _clear_pid_file() -> None:
+    if PID_FILE is None:
+        return
+    try:
+        if PID_FILE.exists():
+            PID_FILE.unlink()
+    except Exception:
+        pass
+
+
+def _claim_isolated_origin_process(app: Any, started: float, existing_pids: set[int]) -> Optional[Tuple[int, Any]]:
+    import psutil
+    import win32api
+    import win32con
+    import win32process
+
+    app.LT_set_var("__so_owner_pid", 0)
+    app.LT_execute("run -pye __import__('originpro').set_lt_var('__so_owner_pid',__import__('os').getpid());")
+    value = app.LT_evaluate("__so_owner_pid")
+    app.LT_execute("del -vs __so_owner_pid;")
+    if not math.isfinite(value) or value <= 0 or int(value) != value:
+        return None
+    pid = int(value)
+    if pid in existing_pids:
+        return None
+
+    flags = win32con.PROCESS_QUERY_INFORMATION | win32con.PROCESS_VM_READ | win32con.PROCESS_TERMINATE | win32con.SYNCHRONIZE
+    handle = win32api.OpenProcess(flags, False, pid)
+    try:
+        created = win32process.GetProcessTimes(handle)["CreationTime"].timestamp()
+        cmdline = [str(a).lower() for a in psutil.Process(pid).cmdline()[1:]]
+        is_owned = (created >= started - 2.0) and ("-embedding" in cmdline)
+    except Exception:
+        handle.Close()
+        raise
+    if not is_owned:
+        handle.Close()
+        return None
+    return pid, handle
+
+
+def _force_reap_owned(pid: int, handle: Any, wait_ms: int = 1200) -> None:
+    import win32api
+    import win32event
+
+    try:
+        if win32event.WaitForSingleObject(handle, wait_ms) == win32event.WAIT_OBJECT_0:
+            return
+        win32api.TerminateProcess(handle, 0)
+        win32event.WaitForSingleObject(handle, 2500)
+    finally:
+        try:
+            handle.Close()
+        except Exception:
+            pass
+        _clear_pid_file()
+
+
+def _install_multi_instance_patch() -> None:
+    import origin_builder  # type: ignore
+    import origin_compat as oc  # type: ignore
+    if str(SCRIPT_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPT_DIR))
+    import opju_polish  # type: ignore
+
+    native_page_export = origin_builder.export_origin_publication_figures
+    native_raster_export = oc.safe_expgraph_tif_and_png
+    origin_builder._interprocess_origin_lock = local_guard.origin_automation_slot
+    oc.run_live_doctor_probes = partial(oc.run_live_doctor_probes, op_factory=origin_builder.origin_session)
+
+    def _export_compact_page(op: Any, gp: Any, *args: Any, **kwargs: Any) -> Any:
+        """Keep native YL/Legend/fsize untouched; only nudge native XB upward if it risks bottom Page-crop clipping."""
+        size = origin_builder._PAGE_TARGET_INCHES.get(gp.name)
+        if not (
+            kwargs.get("prepare_page", "generated") == "generated"
+            and kwargs.get("margin_mode", kwargs.get("export_spec", {}).get("margin_mode", 2)) == 2
+            and size and size[0] < 4.0 and size[1] < 3.5
+            and len(gp) == 1
+            and abs(oc.get_session_capabilities().version_float - 10.2502) < 0.00001
+        ):
+            return native_page_export(op, gp, *args, **kwargs)
+
+        origin_builder.flush_page_overlays(op, gp)
+        gl = gp[0]
+        bounds = origin_builder._query_grobj_lt_bbox_page_pct(op, gp, 1, "XB", refresh=True)
+        if bounds is not None:
+            xl, xt, xw, xh = bounds
+            if xw > 0.0 and xh > 0.0 and (xt + xh) > 96.5:
+                _left, top, _width, height, _, _ = origin_builder._query_layer_rect_page_pct(op, gp, 1, {})
+                layer_bottom = top + height
+                # Detach from AutoPos (attach=2) to Page-attached (attach=1) so the COM text shield
+                # reads XB's exact LabTalk bbox instead of falling back to un-nudged AutoPos coordinates.
+                gl.lt_exec("XB.attach=1;")
+                target_top = max(layer_bottom + 6.0, 96.0 - xh)
+                if target_top < xt:
+                    origin_builder._set_grobj_lt_left_top_page_pct(op, gp, gl, 1, "XB", xl, target_top)
+        return native_page_export(op, gp, *args, **kwargs)
+
+    def _export_clean_page(*args: Any, **kwargs: Any) -> Any:
+        result = native_raster_export(*args, **kwargs)
+        if kwargs.get("margin_mode") != 2 or not result.get("png"):
+            return result
+        import numpy as np
+        from PIL import Image
+
+        path = result["png"]
+        with Image.open(path) as image:
+            if image.mode != "RGB" or min(image.size) < 32:
+                return result
+            pixels = np.asarray(image)
+            outer = np.concatenate((pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1]))
+            inner = pixels[1:-1, 1:-1]
+            rim = np.concatenate((inner[0], inner[-1], inner[:, 0], inner[:, -1]))
+            border = outer[0].astype(np.int16)
+            background = np.median(rim, axis=0)
+            if not (np.all(outer == border) and np.max(np.abs(border - background)) >= 32
+                    and (np.max(np.abs(rim - background), axis=1) <= 15).mean() > 0.9):
+                return result
+            options = {key: image.info[key] for key in ("dpi", "icc_profile") if key in image.info}
+        # Remove Origin's single-pixel export frame without changing physical size or hiding clipped ink.
+        Image.fromarray(np.pad(inner, ((1, 1), (1, 1), (0, 0)), mode="edge")).save(path, **options)
+        return result
+
+    origin_builder.export_origin_publication_figures = _export_compact_page
+    oc.safe_expgraph_tif_and_png = _export_clean_page
+
+    _owned_ref: dict[str, Any] = {"pid": None, "handle": None, "app": None}
+    _orig_save_patched = {"done": False}
+
+    def _atexit_reap() -> None:
+        app = _owned_ref.pop("app", None)
+        pid = _owned_ref.pop("pid", None)
+        handle = _owned_ref.pop("handle", None)
+        if app is not None:
+            try:
+                app.LT_execute("doc -s;")
+            except Exception:
+                pass
+            try:
+                app.Exit(True)
+            except Exception:
+                pass
+        if pid is not None and handle is not None:
+            try:
+                _force_reap_owned(pid, handle, wait_ms=1500)
+            except Exception:
+                pass
+
+    atexit.register(_atexit_reap)
+
+    def _wrap_op_save(op: Any) -> None:
+        if _orig_save_patched["done"] or not hasattr(op, "save"):
+            return
+        orig_save = op.save
+
+        def _polished_save(*args: Any, **kwargs: Any) -> Any:
+            cfg_p = None
+            for tok in sys.argv[1:]:
+                if str(tok).lower().endswith(".json") and Path(tok).is_file():
+                    cfg_p = Path(tok)
+                    break
+            save_p = None
+            if args and isinstance(args[0], (str, os.PathLike)):
+                save_p = Path(args[0])
+            elif isinstance(kwargs.get("fpath"), (str, os.PathLike)):
+                save_p = Path(kwargs["fpath"])
+            try:
+                opju_polish.polish_live_project(op, cfg_p, save_path=save_p)
+            except Exception:
+                pass
+            return orig_save(*args, **kwargs)
+
+        op.save = _polished_save
+        _orig_save_patched["done"] = True
+
+    def _patched_initialize(op: Any, operation: str = "origin_session") -> None:
+        local_guard.require_origin_capacity()
+        _wrap_op_save(op)
+        from OriginExt import Application  # type: ignore
+        from win32process import EnumProcesses  # type: ignore
+
+        try:
+            if op.oext:
+                with local_guard.origin_com_init_lock():
+                    existing_pids = set(EnumProcesses())
+                    started = time.time()
+                    app = Application()
+                    owned = _claim_isolated_origin_process(app, started, existing_pids)
+                    if owned is None:
+                        raise RuntimeError("OriginExt.Application() did not return a freshly spawned -Embedding process")
+                    pid, handle = owned
+                    _owned_ref.update(pid=pid, handle=handle, app=app)
+                    _write_pid_file(pid)
+                    op.po._sciorigin_owned_process = owned
+                    op.po._app = app
+            op.set_show(False)
+            # Suppress Origin modal save/prompt dialogs.
+            try:
+                op.lt_exec("@N=1; @V=1; doc -s;")
+            except Exception:
+                pass
+            op.new()
+        except Exception as exc:
+            _patched_safe_exit(op)
+            raise local_guard.OriginStartError(
+                "ORIGIN_START_FAILED", f"[slot={SLOT_ID}] {operation}: {exc}"
+            ) from exc
+
+        try:
+            oc.detect_live_session_capabilities(op)
+        except Exception:
+            pass
+
+    def _patched_safe_exit(op: Any, *, clean_project: bool = False) -> Optional[BaseException]:
+        po_obj = getattr(op, "po", None)
+        external = getattr(op, "oext", False)
+        owned_process = vars(po_obj).pop("_sciorigin_owned_process", None) if (po_obj is not None and external) else None
+        try:
+            if owned_process is not None:
+                app = getattr(po_obj, "_app", None)
+                if app is not None:
+                    try:
+                        app.LT_execute("doc -s;")
+                    except Exception:
+                        pass
+                    try:
+                        app.Exit(True)
+                    except Exception:
+                        pass
+        except Exception as exc:
+            return exc
+        finally:
+            if owned_process is not None:
+                po_obj._app = None
+                pid, handle = owned_process
+                _owned_ref["pid"] = None
+                _owned_ref["handle"] = None
+                _owned_ref["app"] = None
+                _force_reap_owned(pid, handle, wait_ms=1500)
+        return None
+
+    def _patched_open_fresh(op: Any, *, operation: str = "origin_session") -> set[int]:
+        _patched_initialize(op, operation=operation)
+        pid = _owned_ref.get("pid")
+        return {int(pid)} if pid else set()
+
+    # Patch both init and exit so every parallel worker owns & reaps its own Origin64.exe (v9.4 & v9.6+)
+    if hasattr(origin_builder, "_open_fresh_origin_handle"):
+        origin_builder._open_fresh_origin_handle = _patched_open_fresh
+    origin_builder._initialize_origin_handle = _patched_initialize
+    origin_builder._safe_origin_exit = _patched_safe_exit
+
+
+def main() -> int:
+    _install_multi_instance_patch()
+    if sys.argv[1:]:
+        try:
+            runpy.run_path(str(UPSTREAM_SCRIPTS / "run_pipeline.py"), run_name="__main__")
+        except local_guard.OriginStartError as exc:
+            print(json.dumps(exc.result, ensure_ascii=False))
+            return 2
+        return 0
+
+    import origin_builder
+    import run_pipeline  # type: ignore
+
+    # Start before the upstream stdin reader so a blocked worker can answer its first request.
+    try:
+        with origin_builder.shared_origin_session(strict_isolation=True):
+            run_pipeline._run_mcp_worker()
+    except local_guard.OriginStartError as exc:
+        line = sys.stdin.readline()
+        if line:
+            request = json.loads(line)
+            if request.get("op") != "shutdown":
+                print(json.dumps({"id": request.get("id"), "cli_exit_code": 2, "result": exc.result}, ensure_ascii=False), flush=True)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

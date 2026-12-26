@@ -1,0 +1,224 @@
+# Decoupled Local Wrapper for OriginSci (origin-sci-local)
+# Features:
+# - Auto-locks SCIORIGIN_PYTHON to D:\conda-envs\hfo2-plot\python.exe
+# - Pre-validates configs & --manifest batches (journal/PPT separation, font floors, exact-case whitelist, optional --fix)
+# - Uses one shared Origin automation slot, with per-task timeouts and owned PID reaping
+# - Automatically runs post-export .opju + PDF audit after run/run-batch/run-parallel
+# - Supports one-shot `plot-and-embed` (validate -> run/run-parallel -> post-audit -> embed-ppt)
+$RawArgs = @($args | ForEach-Object { [string]$_ })
+$ErrorActionPreference = "Stop"
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+$env:PYTHONDONTWRITEBYTECODE = "1"
+
+$DefaultPy = "D:\conda-envs\hfo2-plot\python.exe"
+if (Test-Path -LiteralPath $DefaultPy) {
+    if (-not $env:SCIORIGIN_PYTHON -or -not (Test-Path -LiteralPath $env:SCIORIGIN_PYTHON)) {
+        $env:SCIORIGIN_PYTHON = $DefaultPy
+    }
+}
+$Py = if ($env:SCIORIGIN_PYTHON) { $env:SCIORIGIN_PYTHON } else { "python" }
+
+$LocalScriptsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$LocalRoot       = Split-Path -Parent $LocalScriptsDir
+$SkillsRoot      = Split-Path -Parent $LocalRoot
+$UpstreamPs1     = Join-Path $SkillsRoot "origin-sci-pipeline\scripts\invoke_sciorigin.ps1"
+if (-not (Test-Path -LiteralPath $UpstreamPs1)) {
+    $UpstreamPs1 = Join-Path $env:USERPROFILE ".claude\skills\origin-sci-pipeline\scripts\invoke_sciorigin.ps1"
+}
+$GuardPy    = Join-Path $LocalScriptsDir "local_guard.py"
+$ParallelPy = Join-Path $LocalScriptsDir "parallel_runner.py"
+$BootstrapPy = Join-Path $LocalScriptsDir "worker_bootstrap.py"
+$EmbedPptPy = Join-Path $LocalRoot "postprocess\embed_ppt.py"
+
+if ($RawArgs.Count -eq 0) {
+    Write-Output "Usage: invoke_local.ps1 <doctor|switch-origin|init-preset|inspect|validate|run|run-batch|run-parallel|plot-and-embed|audit-pdf|embed-ppt> [args...]"
+    exit 0
+}
+
+$SubCmd = $RawArgs[0]
+$Rest   = if ($RawArgs.Count -gt 1) { @($RawArgs[1..($RawArgs.Count - 1)]) } else { @() }
+
+# Extract local-only flags
+$TargetMode     = "auto"
+$RunMode        = "regression"
+$ResumeRun      = $false
+$SkipLocalGuard = $false
+$AutoFix        = $false
+$NoPostAudit    = $false
+$Workers        = 1
+$TaskTimeoutS   = 120
+$AutoHeal       = 0
+$PptxTarget     = ""
+$SlideMode      = "one_per_slide"
+$DeckTitle      = "OriginSci Figure Overview"
+$BatchSize      = 2
+$PassThrough    = New-Object System.Collections.Generic.List[string]
+
+$Rest = @($Rest)
+for ($i = 0; $i -lt $Rest.Count; $i++) {
+    $tok = $Rest[$i]
+    if ($tok -eq "--target" -and ($i + 1) -lt $Rest.Count) {
+        if ($SubCmd -eq "init-preset") { $PassThrough.Add($tok); $PassThrough.Add($Rest[$i + 1]); $i++; continue }
+        $TargetMode = $Rest[$i + 1]; $i++; continue
+    }
+    if ($tok -eq "--mode" -and ($i + 1) -lt $Rest.Count) { $RunMode = $Rest[$i + 1]; $i++; continue }
+    if ($tok -eq "--resume") { $ResumeRun = $true; continue }
+    if ($tok -eq "--skip-local-guard") { $SkipLocalGuard = $true; continue }
+    if ($tok -eq "--fix") { $AutoFix = $true; continue }
+    if ($tok -eq "--no-post-audit") { $NoPostAudit = $true; continue }
+    if ($tok -eq "--workers" -and ($i + 1) -lt $Rest.Count) { $Workers = [int]$Rest[$i + 1]; $i++; continue }
+    if ($tok -eq "--timeout-s" -and ($i + 1) -lt $Rest.Count) { $TaskTimeoutS = [int]$Rest[$i + 1]; $i++; continue }
+    if ($tok -eq "--auto-heal" -and ($i + 1) -lt $Rest.Count) { $AutoHeal = [int]$Rest[$i + 1]; $PassThrough.Add($tok); $PassThrough.Add($Rest[$i + 1]); $i++; continue }
+    if ($SubCmd -eq "plot-and-embed" -and $tok -eq "--pptx" -and ($i + 1) -lt $Rest.Count) { $PptxTarget = $Rest[$i + 1]; $i++; continue }
+    if ($SubCmd -eq "plot-and-embed" -and $tok -eq "--slide-mode" -and ($i + 1) -lt $Rest.Count) { $SlideMode = $Rest[$i + 1]; $i++; continue }
+    if ($SubCmd -eq "plot-and-embed" -and $tok -eq "--deck-title" -and ($i + 1) -lt $Rest.Count) { $DeckTitle = $Rest[$i + 1]; $i++; continue }
+    if ($SubCmd -eq "plot-and-embed" -and $tok -eq "--batch-size" -and ($i + 1) -lt $Rest.Count) { $BatchSize = [int]$Rest[$i + 1]; $i++; continue }
+    $PassThrough.Add($tok)
+}
+
+$PassArray = @($PassThrough.ToArray())
+
+if ($SubCmd -eq "init-preset") {
+    & $Py -B $GuardPy init-preset @PassArray
+    exit $LASTEXITCODE
+}
+
+if ($SubCmd -eq "audit-pdf") {
+    & $Py -B $GuardPy audit-pdf @PassArray
+    exit $LASTEXITCODE
+}
+
+if ($SubCmd -in @("run", "run-batch", "run-parallel", "plot-and-embed", "embed-ppt")) {
+    $preflightOut = & $Py -B $GuardPy preflight
+    if ($LASTEXITCODE -ne 0) {
+        if ($Py -ne $DefaultPy -and (Test-Path -LiteralPath $DefaultPy)) {
+            $Py = $DefaultPy
+            $env:SCIORIGIN_PYTHON = $DefaultPy
+            $preflightOut = & $Py -B $GuardPy preflight
+        }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Output $preflightOut
+            exit $LASTEXITCODE
+        }
+    }
+}
+
+if ($SubCmd -eq "embed-ppt") {
+    & $Py -B $EmbedPptPy @PassArray
+    exit $LASTEXITCODE
+}
+
+if ($SubCmd -eq "switch-origin") {
+    Write-Output "=== CURRENT INSTALLED ORIGINS & COM BINDING ==="
+    & $Py -B $GuardPy health
+    Write-Output ""
+    Write-Output "To switch Windows COM server between Origin 2025 and Origin 2026, run ONE of these in an Administrator PowerShell:"
+    Write-Output '  # Switch COM to Origin 2026 (v10.3.5):'
+    Write-Output '  Start-Process -Verb RunAs -FilePath "D:\origin\Origin64.exe" -ArgumentList "/regserver"'
+    Write-Output '  # Switch COM to Origin 2025b (v10.2.5):'
+    Write-Output '  Start-Process -Verb RunAs -FilePath "D:\origin2025\Origin64.exe" -ArgumentList "/regserver"'
+    exit 0
+}
+
+if ($SubCmd -eq "doctor" -and $PassThrough -notcontains "--live") {
+    & pwsh -NoProfile -File $UpstreamPs1 doctor @PassArray
+    $ec = $LASTEXITCODE
+    Write-Output "=== LOCAL HEALTH ==="
+    & $Py -B $GuardPy health
+    exit $ec
+}
+
+function Get-TargetConfigs([System.Collections.Generic.List[string]]$Tokens) {
+    $cfgs = New-Object System.Collections.Generic.List[string]
+    for ($j = 0; $j -lt $Tokens.Count; $j++) {
+        if ($Tokens[$j] -eq "--manifest" -and ($j + 1) -lt $Tokens.Count) {
+            $mf = $Tokens[$j + 1]
+            if (Test-Path -LiteralPath $mf) {
+                $expanded = & $Py -B $GuardPy expand-manifest $mf
+                foreach ($ep in $expanded) {
+                    if ($ep -and (Test-Path -LiteralPath $ep)) { $cfgs.Add($ep) }
+                }
+            }
+            $j++
+            continue
+        }
+        if ($Tokens[$j] -match '\.json$' -and (Test-Path -LiteralPath $Tokens[$j])) {
+            $cfgs.Add($Tokens[$j])
+        }
+    }
+    return $cfgs
+}
+
+$ConfigList = @(Get-TargetConfigs $PassThrough)
+
+# Batch commands reuse one isolated worker unless --skip-origin is passed.
+$SkipOrigin = ($PassThrough -contains "--skip-origin")
+$UseIsolatedRun = ($SubCmd -in @("run", "run-batch", "plot-and-embed")) -and (-not $SkipOrigin) -and ($ConfigList.Count -gt 0)
+$UseParallel = ($SubCmd -eq "run-parallel") -or $UseIsolatedRun
+if ($SubCmd -eq "plot-and-embed" -and $PptxTarget -and -not $UseIsolatedRun) {
+    Write-Output '{"status":"error","error_code":"NATIVE_PLOT_REQUIRED","error":"plot-and-embed requires valid configs and native OPJU output from this run."}'
+    exit 2
+}
+if ($UseParallel) {
+    $effW = if ($SubCmd -eq "run") { 1 } else { $Workers }
+    $pArgs = @($ConfigList) + @("--workers", "$effW", "--timeout-s", "$TaskTimeoutS", "--auto-heal", "$AutoHeal", "--target", "$TargetMode", "--mode", "$RunMode")
+    if ($ResumeRun) { $pArgs += "--resume" }
+    if ($AutoFix) { $pArgs += "--fix" }
+    if ($SkipLocalGuard) { $pArgs += "--skip-local-guard" }
+    if ($NoPostAudit) { $pArgs += "--no-post-audit" }
+    if ($SubCmd -ne "plot-and-embed" -or -not $PptxTarget) {
+        & $Py -B $ParallelPy @pArgs
+        exit $LASTEXITCODE
+    }
+    $runOutput = & $Py -B $ParallelPy @pArgs
+    $ExitCode = $LASTEXITCODE
+    Write-Output $runOutput
+    if ($ExitCode -ne 0) { exit $ExitCode }
+
+    $run = ($runOutput -join "`n") | ConvertFrom-Json
+    Write-Output "=== EMBEDDING INTO PPTX ==="
+    if ($run.manifest_path -and (Test-Path -LiteralPath $run.manifest_path -PathType Leaf)) {
+        & $Py -B $EmbedPptPy --manifest $run.manifest_path --pptx $PptxTarget --slide-mode $SlideMode --deck-title $DeckTitle --batch-size $BatchSize
+        exit $LASTEXITCODE
+    }
+    $opjuArr = @(foreach ($item in $run.items) {
+        if (-not $item.result.opju -or -not (Test-Path -LiteralPath $item.result.opju -PathType Leaf)) {
+            [Console]::Error.WriteLine("No OPJU produced for $($item.config)")
+            exit 2
+        }
+        $item.result.opju
+    })
+    & $Py -B $EmbedPptPy --opju @opjuArr --pptx $PptxTarget --slide-mode $SlideMode --deck-title $DeckTitle --batch-size $BatchSize
+    exit $LASTEXITCODE
+}
+
+$EffectiveSub = if ($SubCmd -eq "plot-and-embed") { "run-batch" } else { $SubCmd }
+
+# Pre-flight local guard for single-session validate / run / run-batch / plot-and-embed
+if ((-not $SkipLocalGuard) -and ($SubCmd -in @("validate", "run", "run-batch", "plot-and-embed"))) {
+    foreach ($cfg in $ConfigList) {
+        $gArgs = @("validate", $cfg, "--target", $TargetMode)
+        if ($AutoFix) { $gArgs += "--fix" }
+        $guardOut = & $Py -B $GuardPy @gArgs
+        if ($LASTEXITCODE -ne 0) {
+            Write-Output $guardOut
+            exit $LASTEXITCODE
+        }
+        if ($AutoFix) {
+            Write-Output $guardOut
+        }
+    }
+}
+
+$RunStartedEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+& $Py -B $BootstrapPy $EffectiveSub @PassArray
+$ExitCode = $LASTEXITCODE
+
+if ($ExitCode -eq 0 -and (-not $NoPostAudit) -and ($SubCmd -in @("run", "run-batch", "plot-and-embed")) -and $ConfigList.Count -gt 0) {
+    Write-Output "=== LOCAL POST-EXPORT AUDIT ==="
+    & $Py -B $GuardPy post-audit @ConfigList --run-started-epoch $RunStartedEpoch
+    if ($LASTEXITCODE -ne 0) { $ExitCode = $LASTEXITCODE }
+}
+
+exit $ExitCode

@@ -1,0 +1,1348 @@
+#!/usr/bin/env python3
+"""Local guardrails and workflow helpers for OriginSci:
+1. Pre-flight config validation + optional --fix auto-repair (journal vs PPT preset, font floors, exact-case whitelist).
+2. Preset scaffolding (init-preset) for Nature/ACS/Cell/PPT configs.
+3. Manifest expansion (expand-manifest) for --manifest batch.json pre-validation & post-audit.
+4. Post-export audit (audit-pdf & post-audit) via PyMuPDF (non-empty .opju/.pdf, physical mm width/height, fonts, min pt).
+5. Health & safe Origin -Embedding PID snapshot/cleanup (never touches user's interactive desktop Origin sessions).
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+LOCAL_ROOT = Path(__file__).resolve().parent.parent
+RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
+PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
+
+UPSTREAM_WIDTH_MM: Dict[str, float] = {
+    "nature_single_89mm": 89.0,
+    "nature_double_183mm": 183.0,
+    "science_single_55mm": 55.0,
+    "science_double_184mm": 184.0,
+    "cell_single_85mm": 85.0,
+    "cell_double_174mm": 174.0,
+    "acs_single_3.25in": 82.55,
+    "ieee_single_3.5in": 88.9,
+}
+
+SKIP_STRING_KEYS = {
+    "output_dir", "input_file", "file", "style_preset", "style_architecture",
+    "theme", "palette", "journal_spec",
+    "mode", "panel_id", "table_key", "formats", "crop", "compression",
+    "color", "marker_style", "line_style", "legend_style", "mark",
+}
+
+
+def _load_json(path: Path) -> Dict[str, Any]:
+    with path.open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _save_json(path: Path, data: Dict[str, Any]) -> None:
+    with path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+
+
+def _iter_strings(obj: Any, prefix: str = "") -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in SKIP_STRING_KEYS:
+                continue
+            out.extend(_iter_strings(v, f"{prefix}.{k}" if prefix else str(k)))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            out.extend(_iter_strings(v, f"{prefix}[{i}]"))
+    elif isinstance(obj, str):
+        out.append((prefix, obj))
+    return out
+
+
+def _iter_font_fields(obj: Any, prefix: str = "") -> List[Tuple[str, str, float]]:
+    out: List[Tuple[str, str, float]] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            p = f"{prefix}.{k}" if prefix else str(k)
+            if isinstance(v, (int, float)) and any(tok in k.lower() for tok in ("font_size", "fontsize", "_pt")):
+                if any(tok in k.lower() for tok in ("axis_title", "title_font", "tick", "legend", "callout", "panel_tag", "label_font")):
+                    out.append((p, k.lower(), float(v)))
+            else:
+                out.extend(_iter_font_fields(v, p))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            out.extend(_iter_font_fields(v, f"{prefix}[{i}]"))
+    return out
+
+
+def _fix_obj_recursive(
+    obj: Any,
+    whitelist: List[str],
+    min_axis: float,
+    min_tick: float,
+    min_legend: float,
+    changes: List[str],
+    prefix: str = "",
+) -> Any:
+    if isinstance(obj, dict):
+        for k, v in list(obj.items()):
+            p = f"{prefix}.{k}" if prefix else str(k)
+            if k in SKIP_STRING_KEYS:
+                continue
+            if isinstance(v, str):
+                new_v = v
+                for canonical in whitelist:
+                    pat = re.compile(rf"(?<![A-Za-z0-9]){re.escape(canonical)}(?![A-Za-z0-9])", re.IGNORECASE)
+                    new_v = pat.sub(canonical, new_v)
+                if new_v != v:
+                    obj[k] = new_v
+                    changes.append(f"case: {p} '{v}' -> '{new_v}'")
+            elif isinstance(v, (int, float)) and any(tok in k.lower() for tok in ("font_size", "fontsize", "_pt")):
+                kl = k.lower()
+                if ("axis_title" in kl or "title_font" in kl) and float(v) < min_axis:
+                    obj[k] = min_axis
+                    changes.append(f"font: {p} {v} -> {min_axis} pt")
+                elif "tick" in kl and float(v) < min_tick:
+                    obj[k] = min_tick
+                    changes.append(f"font: {p} {v} -> {min_tick} pt")
+                elif "legend" in kl and float(v) < min_legend:
+                    obj[k] = min_legend
+                    changes.append(f"font: {p} {v} -> {min_legend} pt")
+            else:
+                _fix_obj_recursive(v, whitelist, min_axis, min_tick, min_legend, changes, p)
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            p = f"{prefix}[{i}]"
+            if isinstance(v, str):
+                new_v = v
+                for canonical in whitelist:
+                    pat = re.compile(rf"(?<![A-Za-z0-9]){re.escape(canonical)}(?![A-Za-z0-9])", re.IGNORECASE)
+                    new_v = pat.sub(canonical, new_v)
+                if new_v != v:
+                    obj[i] = new_v
+                    changes.append(f"case: {p} '{v}' -> '{new_v}'")
+            else:
+                _fix_obj_recursive(v, whitelist, min_axis, min_tick, min_legend, changes, p)
+    return obj
+
+
+def validate_config(
+    config_path: Path,
+    target: str = "auto",
+    fix: bool = False,
+    default_journal_spec: str = "nature_double_183mm",
+) -> Dict[str, Any]:
+    rules = _load_json(RULES_PATH)
+    cfg = _load_json(config_path)
+
+    journal_spec = str(cfg.get("journal_spec") or "").strip()
+    export_cfg = cfg.get("export") if isinstance(cfg.get("export"), dict) else {}
+    formats = [str(f).lower() for f in (export_cfg.get("formats") or [])]
+
+    eff_target = target
+    if eff_target == "auto":
+        if "pdf" in formats or "tif" in formats or "tiff" in formats or "eps" in formats:
+            eff_target = "journal"
+        elif journal_spec == "presentation_4_3":
+            eff_target = "ppt"
+        else:
+            eff_target = "journal"
+
+    floors = rules.get("journal_font_floors_pt") or {}
+    min_axis = float(floors.get("axis_title_pt", 8.0)) if eff_target == "journal" else 14.0
+    min_tick = float(floors.get("tick_label_pt", 7.0)) if eff_target == "journal" else 12.0
+    min_legend = float(floors.get("legend_pt", 7.0)) if eff_target == "journal" else 12.0
+    forbidden = set(rules.get("forbidden_journal_specs") or ["presentation_4_3"])
+    whitelist = list(rules.get("case_whitelist") or [])
+
+    applied_fixes: List[str] = []
+    if fix:
+        fixed = copy.deepcopy(cfg)
+        if eff_target == "journal":
+            if not journal_spec or journal_spec in forbidden:
+                fixed["journal_spec"] = default_journal_spec
+                applied_fixes.append(f"journal_spec: '{journal_spec}' -> '{default_journal_spec}'")
+            exp = fixed.setdefault("export", {})
+            if isinstance(exp, dict) and exp.get("crop") != "page":
+                old_crop = exp.get("crop")
+                exp["crop"] = "page"
+                applied_fixes.append(f"export.crop: '{old_crop}' -> 'page'")
+        _fix_obj_recursive(fixed, whitelist, min_axis, min_tick, min_legend, applied_fixes)
+        if applied_fixes:
+            bak_path = config_path.with_suffix(config_path.suffix + ".bak")
+            shutil.copy2(config_path, bak_path)
+            _save_json(config_path, fixed)
+            cfg = fixed
+            journal_spec = str(cfg.get("journal_spec") or "").strip()
+            export_cfg = cfg.get("export") if isinstance(cfg.get("export"), dict) else {}
+
+    blocking: List[Dict[str, str]] = []
+    warnings: List[Dict[str, str]] = []
+
+    if eff_target == "journal":
+        if not journal_spec:
+            blocking.append({
+                "code": "LOCAL_MISSING_JOURNAL_SPEC",
+                "message": "Journal target requires explicit journal_spec (e.g., nature_single_89mm, nature_double_183mm, acs_single_3.25in, cell_single_85mm).",
+            })
+        elif journal_spec in forbidden:
+            blocking.append({
+                "code": "LOCAL_FORBIDDEN_PRESENTATION_SPEC",
+                "message": f"journal_spec='{journal_spec}' is a presentation preset and cannot be used for journal submission figures.",
+            })
+        crop = str(export_cfg.get("crop") or "").strip()
+        if crop and crop != "page":
+            warnings.append({
+                "code": "LOCAL_CROP_NOT_PAGE",
+                "message": f"export.crop='{crop}' may alter physical column width; set export.crop='page' for journal submission.",
+            })
+
+    for path_key, key_l, val in _iter_font_fields(cfg):
+        if "axis_title" in key_l or "title_font" in key_l:
+            if val < min_axis:
+                blocking.append({
+                    "code": "LOCAL_FONT_TOO_SMALL",
+                    "message": f"{path_key}={val} pt is below {eff_target} axis title floor ({min_axis} pt).",
+                })
+        elif "tick" in key_l:
+            if val < min_tick:
+                blocking.append({
+                    "code": "LOCAL_FONT_TOO_SMALL",
+                    "message": f"{path_key}={val} pt is below {eff_target} tick label floor ({min_tick} pt).",
+                })
+        elif "legend" in key_l:
+            if val < min_legend:
+                blocking.append({
+                    "code": "LOCAL_FONT_TOO_SMALL",
+                    "message": f"{path_key}={val} pt is below {eff_target} legend floor ({min_legend} pt).",
+                })
+
+    for path_key, text in _iter_strings(cfg):
+        for canonical in whitelist:
+            pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(canonical)}(?![A-Za-z0-9])", re.IGNORECASE)
+            for m in pattern.finditer(text):
+                found = m.group(0)
+                if found != canonical:
+                    blocking.append({
+                        "code": "LOCAL_CASE_MISMATCH",
+                        "message": f"{path_key} has '{found}' instead of exact-case '{canonical}' (in: {text!r}).",
+                    })
+
+    # Non-blocking DFT / MLIP physical-unit sanity checks
+    panels = cfg.get("panels") if isinstance(cfg.get("panels"), list) else []
+    for p_idx, panel in enumerate(panels):
+        if not isinstance(panel, dict):
+            continue
+        p_id = str(panel.get("panel_id") or f"panel_{p_idx}")
+        p_title = str(panel.get("title") or "").lower()
+        x_ax = panel.get("x_axis") if isinstance(panel.get("x_axis"), dict) else {}
+        y1_ax = panel.get("y1_axis") if isinstance(panel.get("y1_axis"), dict) else {}
+        y1_lbl = str(y1_ax.get("label") or "").lower()
+        y1_unit = str(y1_ax.get("unit") or "").strip()
+        x_unit = str(x_ax.get("unit") or "").strip()
+
+        if "force" in y1_lbl and y1_unit.lower() in ("ev", "mev"):
+            warnings.append({
+                "code": "DFT_MLIP_FORCE_UNIT_SANITY",
+                "message": f"{p_id}.y1_axis has force label {y1_ax.get('label')!r} with energy unit {y1_unit!r}; expected meV/Å or eV/Å.",
+            })
+        if ("parity" in p_id.lower() or "parity" in p_title) and x_unit and y1_unit and x_unit.lower() != y1_unit.lower():
+            warnings.append({
+                "code": "MLIP_PARITY_UNIT_MISMATCH",
+                "message": f"{p_id} parity plot has mismatched X unit ({x_unit!r}) vs Y1 unit ({y1_unit!r}).",
+            })
+        if "arrhenius" in p_title or "arrhenius" in p_id.lower():
+            y1_scale = str(y1_ax.get("scale") or "linear").lower()
+            if y1_scale != "log10" and "log" not in y1_lbl and "ln" not in y1_lbl:
+                warnings.append({
+                    "code": "MD_ARRHENIUS_LOG_SCALE",
+                    "message": f"{p_id} Arrhenius plot uses linear Y scale without log10/ln label; consider y1_axis.scale='log10'.",
+                })
+
+        # Inspect series values for log10 non-positive blocking error, force unit magnitude, and CDF bounds
+        xs_all: List[float] = []
+        ys_all: List[float] = []
+        for lyr in (panel.get("layers") or []):
+            if not isinstance(lyr, dict):
+                continue
+            for ser in (lyr.get("series") or []):
+                if not isinstance(ser, dict):
+                    continue
+                for v in (ser.get("x") or []):
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        xs_all.append(float(v))
+                for v in (ser.get("y") or []):
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        ys_all.append(float(v))
+        x_scale = str(x_ax.get("scale") or "linear").lower()
+        y1_scale = str(y1_ax.get("scale") or "linear").lower()
+        if x_scale == "log10" and any(v <= 0.0 for v in xs_all):
+            blocking.append({
+                "code": "LOCAL_LOG10_NONPOSITIVE",
+                "message": f"{p_id}.x_axis uses log10 scale but contains non-positive X values (min={min(xs_all)}).",
+            })
+        if y1_scale == "log10" and any(v <= 0.0 for v in ys_all):
+            blocking.append({
+                "code": "LOCAL_LOG10_NONPOSITIVE",
+                "message": f"{p_id}.y1_axis uses log10 scale but contains non-positive Y values (min={min(ys_all)}).",
+            })
+        if "force" in y1_lbl and y1_unit.lower() in ("ev/a", "ev/å") and ys_all and max(abs(v) for v in ys_all) > 5.0:
+            warnings.append({
+                "code": "DFT_MLIP_FORCE_MAGNITUDE_UNIT",
+                "message": f"{p_id}.y1_axis is labeled {y1_unit!r} but values reach {max(ys_all):.2f}; check if data is actually in meV/Å.",
+            })
+        if ("cdf" in p_id.lower() or "cumulative" in y1_lbl) and y1_unit == "%" and ys_all and (min(ys_all) < -1.0 or max(ys_all) > 105.0):
+            warnings.append({
+                "code": "MLIP_CDF_RANGE_SANITY",
+                "message": f"{p_id} CDF values [{min(ys_all):.1f}, {max(ys_all):.1f}] exceed [0, 100]%.",
+            })
+
+    return {
+        "status": "ok" if not blocking else "error",
+        "config": str(config_path),
+        "target": eff_target,
+        "journal_spec": journal_spec or None,
+        "applied_fixes": applied_fixes,
+        "blocking_errors": blocking,
+        "warnings": warnings,
+    }
+
+
+def init_preset(
+    preset_name: str,
+    out_path: Path,
+    title: Optional[str] = None,
+    target: str = "journal",
+    output_dir: Optional[str] = None,
+    theme_name: Optional[str] = None,
+    style_preset: Optional[str] = None,
+    palette_name: Optional[str] = None,
+    data_path: Optional[Path] = None,
+    sheet: Optional[str] = None,
+    x_col: Optional[str] = None,
+    y_cols: Optional[List[str]] = None,
+    aspect: str = "standard",
+) -> Dict[str, Any]:
+    presets = _load_json(PRESETS_PATH)
+
+    # 1. Check dedicated scientific chart templates (tpl_*)
+    if str(LOCAL_ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
+    import chart_templates  # type: ignore
+
+    available_themes = chart_templates.load_themes()
+    if theme_name and theme_name.strip() and theme_name.strip() not in available_themes:
+        return {
+            "status": "error",
+            "error_code": "UNKNOWN_THEME",
+            "requested_theme": theme_name.strip(),
+            "default_theme": chart_templates.get_default_theme_name(),
+            "available_themes": sorted(available_themes.keys()),
+        }
+
+    t_key, eff_style, pal_key, colors = chart_templates.resolve_theme(
+        theme_name=theme_name,
+        style_preset=style_preset,
+        palette_name=palette_name,
+    )
+
+    if preset_name in chart_templates.TEMPLATE_CATALOG:
+        eff_target = target if target in ("journal", "ppt") else "journal"
+        cfg = chart_templates.build_template_config(
+            preset_name,
+            target=eff_target,
+            title=title,
+            colors=colors,
+            theme_name=theme_name,
+            style_preset=style_preset,
+            palette_name=palette_name,
+            output_dir=output_dir,
+            data_path=data_path,
+            sheet=sheet,
+            x_col=x_col,
+            y_cols=y_cols,
+        )
+        if aspect and aspect != "standard":
+            cfg["canvas_aspect"] = aspect
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        _save_json(out_path, cfg)
+        res_out: Dict[str, Any] = {
+            "status": "ok",
+            "preset": preset_name,
+            "kind": "chart_template",
+            "target": eff_target,
+            "theme": t_key,
+            "style_preset": eff_style,
+            "palette": pal_key,
+            "output": str(out_path.resolve()),
+        }
+        if data_path is not None:
+            res_out["data_source"] = str(Path(data_path).resolve())
+        return res_out
+
+    all_presets = {**(presets.get("journal_presets") or {}), **(presets.get("ppt_presets") or {})}
+    if preset_name not in all_presets:
+        return {
+            "status": "error",
+            "error_code": "UNKNOWN_PRESET",
+            "available_size_presets": sorted(all_presets.keys()),
+            "available_chart_templates": sorted(chart_templates.TEMPLATE_CATALOG.keys()),
+        }
+    spec = all_presets[preset_name]
+    is_grid = "double" in preset_name or "2x2" in preset_name
+
+    default_title = re.sub(r"(?i)hfo2", "HfO2", preset_name)
+    c0 = colors[0]
+    c1 = colors[3] if len(colors) > 3 else colors[-1]
+    c2 = colors[1] if len(colors) > 1 else colors[0]
+    c3 = colors[2] if len(colors) > 2 else colors[-1]
+
+    panel_a = {
+        "panel_id": "panel_a",
+        "title": "H07 NEB Barrier" if is_grid else (title or f"Figure_{default_title}").replace("_", " "),
+        "x_axis": {"label": "Reaction coordinate", "unit": "norm."},
+        "y1_axis": {"label": "Relative energy", "unit": "eV"},
+        "legend_style": "interior_top",
+        "layers": [
+            {
+                "mark": "line_scatter",
+                "series": [
+                    {
+                        "name": "DFT",
+                        "x": [0.0, 0.5, 1.0],
+                        "y": [0.0, 0.85, 0.19],
+                        "color": c0,
+                        "marker_style": "circle_solid",
+                        "line_style": "solid",
+                    },
+                    {
+                        "name": "DPA-3",
+                        "x": [0.0, 0.5, 1.0],
+                        "y": [0.0, 0.81, 0.17],
+                        "color": c1,
+                        "marker_style": "square_solid",
+                        "line_style": "dash",
+                    },
+                ],
+            }
+        ],
+    }
+
+    panels_list: List[Dict[str, Any]] = [panel_a]
+    if is_grid:
+        panels_list.extend([
+            {
+                "panel_id": "panel_b",
+                "title": "H10 NEB Barrier",
+                "x_axis": {"label": "Reaction coordinate", "unit": "norm."},
+                "y1_axis": {"label": "Barrier height", "unit": "eV"},
+                "legend_style": "interior_top",
+                "layers": [
+                    {
+                        "mark": "line_scatter",
+                        "series": [
+                            {"name": "DFT", "x": [0.0, 0.5, 1.0], "y": [0.0, 1.12, 0.24], "color": c0, "marker_style": "circle_solid", "line_style": "solid"},
+                            {"name": "MACE", "x": [0.0, 0.5, 1.0], "y": [0.0, 1.08, 0.22], "color": c2, "marker_style": "triangle_solid", "line_style": "dash"},
+                        ],
+                    }
+                ],
+            },
+            {
+                "panel_id": "panel_c",
+                "title": "Force Error vs Temp",
+                "x_axis": {"label": "Temperature", "unit": "K"},
+                "y1_axis": {"label": "Force RMSE", "unit": "meV/A"},
+                "legend_style": "interior_top",
+                "layers": [
+                    {
+                        "mark": "line_scatter",
+                        "series": [
+                            {"name": "DPA-3", "x": [300.0, 600.0, 900.0], "y": [18.5, 24.1, 31.4], "color": c1, "marker_style": "square_solid", "line_style": "solid"},
+                            {"name": "NEP4", "x": [300.0, 600.0, 900.0], "y": [22.0, 29.8, 38.2], "color": c3, "marker_style": "diamond_solid", "line_style": "dash"},
+                        ],
+                    }
+                ],
+            },
+            {
+                "panel_id": "panel_d",
+                "title": "KMC Diffusivity",
+                "x_axis": {"label": "Inverse temperature", "unit": "1000/K"},
+                "y1_axis": {"label": "log10(Diffusivity)", "unit": "cm^2/s"},
+                "legend_style": "interior_top",
+                "layers": [
+                    {
+                        "mark": "line_scatter",
+                        "series": [
+                            {"name": "H07", "x": [1.0, 1.5, 2.0], "y": [-6.92, -8.35, -9.74], "color": c0, "marker_style": "circle_solid", "line_style": "solid"},
+                            {"name": "H10", "x": [1.0, 1.5, 2.0], "y": [-7.08, -8.68, -10.19], "color": c2, "marker_style": "triangle_solid", "line_style": "dash"},
+                        ],
+                    }
+                ],
+            },
+        ])
+
+    cfg: Dict[str, Any] = {
+        "mode": "chart_grammar",
+        "title": title or f"Figure_{default_title}",
+        "output_dir": f"./out_{preset_name}",
+        "style_preset": "style_machine_learning",
+        "journal_spec": spec["upstream_journal_spec"],
+        "nrows": 2 if is_grid else 1,
+        "ncols": 2 if is_grid else 1,
+        "show_legend": True,
+        "panels": panels_list,
+        "export": {
+            "formats": spec.get("formats", ["pdf", "tif"]),
+            "dpi": spec.get("dpi_line_art", 600),
+            "compression": "lzw",
+            "crop": spec.get("crop", "page"),
+            "build_opju": True,
+        },
+    }
+    if "default_gap_mm" in spec:
+        cfg["layout"] = {"type": "grid", "gap_mm": spec["default_gap_mm"]}
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    _save_json(out_path, cfg)
+    return {
+        "status": "ok",
+        "preset": preset_name,
+        "target": spec["target"],
+        "output": str(out_path.resolve()),
+    }
+
+
+def audit_pdf(
+    pdf_path: Path,
+    expected_width_mm: Optional[float] = None,
+    expected_height_mm: Optional[float] = None,
+    tolerance_mm: float = 1.5,
+    min_font_pt: float = 7.0,
+) -> Dict[str, Any]:
+    if not pdf_path.is_file():
+        return {"status": "error", "error_code": "PDF_NOT_FOUND", "path": str(pdf_path)}
+    size_bytes = pdf_path.stat().st_size
+    if size_bytes <= 0:
+        return {"status": "error", "error_code": "PDF_EMPTY", "path": str(pdf_path)}
+
+    try:
+        import pymupdf as fitz  # type: ignore
+    except ImportError:
+        import fitz  # type: ignore
+
+    doc = fitz.open(str(pdf_path))
+    pages_report: List[Dict[str, Any]] = []
+    blocking: List[Dict[str, str]] = []
+    warnings: List[Dict[str, str]] = []
+    all_fonts: Set[str] = set()
+    global_min_pt: Optional[float] = None
+    small_spans: List[Dict[str, Any]] = []
+
+    try:
+        for idx, page in enumerate(doc):
+            w_mm = round(page.rect.width * 25.4 / 72.0, 2)
+            h_mm = round(page.rect.height * 25.4 / 72.0, 2)
+            page_fonts = [f[3] for f in page.get_fonts(full=True) if len(f) > 3 and f[3]]
+            all_fonts.update(page_fonts)
+
+            p_min: Optional[float] = None
+            text_dict = page.get_text("dict")
+            for block in text_dict.get("blocks", []):
+                for line in block.get("lines", []):
+                    line_spans = line.get("spans", [])
+                    line_max_sz = max(
+                        (float(s.get("size", 0.0)) for s in line_spans if str(s.get("text") or "").strip()),
+                        default=0.0,
+                    )
+                    for span in line_spans:
+                        txt = str(span.get("text") or "").strip()
+                        if not txt:
+                            continue
+                        sz = round(float(span.get("size", 0.0)), 2)
+                        if sz <= 0:
+                            continue
+                        # Ignore scientific superscript/subscript glyphs (e.g., HfO2, cm^2/s, 10^-7)
+                        # whose parent line already meets the font floor.
+                        is_super_flag = bool(int(span.get("flags", 0)) & 1)
+                        is_inline_script = (len(txt) <= 2 and len(line_spans) > 1 and line_max_sz >= min_font_pt and sz >= 0.45 * min_font_pt)
+                        if is_super_flag or is_inline_script:
+                            continue
+                        if p_min is None or sz < p_min:
+                            p_min = sz
+                        if global_min_pt is None or sz < global_min_pt:
+                            global_min_pt = sz
+                        if sz < min_font_pt:
+                            small_spans.append({
+                                "page": idx + 1,
+                                "size_pt": sz,
+                                "font": span.get("font"),
+                                "text": txt[:60],
+                            })
+
+            if expected_width_mm is not None and abs(w_mm - expected_width_mm) > tolerance_mm:
+                blocking.append({
+                    "code": "PDF_WIDTH_MISMATCH",
+                    "message": f"Page {idx+1} width {w_mm} mm != expected {expected_width_mm} mm (±{tolerance_mm} mm).",
+                })
+            if expected_height_mm is not None and abs(h_mm - expected_height_mm) > tolerance_mm:
+                blocking.append({
+                    "code": "PDF_HEIGHT_MISMATCH",
+                    "message": f"Page {idx+1} height {h_mm} mm != expected {expected_height_mm} mm (±{tolerance_mm} mm).",
+                })
+
+            pages_report.append({
+                "page": idx + 1,
+                "width_mm": w_mm,
+                "height_mm": h_mm,
+                "min_font_pt": p_min,
+                "font_count": len(page_fonts),
+            })
+    finally:
+        doc.close()
+
+    if small_spans:
+        blocking.append({
+            "code": "PDF_FONT_BELOW_FLOOR",
+            "message": f"Found {len(small_spans)} text span(s) smaller than {min_font_pt} pt (min={global_min_pt} pt).",
+        })
+
+    non_standard_fonts = [
+        fn for fn in sorted(all_fonts)
+        if not any(ok in fn.lower() for ok in ("arial", "helvetica", "symbol", "cambria", "times"))
+    ]
+    if non_standard_fonts:
+        warnings.append({
+            "code": "PDF_NON_STANDARD_FONT",
+            "message": f"Non-standard fonts detected: {non_standard_fonts}",
+        })
+
+    return {
+        "status": "ok" if not blocking else "error",
+        "path": str(pdf_path),
+        "size_bytes": size_bytes,
+        "pages": pages_report,
+        "fonts": sorted(all_fonts),
+        "min_font_pt": global_min_pt,
+        "small_spans_sample": small_spans[:10],
+        "blocking_errors": blocking,
+        "warnings": warnings,
+    }
+
+
+def audit_png_edge_clip(
+    png_path: Path,
+    band_px: int = 2,
+    diff_thresh: int = 28,
+    min_ink_px: int = 3,
+) -> Dict[str, Any]:
+    """Detect non-background foreground ink touching the outer bottom/right 2px edge (axis-title clipping gate)."""
+    if not png_path.is_file():
+        return {"status": "error", "error_code": "PNG_NOT_FOUND", "path": str(png_path)}
+    size_bytes = png_path.stat().st_size
+    if size_bytes <= 0:
+        return {"status": "error", "error_code": "PNG_EMPTY", "path": str(png_path)}
+
+    import numpy as np  # type: ignore
+    from PIL import Image  # type: ignore
+
+    with Image.open(png_path) as img:
+        rgb = img.convert("RGB")
+        w, h = rgb.size
+        arr = np.asarray(rgb, dtype=np.int16)
+
+    if w < 16 or h < 16:
+        return {"status": "error", "error_code": "PNG_TOO_SMALL", "path": str(png_path), "size_px": [w, h]}
+
+    corners = np.concatenate([
+        arr[:4, :4].reshape(-1, 3),
+        arr[:4, -4:].reshape(-1, 3),
+        arr[-4:, :4].reshape(-1, 3),
+        arr[-4:, -4:].reshape(-1, 3),
+    ], axis=0)
+    bg = np.median(corners, axis=0)
+
+    b_band = arr[-band_px:, :, :]
+    r_band = arr[:, -band_px:, :]
+    bottom_ink_px = int(np.sum(np.max(np.abs(b_band - bg), axis=-1) > diff_thresh))
+    right_ink_px = int(np.sum(np.max(np.abs(r_band - bg), axis=-1) > diff_thresh))
+
+    blocking: List[Dict[str, str]] = []
+    if bottom_ink_px >= min_ink_px:
+        blocking.append({
+            "code": "PNG_EDGE_CLIPPED_BOTTOM",
+            "message": f"Detected {bottom_ink_px} foreground pixel(s) in bottom {band_px}px band of {png_path.name}.",
+        })
+    if right_ink_px >= min_ink_px:
+        blocking.append({
+            "code": "PNG_EDGE_CLIPPED_RIGHT",
+            "message": f"Detected {right_ink_px} foreground pixel(s) in right {band_px}px band of {png_path.name}.",
+        })
+
+    return {
+        "status": "ok" if not blocking else "error",
+        "path": str(png_path),
+        "size_bytes": size_bytes,
+        "size_px": [w, h],
+        "band_px": band_px,
+        "bottom_ink_px": bottom_ink_px,
+        "right_ink_px": right_ink_px,
+        "blocking_errors": blocking,
+    }
+
+
+def post_audit_configs(
+    config_paths: List[Path],
+    min_font_pt: float = 7.0,
+    run_started_epoch: Optional[float] = None,
+) -> Dict[str, Any]:
+    reports: List[Dict[str, Any]] = []
+    overall_ok = True
+    for cfg_path in config_paths:
+        cfg = _load_json(cfg_path)
+        raw_out = cfg.get("output_dir")
+        out_dir = Path(raw_out) if raw_out else cfg_path.parent
+        if not out_dir.is_absolute():
+            out_dir = (cfg_path.parent / out_dir).resolve()
+
+        spec_id = str(cfg.get("journal_spec") or "").strip()
+        exp_w = UPSTREAM_WIDTH_MM.get(spec_id)
+        opjus = sorted(out_dir.glob("*.opju")) if out_dir.is_dir() else []
+        pdfs = sorted(out_dir.glob("*.pdf")) if out_dir.is_dir() else []
+        pngs = sorted(out_dir.glob("*.png")) if out_dir.is_dir() else []
+        if run_started_epoch is not None:
+            cutoff = float(run_started_epoch) - 2.0
+            opjus = [p for p in opjus if p.stat().st_mtime >= cutoff]
+            pdfs = [p for p in pdfs if p.stat().st_mtime >= cutoff]
+            pngs = [p for p in pngs if p.stat().st_mtime >= cutoff]
+
+        opju_checks = [{"path": str(p), "size_bytes": p.stat().st_size, "ok": p.stat().st_size > 0} for p in opjus]
+        pdf_checks = [audit_pdf(p, expected_width_mm=exp_w, min_font_pt=min_font_pt) for p in pdfs]
+        png_checks = [audit_png_edge_clip(p) for p in pngs]
+        artifact_paths = {
+            "opju": [str(p) for p in opjus],
+            "pdf": [str(p) for p in pdfs],
+            "png": [str(p) for p in pngs],
+        }
+        has_expected_artifacts = bool(opjus or pdfs or pngs)
+
+        item_ok = (
+            bool(out_dir.is_dir())
+            and has_expected_artifacts
+            and all(x["ok"] for x in opju_checks)
+            and all(x["status"] == "ok" for x in pdf_checks)
+            and all(x["status"] == "ok" for x in png_checks)
+        )
+        if not item_ok:
+            overall_ok = False
+        reports.append({
+            "config": str(cfg_path),
+            "output_dir": str(out_dir),
+            "journal_spec": spec_id or None,
+            "expected_width_mm": exp_w,
+            "artifact_paths": artifact_paths,
+            "opju_files": opju_checks,
+            "pdf_audits": pdf_checks,
+            "png_audits": png_checks,
+            "ok": item_ok,
+        })
+    return {"status": "ok" if overall_ok else "error", "audited_count": len(reports), "items": reports}
+
+
+def expand_manifest(manifest_path: Path) -> List[str]:
+    data = _load_json(manifest_path)
+    raw_list = data.get("configs") or []
+    out: List[str] = []
+    for item in raw_list:
+        raw_path = item.get("path") if isinstance(item, dict) else item
+        if not raw_path:
+            continue
+        p = Path(str(raw_path))
+        if not p.is_absolute():
+            p = (manifest_path.parent / p).resolve()
+        out.append(str(p))
+    return out
+
+
+def list_origin_processes() -> Dict[str, List[int]]:
+    """Split running Origin*.exe PIDs into interactive desktop vs -embedding COM hosts."""
+    interactive: List[int] = []
+    embedding: List[int] = []
+    try:
+        import psutil  # type: ignore
+
+        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+            name = (proc.info.get("name") or "").lower()
+            if not name.startswith("origin"):
+                continue
+            cmdline = [str(a).lower() for a in (proc.info.get("cmdline") or [])]
+            if any(a == "-embedding" for a in cmdline[1:]):
+                embedding.append(int(proc.info["pid"]))
+            else:
+                interactive.append(int(proc.info["pid"]))
+        return {"interactive_pids": sorted(set(interactive)), "embedding_pids": sorted(set(embedding))}
+    except Exception:
+        pass
+
+    ps_cmd = (
+        "Get-CimInstance Win32_Process -Filter \"Name LIKE 'Origin%'\" | "
+        "ForEach-Object { \"$($_.ProcessId)|$([string]$_.CommandLine)\" }"
+    )
+    res = subprocess.run(["pwsh", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True)
+    for line in res.stdout.splitlines():
+        if "|" not in line:
+            continue
+        pid_s, cmd = line.split("|", 1)
+        if not pid_s.strip().isdigit():
+            continue
+        pid = int(pid_s.strip())
+        if re.search(r"(?i)(^|\s)-embedding(\s|$)", cmd):
+            embedding.append(pid)
+        else:
+            interactive.append(pid)
+    return {"interactive_pids": sorted(set(interactive)), "embedding_pids": sorted(set(embedding))}
+
+
+class OriginStartError(RuntimeError):
+    def __init__(self, code: str, error: str, **details: Any) -> None:
+        super().__init__(error)
+        self.result = {"status": "error", "error_code": code, "error": error, **details}
+
+
+@contextmanager
+def origin_automation_slot():
+    import win32event
+    from pywintypes import error as Win32Error
+
+    # A Windows mutex spans both skill copies and all per-worker TEMP directories.
+    try:
+        mutex = win32event.CreateMutex(None, False, r"Global\SciOriginLocalAutomation")
+    except Win32Error as exc:
+        raise OriginStartError("ORIGIN_GATE_UNAVAILABLE", f"Cannot open the shared Origin automation lock: {exc}") from exc
+    try:
+        wait = win32event.WaitForSingleObject(mutex, 0)
+        if wait == win32event.WAIT_TIMEOUT:
+            raise OriginStartError("ORIGIN_AUTOMATION_BUSY", "Another OriginSci Local worker holds the automation slot.",
+                                   **list_origin_processes())
+        if wait not in (win32event.WAIT_OBJECT_0, win32event.WAIT_ABANDONED):
+            raise OriginStartError("ORIGIN_GATE_UNAVAILABLE", f"Cannot acquire the shared Origin automation lock ({wait}).")
+        try:
+            yield
+        finally:
+            win32event.ReleaseMutex(mutex)
+    finally:
+        mutex.Close()
+
+
+def require_origin_capacity() -> None:
+    import psutil
+    import win32ts
+    from pywintypes import error as Win32Error
+
+    try:
+        current_session = win32ts.ProcessIdToSessionId(os.getpid())
+        processes = win32ts.WTSEnumerateProcesses(None)
+    except Win32Error as exc:
+        raise OriginStartError("ORIGIN_GATE_UNAVAILABLE", f"Cannot enumerate Windows Origin sessions: {exc}") from exc
+
+    instances = []
+    for session_id, pid, name, _ in processes:
+        if name.lower() not in ("origin64.exe", "origin.exe"):
+            continue
+        try:
+            args = psutil.Process(pid).cmdline()[1:]
+            kind = "embedding" if any(arg.lower() in ("-embedding", "/embedding") for arg in args) else "interactive"
+        except psutil.NoSuchProcess:
+            continue
+        except psutil.AccessDenied:
+            kind = "unknown"
+        instances.append({"pid": pid, "session_id": session_id, "kind": kind})
+
+    # Local budget: one automatic session plus room for one desktop instance.
+    # Existing COM hosts or Origin in another Windows session block activation.
+    if len(instances) > 1 or any(p["kind"] != "interactive" or p["session_id"] != current_session for p in instances):
+        raise OriginStartError(
+            "ORIGIN_CAPACITY_BLOCKED",
+            f"Origin automation blocked before launch: {len(instances)} Origin process(es) visible. "
+            "At most one existing interactive Origin process in this Windows session is allowed.",
+            windows_session_id=current_session,
+            origin_instances=instances,
+        )
+
+
+@contextmanager
+def origin_com_init_lock(timeout_ms: int = 30000):
+    """Serialize COM CoCreateInstance + PID snapshot so concurrent tasks never misattribute an -Embedding PID."""
+    import win32event
+    from pywintypes import error as Win32Error
+
+    try:
+        mutex = win32event.CreateMutex(None, False, r"Global\OriginSciLocal_COM_Init")
+    except Win32Error as exc:
+        raise OriginStartError("ORIGIN_GATE_UNAVAILABLE", f"Cannot open COM init lock: {exc}") from exc
+    try:
+        wait = win32event.WaitForSingleObject(mutex, int(timeout_ms))
+        if wait == win32event.WAIT_TIMEOUT:
+            raise OriginStartError("ORIGIN_COM_INIT_TIMEOUT", f"Timed out waiting {timeout_ms}ms for Global\\OriginSciLocal_COM_Init.")
+        if wait not in (win32event.WAIT_OBJECT_0, win32event.WAIT_ABANDONED):
+            raise OriginStartError("ORIGIN_GATE_UNAVAILABLE", f"Cannot acquire COM init lock ({wait}).")
+        try:
+            yield
+        finally:
+            win32event.ReleaseMutex(mutex)
+    finally:
+        mutex.Close()
+
+
+def get_process_create_time(pid: int) -> Optional[float]:
+    try:
+        import psutil  # type: ignore
+        return float(psutil.Process(int(pid)).create_time())
+    except Exception:
+        return None
+
+
+def write_pid_claim(
+    claim_file: Path,
+    pid: int,
+    nonce: str = "",
+    create_time: Optional[float] = None,
+) -> Dict[str, Any]:
+    ct = create_time if create_time is not None else get_process_create_time(pid)
+    record = {
+        "pid": int(pid),
+        "create_time": ct,
+        "nonce": str(nonce or ""),
+        "recorded_at": time.time(),
+    }
+    claim_file.parent.mkdir(parents=True, exist_ok=True)
+    claim_file.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    return record
+
+
+def read_pid_claim(claim_file: Path) -> Optional[Dict[str, Any]]:
+    try:
+        if not claim_file.is_file():
+            return None
+        txt = claim_file.read_text(encoding="utf-8").strip()
+        if not txt:
+            return None
+        if txt.isdigit():
+            return {"pid": int(txt), "create_time": None, "nonce": ""}
+        data = json.loads(txt)
+        if isinstance(data, dict) and str(data.get("pid", "")).isdigit():
+            return {
+                "pid": int(data["pid"]),
+                "create_time": float(data["create_time"]) if data.get("create_time") is not None else None,
+                "nonce": str(data.get("nonce") or ""),
+            }
+    except Exception:
+        pass
+    return None
+
+
+def verify_claimed_origin_pid(pid: int, expected_create_time: Optional[float] = None) -> bool:
+    """Two-factor verification: PID must be a live Origin -Embedding process matching expected_create_time."""
+    try:
+        import psutil  # type: ignore
+        proc = psutil.Process(int(pid))
+        name = (proc.name() or "").lower()
+        if not name.startswith("origin"):
+            return False
+        cmdline = [str(a).lower() for a in (proc.cmdline() or [])]
+        if not any(a in ("-embedding", "/embedding") for a in cmdline[1:]):
+            return False
+        if expected_create_time is not None:
+            actual_ct = float(proc.create_time())
+            if abs(actual_ct - float(expected_create_time)) > 2.5:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def reap_claimed_pid(
+    pid: int,
+    expected_create_time: Optional[float] = None,
+    grace_s: float = 1.5,
+) -> Dict[str, Any]:
+    """Safely reap a single claimed Origin -Embedding PID after two-factor (PID, create_time) verification."""
+    deadline = time.monotonic() + max(0.0, float(grace_s))
+    while time.monotonic() < deadline:
+        if not verify_claimed_origin_pid(pid, expected_create_time):
+            return {"pid": pid, "status": "exited_cleanly"}
+        time.sleep(0.2)
+    if not verify_claimed_origin_pid(pid, expected_create_time):
+        return {"pid": pid, "status": "exited_cleanly"}
+    try:
+        subprocess.run(
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            check=True,
+        )
+        return {"pid": pid, "status": "reaped"}
+    except Exception as exc:
+        return {"pid": pid, "status": "error", "error": str(exc)}
+
+
+def list_ppt_pids() -> List[int]:
+    try:
+        import psutil  # type: ignore
+        return sorted({
+            int(p.pid)
+            for p in psutil.process_iter(["name"])
+            if (p.info.get("name") or "").lower() in ("powerpnt.exe", "wpp.exe")
+        })
+    except Exception:
+        return []
+
+
+def list_automation_processes() -> Dict[str, List[int]]:
+    procs = list_origin_processes()
+    return {
+        "origin_interactive_pids": procs["interactive_pids"],
+        "origin_embedding_pids": procs["embedding_pids"],
+        "ppt_pids": list_ppt_pids(),
+    }
+
+
+def extract_pass_opjus_from_manifest(manifest_path: Path, allow_partial: bool = False) -> Dict[str, Any]:
+    """Read verified PASS .opju paths and labels from a run_manifest.json without scanning directories."""
+    if not manifest_path.is_file():
+        return {"status": "error", "error_code": "MANIFEST_NOT_FOUND", "path": str(manifest_path)}
+    data = _load_json(manifest_path)
+    artifacts = data.get("artifacts") or []
+    opjus: List[Path] = []
+    labels: List[str] = []
+    configs: List[str] = []
+    failed: List[str] = []
+    for item in artifacts:
+        cfg_s = str(item.get("config") or "")
+        run_ok = str(item.get("run_status") or "").lower() == "ok"
+        audit_ok = bool(item.get("ok", run_ok))
+        if not (run_ok and audit_ok):
+            failed.append(cfg_s or "<unknown>")
+            if not allow_partial:
+                continue
+        opju_candidates: List[str] = []
+        run_res = item.get("run_result") or {}
+        if run_res.get("opju"):
+            opju_candidates.append(str(run_res["opju"]))
+        for p_str in ((item.get("artifact_paths") or {}).get("opju") or []):
+            if str(p_str) not in opju_candidates:
+                opju_candidates.append(str(p_str))
+        chosen = None
+        for cand in opju_candidates:
+            cp = Path(cand)
+            if cp.is_file() and cp.stat().st_size > 0:
+                chosen = cp.resolve()
+                break
+        if chosen is None:
+            failed.append(cfg_s or "<missing_opju>")
+            continue
+        opjus.append(chosen)
+        title = str(run_res.get("title") or chosen.stem).strip()
+        labels.append(title)
+        configs.append(cfg_s)
+    if failed and not allow_partial:
+        return {
+            "status": "error",
+            "error_code": "MANIFEST_HAS_FAILED_ITEMS",
+            "manifest": str(manifest_path.resolve()),
+            "failed_configs": failed,
+        }
+    if not opjus:
+        return {
+            "status": "error",
+            "error_code": "MANIFEST_NO_PASS_OPJU",
+            "manifest": str(manifest_path.resolve()),
+        }
+    return {
+        "status": "ok",
+        "manifest": str(manifest_path.resolve()),
+        "opjus": [str(p) for p in opjus],
+        "labels": labels,
+        "configs": configs,
+    }
+
+
+def preflight_check() -> Dict[str, Any]:
+    """Verify required Python dependencies (pandas, pptx, win32com, PIL, psutil) before running automation."""
+    required = {
+        "pandas": "pandas",
+        "pptx": "pptx",
+        "win32com": "win32com.client",
+        "PIL": "PIL.Image",
+        "psutil": "psutil",
+    }
+    missing: List[Dict[str, str]] = []
+    for name, mod in required.items():
+        try:
+            __import__(mod)
+        except Exception as exc:
+            missing.append({"module": name, "error": str(exc)})
+    procs = list_automation_processes()
+    ok = len(missing) == 0
+    return {
+        "status": "ok" if ok else "error",
+        "error_code": None if ok else "PREFLIGHT_MISSING_DEPS",
+        "python_exe": sys.executable,
+        "recommended_python": r"D:\conda-envs\hfo2-plot\python.exe",
+        "missing": missing,
+        "processes": procs,
+    }
+
+
+def list_embedding_origin_pids() -> List[int]:
+    return list_origin_processes()["embedding_pids"]
+
+
+def cleanup_new_embedding_pids(
+    before_pids: Set[int],
+    grace_s: float = 1.5,
+    owned_pids: Optional[Set[int]] = None,
+) -> Dict[str, Any]:
+    deadline = time.monotonic() + max(0.0, float(grace_s))
+    current = set(list_embedding_origin_pids())
+    candidate_pids = set(owned_pids or ())
+    leaked = sorted((current - before_pids) & candidate_pids)
+    while leaked and time.monotonic() < deadline:
+        time.sleep(0.25)
+        current = set(list_embedding_origin_pids())
+        leaked = sorted((current - before_pids) & candidate_pids)
+    killed: List[int] = []
+    failed: List[Dict[str, Any]] = []
+    for pid in leaked:
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+            killed.append(pid)
+        except Exception as exc:
+            failed.append({"pid": pid, "error": str(exc)})
+    if killed:
+        time.sleep(0.3)
+    remaining = sorted(set(list_embedding_origin_pids()) - before_pids)
+    return {
+        "before_embedding_pids": sorted(before_pids),
+        "leaked_embedding_pids": remaining,
+        "killed_pids": killed,
+        "failed": failed,
+    }
+
+
+def discover_installed_origins() -> List[Dict[str, Any]]:
+    """Detect all locally installed Origin64.exe versions (e.g., Origin 2025 vs Origin 2026) and active COM server."""
+    ps_cmd = r'''
+$active = $null
+try {
+    $clsid = (Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\Origin.Application\CLSID' -ErrorAction SilentlyContinue).'(default)'
+    if ($clsid) {
+        $active = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\LocalServer32" -ErrorAction SilentlyContinue).'(default)'
+    }
+} catch {}
+$found = @()
+foreach ($root in @('D:\', 'C:\Program Files\OriginLab', 'C:\Program Files (x86)\OriginLab')) {
+    if (-not (Test-Path $root)) { continue }
+    Get-ChildItem $root -Directory -Filter '*origin*' -ErrorAction SilentlyContinue | ForEach-Object {
+        Get-ChildItem $_.FullName -Filter 'Origin64.exe' -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object {
+            $found += [ordered]@{
+                exe = $_.FullName
+                version = $_.VersionInfo.FileVersion
+                is_active_com = ($active -and $active.ToLower().Contains($_.FullName.ToLower()))
+            }
+        }
+    }
+}
+[ordered]@{ active_com = $active; installations = $found } | ConvertTo-Json -Depth 4
+'''
+    res = subprocess.run(["pwsh", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True)
+    try:
+        data = json.loads(res.stdout)
+        insts = data.get("installations") or []
+        if isinstance(insts, dict):
+            insts = [insts]
+        return insts
+    except Exception:
+        return []
+
+
+def health_check() -> Dict[str, Any]:
+    procs = list_origin_processes()
+    insts = discover_installed_origins()
+    magpie_dir = Path(r"C:\Users\PC\.config\magpie\library\skills\origin-sci-local")
+    claude_dir = Path(r"C:\Users\PC\.claude\skills\origin-sci-local")
+    notes: List[str] = []
+    if len(insts) > 1:
+        active_list = [i["exe"] for i in insts if i.get("is_active_com")]
+        notes.append(
+            f"Detected {len(insts)} Origin installations; COM currently bound to {active_list or 'unknown'}. "
+            "If one edition has a 12-window limit (e.g. Learning Edition), switch COM to your full-window Origin via elevated `Origin64.exe /regserver`."
+        )
+    if procs["interactive_pids"]:
+        notes.append(
+            f"Detected {len(procs['interactive_pids'])} interactive desktop Origin session(s); "
+            "automation will NOT touch them, but close them before verifying PPT OLE double-click activation."
+        )
+    if procs["embedding_pids"]:
+        notes.append(f"Detected {len(procs['embedding_pids'])} active/lingering -Embedding COM Origin process(es).")
+    return {
+        "status": "ok",
+        "installed_origins": insts,
+        "origin_processes": procs,
+        "magpie_local_exists": magpie_dir.is_dir(),
+        "claude_local_exists": claude_dir.is_dir(),
+        "notes": notes,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="OriginSci Local Guardrails")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_val = sub.add_parser("validate")
+    p_val.add_argument("config", type=Path)
+    p_val.add_argument("--target", choices=["auto", "journal", "ppt"], default="auto")
+    p_val.add_argument("--fix", action="store_true")
+    p_val.add_argument("--default-journal-spec", default="nature_double_183mm")
+
+    p_init = sub.add_parser("init-preset")
+    p_init.add_argument("preset", nargs="?", default=None)
+    p_init.add_argument("-o", "--out", "--output", dest="output", type=Path, default=None)
+    p_init.add_argument("--title", default=None)
+    p_init.add_argument("--target", choices=["journal", "ppt"], default="journal")
+    p_init.add_argument("--theme", default=None)
+    p_init.add_argument("--aspect", choices=["standard", "wide_2x1"], default="standard")
+    p_init.add_argument("--style-preset", default=None)
+    p_init.add_argument("--palette", default=None)
+    p_init.add_argument("--data", type=Path, default=None)
+    p_init.add_argument("--sheet", default=None)
+    p_init.add_argument("--x-col", default=None)
+    p_init.add_argument("--y-cols", nargs="+", default=None)
+    p_init.add_argument("--output-dir", default=None)
+    p_init.add_argument("--list", action="store_true", dest="list_all")
+
+    p_pdf = sub.add_parser("audit-pdf")
+    p_pdf.add_argument("pdf", type=Path)
+    p_pdf.add_argument("--width-mm", type=float, default=None)
+    p_pdf.add_argument("--height-mm", type=float, default=None)
+    p_pdf.add_argument("--tolerance-mm", type=float, default=1.5)
+    p_pdf.add_argument("--min-font-pt", type=float, default=7.0)
+
+    p_post = sub.add_parser("post-audit")
+    p_post.add_argument("configs", nargs="+", type=Path)
+    p_post.add_argument("--min-font-pt", type=float, default=7.0)
+    p_post.add_argument("--run-started-epoch", type=float, default=None)
+
+    p_man = sub.add_parser("expand-manifest")
+    p_man.add_argument("manifest", type=Path)
+
+    sub.add_parser("health")
+    sub.add_parser("preflight")
+    sub.add_parser("snapshot-pids")
+
+    p_png = sub.add_parser("audit-png")
+    p_png.add_argument("png", type=Path)
+    p_png.add_argument("--band-px", type=int, default=2)
+
+    p_clean = sub.add_parser("cleanup-pids")
+    p_clean.add_argument("--before", default="")
+
+    args = parser.parse_args()
+    if args.cmd == "validate":
+        res = validate_config(args.config, target=args.target, fix=args.fix, default_journal_spec=args.default_journal_spec)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["status"] == "ok" else 2
+    if args.cmd == "init-preset":
+        if args.list_all or not args.preset or str(args.preset).lower() == "list":
+            presets = _load_json(PRESETS_PATH)
+            if str(LOCAL_ROOT / "scripts") not in sys.path:
+                sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
+            import chart_templates  # type: ignore
+            print(json.dumps({
+                "status": "ok",
+                "default_theme": chart_templates.get_default_theme_name(),
+                "chart_templates": chart_templates.TEMPLATE_CATALOG,
+                "themes": chart_templates.load_themes(),
+                "palettes": {k: {"label": v.get("label"), "colors": v.get("colors")} for k, v in chart_templates.load_palettes().items()},
+                "journal_size_presets": sorted((presets.get("journal_presets") or {}).keys()),
+                "ppt_size_presets": sorted((presets.get("ppt_presets") or {}).keys()),
+            }, ensure_ascii=False, indent=2))
+            return 0
+        if args.output is None:
+            print(json.dumps({"status": "error", "error_code": "MISSING_OUTPUT", "message": "Provide --out <path.json>."}, ensure_ascii=False))
+            return 2
+        res = init_preset(
+            args.preset,
+            args.output,
+            title=args.title,
+            target=args.target,
+            output_dir=args.output_dir,
+            theme_name=args.theme,
+            style_preset=args.style_preset,
+            palette_name=args.palette,
+            data_path=args.data,
+            sheet=args.sheet,
+            x_col=args.x_col,
+            y_cols=args.y_cols,
+            aspect=getattr(args, "aspect", "standard"),
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["status"] == "ok" else 2
+    if args.cmd == "audit-pdf":
+        res = audit_pdf(
+            args.pdf,
+            expected_width_mm=args.width_mm,
+            expected_height_mm=args.height_mm,
+            tolerance_mm=args.tolerance_mm,
+            min_font_pt=args.min_font_pt,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["status"] == "ok" else 2
+    if args.cmd == "post-audit":
+        res = post_audit_configs(
+            args.configs,
+            min_font_pt=args.min_font_pt,
+            run_started_epoch=args.run_started_epoch,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["status"] == "ok" else 2
+    if args.cmd == "expand-manifest":
+        for p in expand_manifest(args.manifest):
+            print(p)
+        return 0
+    if args.cmd == "health":
+        print(json.dumps(health_check(), ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "preflight":
+        res = preflight_check()
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["status"] == "ok" else 2
+    if args.cmd == "audit-png":
+        res = audit_png_edge_clip(args.png, band_px=args.band_px)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["status"] == "ok" else 2
+    if args.cmd == "snapshot-pids":
+        print(",".join(str(p) for p in list_embedding_origin_pids()))
+        return 0
+    if args.cmd == "cleanup-pids":
+        before = {int(x) for x in args.before.split(",") if x.strip().isdigit()}
+        print(json.dumps(cleanup_new_embedding_pids(before), ensure_ascii=False, indent=2))
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

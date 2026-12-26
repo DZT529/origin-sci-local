@@ -1,0 +1,2041 @@
+#!/usr/bin/env python3
+"""Scientific OriginPro chart template library for origin-sci-local.
+
+Provides 17 publication-grade scientific plotting templates across Nature, Science, APS/PRL,
+Cell/Joule, IEEE TED, Fabio Crameri, ggsci, SciencePlots, and pymatviz design systems,
+supporting both `--target journal` (89mm print specs) and `--target ppt` (presentation specs).
+"""
+from __future__ import annotations
+
+import csv
+import json
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    from sci_typography import format_origin_richtext, format_unicode_label
+except Exception:
+    def format_origin_richtext(text: str) -> str:
+        return str(text or "")
+
+    def format_unicode_label(text: str) -> str:
+        return str(text or "")
+
+LOCAL_ROOT = Path(__file__).resolve().parent.parent
+PALETTES_PATH = LOCAL_ROOT / "styles" / "palettes.json"
+THEMES_PATH = LOCAL_ROOT / "styles" / "themes.json"
+DEFAULT_PALETTE_COLORS = ["#1F4E79", "#2E7D8A", "#C24D17", "#6B4C8C", "#4A7C59", "#B07D2B"]
+
+
+def load_themes() -> Dict[str, Dict[str, Any]]:
+    if THEMES_PATH.is_file():
+        with THEMES_PATH.open("r", encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+        th = data.get("themes")
+        if isinstance(th, dict) and th:
+            return th
+    return {
+        "dft_mlip_nature": {
+            "label": "DFT & MLIP Nature Editorial [DEFAULT]",
+            "style_preset": "style_arial_clean",
+            "palette": "dft_mlip_semantic",
+            "refined_profile": "nature_open_l",
+            "soft_ink": True,
+        }
+    }
+
+
+def get_default_theme_name() -> str:
+    if THEMES_PATH.is_file():
+        try:
+            with THEMES_PATH.open("r", encoding="utf-8-sig") as fh:
+                data = json.load(fh)
+            th = data.get("themes") or {}
+            meta_def = str((data.get("_meta") or {}).get("default") or "").strip()
+            if meta_def and meta_def in th:
+                return meta_def
+            if "dft_mlip_nature" in th:
+                return "dft_mlip_nature"
+            if th:
+                return next(iter(th))
+        except Exception:
+            pass
+    return "dft_mlip_nature"
+
+
+REFINED_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
+    "nature_open_l": {
+        "ppt": {
+            "typography": {"font_family": "Arial", "font_weight": "bold", "axis_title_pt": 23.0, "tick_label_pt": 19.0, "legend_pt": 17.5, "callout_pt": 16.0},
+            "axes": {"frame": "open_l", "box_lw_pt": 2.0, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 3.5, "marker_size_pt": 9.0},
+        },
+        "journal": {
+            "typography": {"font_family": "Arial", "font_weight": "bold", "axis_title_pt": 9.0, "tick_label_pt": 8.0, "legend_pt": 7.5, "callout_pt": 7.5},
+            "axes": {"frame": "open_l", "box_lw_pt": 1.1, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 1.6, "marker_size_pt": 4.5},
+        },
+    },
+    "science_crisp_box": {
+        "ppt": {
+            "typography": {"font_family": "Arial", "font_weight": "bold", "axis_title_pt": 23.0, "tick_label_pt": 19.0, "legend_pt": 17.5, "callout_pt": 16.0},
+            "axes": {"frame": "box", "box_lw_pt": 2.0, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 3.5, "marker_size_pt": 9.0},
+        },
+        "journal": {
+            "typography": {"font_family": "Arial", "font_weight": "bold", "axis_title_pt": 9.0, "tick_label_pt": 8.0, "legend_pt": 7.5, "callout_pt": 7.5},
+            "axes": {"frame": "box", "box_lw_pt": 1.1, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 1.6, "marker_size_pt": 4.5},
+        },
+    },
+    "aps_physics_box": {
+        "ppt": {
+            "typography": {"font_family": "Arial", "font_weight": "bold", "axis_title_pt": 23.0, "tick_label_pt": 19.0, "legend_pt": 17.5, "callout_pt": 16.0},
+            "axes": {"frame": "box", "box_lw_pt": 2.0, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 3.5, "marker_size_pt": 9.0},
+        },
+        "journal": {
+            "typography": {"font_family": "Times New Roman", "font_weight": "normal", "axis_title_pt": 9.0, "tick_label_pt": 8.0, "legend_pt": 7.5, "callout_pt": 7.5},
+            "axes": {"frame": "box", "box_lw_pt": 1.1, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 1.6, "marker_size_pt": 4.5},
+        },
+    },
+    "device_crisp": {
+        "ppt": {
+            "typography": {"font_family": "Arial", "font_weight": "bold", "axis_title_pt": 23.0, "tick_label_pt": 19.0, "legend_pt": 17.5, "callout_pt": 16.0},
+            "axes": {"frame": "box", "box_lw_pt": 2.0, "tick_direction": "in", "minor_ticks_linear": 0, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 3.5, "marker_size_pt": 9.0},
+        },
+        "journal": {
+            "typography": {"font_family": "Arial", "font_weight": "bold", "axis_title_pt": 9.0, "tick_label_pt": 8.0, "legend_pt": 7.5, "callout_pt": 7.5},
+            "axes": {"frame": "box", "box_lw_pt": 1.25, "tick_direction": "in", "minor_ticks_linear": 0, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 1.6, "marker_size_pt": 4.5},
+        },
+    },
+}
+
+
+def _refined_profile_overrides(profile_name: str, target: str) -> Dict[str, Any]:
+    """Return canonical structured style_overrides for refined Nature / Science / APS / IEEE profiles."""
+    prof = (profile_name or "device_crisp").strip().lower()
+    spec = REFINED_PROFILES.get(prof, REFINED_PROFILES["device_crisp"])
+    mode_key = "ppt" if target == "ppt" else "journal"
+    return json.loads(json.dumps(spec[mode_key]))
+
+
+def _refined_device_style_overrides(target: str) -> Dict[str, Any]:
+    return _refined_profile_overrides("device_crisp", target)
+
+
+def _deep_merge_dict(base: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(base)
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge_dict(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def resolve_theme_meta(
+    theme_name: Optional[str] = None,
+    style_preset: Optional[str] = None,
+    palette_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    themes = load_themes()
+    raw_key = (theme_name or "").strip()
+    t_key = raw_key
+    # Honor _meta.default (dft_mlip_nature) whenever --theme is omitted (and no raw custom override is requested)
+    if not t_key and not style_preset and not palette_name:
+        t_key = get_default_theme_name()
+    elif not t_key and (style_preset or palette_name):
+        t_key = get_default_theme_name()
+
+    style_overrides: Dict[str, Any] = {}
+    refined_profile: Optional[str] = None
+    subtle_grid = False
+    soft_ink = False
+    style_architecture: Optional[str] = None
+    inline_colors: Optional[List[str]] = None
+
+    if t_key and t_key in themes:
+        t_obj = themes[t_key]
+        eff_style = (style_preset or t_obj.get("style_preset") or "style_arial_clean").strip()
+        raw_pal = t_obj.get("palette")
+        if palette_name:
+            eff_pal_name = palette_name.strip()
+        elif isinstance(raw_pal, list) and raw_pal:
+            eff_pal_name = f"theme:{t_key}"
+            inline_colors = [str(c) for c in raw_pal]
+        else:
+            eff_pal_name = str(raw_pal or "dft_mlip_semantic").strip()
+        if isinstance(t_obj.get("style_overrides"), dict):
+            style_overrides = dict(t_obj["style_overrides"])
+        if t_obj.get("refined_profile"):
+            refined_profile = str(t_obj["refined_profile"]).strip()
+        subtle_grid = bool(t_obj.get("subtle_grid", False))
+        soft_ink = bool(t_obj.get("soft_ink", False))
+        if t_obj.get("style_architecture"):
+            style_architecture = str(t_obj["style_architecture"]).strip()
+        if raw_key == "" and (style_preset or palette_name):
+            t_key = f"{t_key}+custom"
+    else:
+        fallback_def = get_default_theme_name()
+        t_obj = themes.get(fallback_def, {})
+        t_key = "custom" if (style_preset or palette_name) else fallback_def
+        eff_style = (style_preset or t_obj.get("style_preset") or "style_arial_clean").strip()
+        eff_pal_name = (palette_name or (t_obj.get("palette") if isinstance(t_obj.get("palette"), str) else "dft_mlip_semantic")).strip()
+        if not (style_preset or palette_name):
+            refined_profile = str(t_obj.get("refined_profile") or "nature_open_l").strip()
+            soft_ink = bool(t_obj.get("soft_ink", True))
+
+    if inline_colors is not None:
+        pal_key, colors = eff_pal_name, inline_colors
+    else:
+        pal_key, colors = resolve_palette(eff_pal_name)
+    return {
+        "theme": t_key,
+        "style_preset": eff_style,
+        "palette": pal_key,
+        "colors": colors,
+        "style_overrides": style_overrides,
+        "refined_profile": refined_profile,
+        "subtle_grid": subtle_grid,
+        "soft_ink": soft_ink,
+        "style_architecture": style_architecture,
+    }
+
+
+def resolve_theme(
+    theme_name: Optional[str] = None,
+    style_preset: Optional[str] = None,
+    palette_name: Optional[str] = None,
+) -> Tuple[str, str, str, List[str]]:
+    meta = resolve_theme_meta(
+        theme_name=theme_name,
+        style_preset=style_preset,
+        palette_name=palette_name,
+    )
+    return meta["theme"], meta["style_preset"], meta["palette"], meta["colors"]
+
+
+def load_palettes() -> Dict[str, Dict[str, Any]]:
+    if PALETTES_PATH.is_file():
+        with PALETTES_PATH.open("r", encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+        pals = data.get("palettes")
+        if isinstance(pals, dict) and pals:
+            return pals
+    return {
+        "academic_restrained": {
+            "label": "Academic Restrained (Nature-inspired low-saturation)",
+            "colors": list(DEFAULT_PALETTE_COLORS),
+        }
+    }
+
+
+def resolve_palette(palette_name: Optional[str]) -> Tuple[str, List[str]]:
+    pals = load_palettes()
+    key = (palette_name or "academic_restrained").strip()
+    if key in pals and isinstance(pals[key].get("colors"), list) and pals[key]["colors"]:
+        return key, [str(c) for c in pals[key]["colors"]]
+    fallback_key = "academic_restrained" if "academic_restrained" in pals else next(iter(pals))
+    return fallback_key, [str(c) for c in pals[fallback_key].get("colors", DEFAULT_PALETTE_COLORS)]
+
+
+def _sanitize_series_name(name: str) -> str:
+    # Origin LabTalk Col("...") breaks when series names contain parentheses or slashes
+    s = re.sub(r"\([^)]*\)", "", str(name)).replace("/", " ")
+    s = re.sub(r"\s+", " ", s).strip()
+    return s or "Series"
+
+
+def _split_label_unit(header: str) -> Tuple[str, str]:
+    h = str(header or "").strip()
+    m = re.match(r"^(.*?)\s*[\(\[]([^\)\]]+)[\)\]]\s*$", h)
+    if m:
+        return m.group(1).strip(), m.group(2).strip()
+    return h, ""
+
+
+def _to_float(val: Any) -> Optional[float]:
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s or s.lower() in ("nan", "none", "null", "na", "-"):
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def load_table_from_file(data_path: Path, sheet: Optional[str] = None) -> Tuple[List[str], List[List[Any]]]:
+    p = Path(data_path)
+    if not p.is_file():
+        raise FileNotFoundError(f"Data file not found: {p}")
+    ext = p.suffix.lower()
+    if ext in (".xlsx", ".xlsm"):
+        import openpyxl  # type: ignore
+
+        wb = openpyxl.load_workbook(str(p), data_only=True, read_only=True)
+        try:
+            ws = wb[sheet] if (sheet and sheet in wb.sheetnames) else wb.active
+            raw_rows = [list(r) for r in ws.iter_rows(values_only=True)]
+        finally:
+            wb.close()
+    else:
+        raw_rows = []
+        for enc in ("utf-8-sig", "utf-8", "gbk"):
+            try:
+                with p.open("r", encoding=enc, newline="") as fh:
+                    raw_rows = [row for row in csv.reader(fh) if any(str(c).strip() for c in row)]
+                break
+            except UnicodeDecodeError:
+                continue
+    if len(raw_rows) < 2:
+        raise ValueError(f"Data file '{p.name}' must have a header row and at least 1 data row.")
+    headers = [str(c).strip() if c is not None else f"Col{i+1}" for i, c in enumerate(raw_rows[0])]
+    rows = raw_rows[1:]
+    return headers, rows
+
+
+def _pick_col_idx(headers: List[str], spec: Optional[str], default_idx: int) -> int:
+    if spec is None:
+        return default_idx
+    s = str(spec).strip()
+    if s.isdigit():
+        idx = int(s)
+        if 0 <= idx < len(headers):
+            return idx
+    for i, h in enumerate(headers):
+        if h == s or h.lower() == s.lower():
+            return i
+    raise ValueError(f"Column '{spec}' not found in headers: {headers}")
+
+
+def _apply_real_data(
+    cfg: Dict[str, Any],
+    template_name: str,
+    headers: List[str],
+    rows: List[List[Any]],
+    pal: List[str],
+    x_col: Optional[str] = None,
+    y_cols: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    markers = ["circle_solid", "square_solid", "triangle_solid", "diamond_solid"]
+    lines = ["solid", "dash", "dot", "dash_dot"]
+
+    if template_name == "tpl_heatmap":
+        mat_x = [str(h) for h in headers[1:]]
+        mat_y = [str(r[0]) for r in rows if r and r[0] is not None]
+        mat_z = [
+            [(_to_float(r[j]) if j < len(r) else 0.0) or 0.0 for j in range(1, len(headers))]
+            for r in rows
+            if r and r[0] is not None
+        ]
+        all_z = [v for row in mat_z for v in row]
+        max_abs = max((abs(v) for v in all_z), default=1.0) or 1.0
+        cfg["z_limits"] = [round(-max_abs, 3), round(max_abs, 3)]
+        cfg["series"] = [{"name": cfg.get("title") or "Heatmap", "matrix_x": mat_x, "matrix_y": mat_y, "matrix_z": mat_z}]
+        return cfg
+
+    if template_name == "tpl_box_jitter":
+        y_indices = [_pick_col_idx(headers, yc, i) for i, yc in enumerate(y_cols)] if y_cols else list(range(len(headers)))
+        series_list = []
+        for si, ci in enumerate(y_indices):
+            vals = [v for r in rows if ci < len(r) and (v := _to_float(r[ci])) is not None]
+            if vals:
+                series_list.append({"name": _sanitize_series_name(headers[ci]), "y": vals, "color": pal[si % len(pal)]})
+        if series_list:
+            cfg["panels"][0]["layers"][0]["series"] = series_list
+        return cfg
+
+    x_idx = _pick_col_idx(headers, x_col, 0)
+    if y_cols:
+        y_indices = [_pick_col_idx(headers, yc, 1) for yc in y_cols]
+    else:
+        y_indices = [i for i in range(len(headers)) if i != x_idx and not re.search(r"(_err$|^err_|_sd$|_std$)", headers[i], re.I)]
+
+    x_lbl, x_unit = _split_label_unit(headers[x_idx])
+
+    if template_name == "tpl_grouped_bar":
+        cfg["x_label"] = format_origin_richtext(x_lbl or cfg.get("x_label", "Category"))
+        cfg["categories"] = [format_unicode_label(str(r[x_idx])) for r in rows if x_idx < len(r)]
+        series_list = []
+        for si, ci in enumerate(y_indices):
+            vals = [(_to_float(r[ci]) if ci < len(r) else 0.0) or 0.0 for r in rows]
+            series_list.append({"name": format_unicode_label(_sanitize_series_name(headers[ci])), "y": vals, "color": pal[si % len(pal)]})
+        if series_list:
+            cfg["series"] = series_list
+        return cfg
+
+    if template_name == "tpl_dumbbell_delta" and len(y_indices) >= 2:
+        b_idx, a_idx = y_indices[0], y_indices[1]
+        cats, xb, xa = [], [], []
+        for r in rows:
+            if x_idx >= len(r) or b_idx >= len(r) or a_idx >= len(r):
+                continue
+            vb, va = _to_float(r[b_idx]), _to_float(r[a_idx])
+            if vb is not None and va is not None:
+                cats.append(format_unicode_label(str(r[x_idx])))
+                xb.append(vb); xa.append(va)
+        if cats:
+            cfg["categories"] = cats
+            cfg["x_before"] = xb
+            cfg["x_after"] = xa
+            cfg["before_label"] = format_unicode_label(_sanitize_series_name(headers[b_idx]))
+            cfg["after_label"] = format_unicode_label(_sanitize_series_name(headers[a_idx]))
+        return cfg
+
+    if template_name == "tpl_forest_ci" and len(y_indices) >= 3:
+        est_i, lo_i, hi_i = y_indices[0], y_indices[1], y_indices[2]
+        items = []
+        for idx, r in enumerate(rows):
+            if max(x_idx, est_i, lo_i, hi_i) >= len(r):
+                continue
+            ve, vlo, vhi = _to_float(r[est_i]), _to_float(r[lo_i]), _to_float(r[hi_i])
+            if ve is not None and vlo is not None and vhi is not None:
+                items.append({
+                    "name": format_unicode_label(str(r[x_idx])),
+                    "estimate": ve, "ci_low": vlo, "ci_high": vhi,
+                    "color": pal[idx % len(pal)],
+                })
+        if items:
+            cfg["items"] = items
+        return cfg
+
+    if template_name == "tpl_energy_pathway":
+        steps = [format_unicode_label(str(r[x_idx])) for r in rows if x_idx < len(r)]
+        pws = []
+        for si, ci in enumerate(y_indices):
+            vals = [(_to_float(r[ci]) if ci < len(r) else 0.0) or 0.0 for r in rows]
+            pws.append({"name": format_unicode_label(_sanitize_series_name(headers[ci])), "steps": vals, "color": pal[si % len(pal)]})
+        if steps and pws:
+            cfg["step_labels"] = steps
+            cfg["pathways"] = pws
+        return cfg
+
+    if template_name == "tpl_violin_dist":
+        groups = []
+        for si, ci in enumerate(y_indices):
+            vals = [v for r in rows if ci < len(r) and (v := _to_float(r[ci])) is not None]
+            if vals:
+                groups.append({"name": format_unicode_label(_sanitize_series_name(headers[ci])), "values": vals, "color": pal[si % len(pal)]})
+        if groups:
+            cfg["groups"] = groups
+        return cfg
+
+    if template_name == "tpl_ridge_spectra":
+        x_vals_all = [_to_float(r[x_idx]) if x_idx < len(r) else None for r in rows]
+        curves = []
+        for si, ci in enumerate(y_indices):
+            xs, ys = [], []
+            for r, xv in zip(rows, x_vals_all):
+                if xv is None or ci >= len(r):
+                    continue
+                yv = _to_float(r[ci])
+                if yv is not None:
+                    xs.append(xv); ys.append(yv)
+            if xs:
+                curves.append({"name": format_unicode_label(_sanitize_series_name(headers[ci])), "x": xs, "y": ys, "color": pal[si % len(pal)]})
+        if curves:
+            cfg["curves"] = curves
+            if x_lbl:
+                cfg["x_label"] = format_origin_richtext(f"{x_lbl} ({x_unit})" if x_unit else x_lbl)
+        return cfg
+
+    if not cfg.get("panels"):
+        return cfg
+
+    panel = cfg["panels"][0]
+    if x_lbl:
+        panel["x_axis"] = {"label": x_lbl, "unit": x_unit}
+
+    x_vals_all = [_to_float(r[x_idx]) if x_idx < len(r) else None for r in rows]
+
+    if template_name == "tpl_dual_y" and len(y_indices) >= 2:
+        y1_idx, y2_idx = y_indices[0], y_indices[1]
+        y1_lbl, y1_unit = _split_label_unit(headers[y1_idx])
+        y2_lbl, y2_unit = _split_label_unit(headers[y2_idx])
+        panel["y1_axis"] = {"label": y1_lbl or "Y1", "unit": y1_unit}
+        panel["y2_axis"] = {"label": y2_lbl or "Y2", "unit": y2_unit}
+        xs1, ys1, xs2, ys2 = [], [], [], []
+        for r, xv in zip(rows, x_vals_all):
+            if xv is None:
+                continue
+            v1 = _to_float(r[y1_idx]) if y1_idx < len(r) else None
+            v2 = _to_float(r[y2_idx]) if y2_idx < len(r) else None
+            if v1 is not None:
+                xs1.append(xv); ys1.append(v1)
+            if v2 is not None:
+                xs2.append(xv); ys2.append(v2)
+        panel["layers"][0]["series"] = [{"name": _sanitize_series_name(headers[y1_idx]), "x": xs1, "y": ys1, "color": pal[0], "marker_style": "circle_solid", "line_style": "solid"}]
+        panel["layers"][1]["series"] = [{"name": _sanitize_series_name(headers[y2_idx]), "x": xs2, "y": ys2, "color": pal[2 % len(pal)], "marker_style": "square_solid", "line_style": "dash"}]
+        return cfg
+
+    if template_name == "tpl_line_band":
+        err_map: Dict[int, int] = {}
+        for yi in y_indices:
+            base = headers[yi].lower()
+            for j, h in enumerate(headers):
+                hl = h.lower()
+                if hl in (f"{base}_err", f"err_{base}", f"{base}_sd", f"{base}_std"):
+                    err_map[yi] = j
+                    break
+        series_list = []
+        for si, ci in enumerate(y_indices):
+            xs, ys, es = [], [], []
+            ei = err_map.get(ci)
+            for r, xv in zip(rows, x_vals_all):
+                if xv is None:
+                    continue
+                yv = _to_float(r[ci]) if ci < len(r) else None
+                if yv is None:
+                    continue
+                ev = (_to_float(r[ei]) if (ei is not None and ei < len(r)) else None)
+                xs.append(xv); ys.append(yv); es.append(ev if ev is not None else round(abs(yv) * 0.08, 4))
+            if xs:
+                series_list.append({"name": _sanitize_series_name(headers[ci]), "x": xs, "y": ys, "y_err": es, "color": pal[si % len(pal)]})
+        if series_list:
+            y_lbl, y_unit = _split_label_unit(headers[y_indices[0]])
+            if y_lbl:
+                lbl_with_sd = y_lbl if "±" in y_lbl or "sd" in y_lbl.lower() else f"{y_lbl} (mean ± SD)"
+                panel["y1_axis"] = {"label": lbl_with_sd, "unit": y_unit}
+            panel["layers"][0]["series"] = series_list
+        return cfg
+
+    def _compute_parity_metrics(xs_v: List[float], ys_v: List[float]) -> Dict[str, float]:
+        import math
+        n = min(len(xs_v), len(ys_v))
+        if n == 0:
+            return {}
+        errs = [abs(y - x) for x, y in zip(xs_v[:n], ys_v[:n])]
+        mae = sum(errs) / n
+        rmse = math.sqrt(sum((y - x) ** 2 for x, y in zip(xs_v[:n], ys_v[:n])) / n)
+        errs_sorted = sorted(errs)
+        p90_idx = min(n - 1, max(0, int(math.ceil(0.90 * n)) - 1))
+        p90 = errs_sorted[p90_idx]
+        mean_x = sum(xs_v[:n]) / n
+        ss_tot = sum((x - mean_x) ** 2 for x in xs_v[:n])
+        ss_res = sum((y - x) ** 2 for x, y in zip(xs_v[:n], ys_v[:n]))
+        r2 = (1.0 - ss_res / ss_tot) if ss_tot > 1e-18 else 1.0
+        return {
+            "n": float(n),
+            "mae": round(mae, 6),
+            "rmse": round(rmse, 6),
+            "p90": round(p90, 6),
+            "r2": round(r2, 6),
+        }
+
+    # tpl_neb_barrier / tpl_parity_scatter / tpl_dft_* / tpl_mlip_* / tpl_md_rdf
+    series_list = []
+    all_xy: List[float] = []
+    all_x: List[float] = []
+    all_y: List[float] = []
+    parity_metrics: Dict[str, Dict[str, float]] = {}
+    mlip_only_tpl = template_name in ("tpl_parity_scatter", "tpl_mlip_learning_curve", "tpl_mlip_error_cdf")
+    pal_offset = 1 if (mlip_only_tpl and len(pal) > 1 and str(pal[0]).lower() in ("#1a1a1a", "#111111", "#000000", "#222222")) else 0
+    for si, ci in enumerate(y_indices):
+        xs, ys = [], []
+        for r, xv in zip(rows, x_vals_all):
+            if xv is None:
+                continue
+            yv = _to_float(r[ci]) if ci < len(r) else None
+            if yv is not None:
+                xs.append(xv); ys.append(yv)
+                all_xy.extend([xv, yv])
+                all_x.append(xv)
+                all_y.append(yv)
+        if xs:
+            sname = _sanitize_series_name(headers[ci])
+            entry: Dict[str, Any] = {
+                "name": sname,
+                "x": xs,
+                "y": ys,
+                "color": pal[(si + pal_offset) % len(pal)],
+                "marker_style": "none" if template_name in ("tpl_dft_dos", "tpl_dft_defect_formation", "tpl_mlip_error_cdf") else markers[si % len(markers)],
+            }
+            if template_name in ("tpl_neb_barrier", "tpl_dft_dos", "tpl_dft_defect_formation", "tpl_mlip_learning_curve", "tpl_mlip_error_cdf", "tpl_md_rdf"):
+                entry["line_style"] = lines[si % len(lines)]
+            if template_name == "tpl_parity_scatter":
+                m = _compute_parity_metrics(xs, ys)
+                if m:
+                    parity_metrics[sname] = m
+            series_list.append(entry)
+
+    if series_list:
+        y_lbl, y_unit = _split_label_unit(headers[y_indices[0]])
+        y_unit = y_unit.replace("meV/A", "meV/Å").replace("eV/A", "eV/Å")
+        if template_name in ("tpl_parity_scatter", "tpl_dft_dos", "tpl_dft_defect_formation", "tpl_mlip_learning_curve", "tpl_mlip_error_cdf", "tpl_md_rdf"):
+            default_multi_ylabel = {
+                "tpl_parity_scatter": "MLIP Rel. Energy",
+                "tpl_mlip_learning_curve": "Force RMSE",
+                "tpl_mlip_error_cdf": "Cumulative Fraction",
+                "tpl_dft_defect_formation": "Formation Energy",
+                "tpl_md_rdf": "g(r)",
+            }
+            eff_y_lbl = y_lbl if len(y_indices) == 1 else default_multi_ylabel.get(template_name, panel.get("y1_axis", {}).get("label") or y_lbl)
+            panel["y1_axis"] = {"label": eff_y_lbl or y_lbl, "unit": y_unit}
+            if template_name == "tpl_mlip_learning_curve":
+                if all_x and min(all_x) > 0 and (max(all_x) / min(all_x)) >= 3.0:
+                    panel["x_axis"]["scale"] = "log10"
+                    panel["x_axis"]["limits"] = [round(min(all_x) * 0.75, 4), round(max(all_x) * 1.25, 4)]
+                else:
+                    panel["x_axis"].pop("scale", None)
+                if all_y and min(all_y) > 0 and (max(all_y) / min(all_y)) >= 3.0:
+                    panel["y1_axis"]["scale"] = "log10"
+                else:
+                    panel["y1_axis"].pop("scale", None)
+                    if all_y:
+                        y_span = max(all_y) - min(all_y)
+                        panel["y1_axis"]["limits"] = [round(max(0.0, min(all_y) - max(y_span * 0.12, 5.0)), 2), round(max(all_y) + max(y_span * 0.12, 5.0), 2)]
+        elif y_unit and template_name == "tpl_neb_barrier":
+            panel["y1_axis"]["unit"] = y_unit
+
+        if template_name == "tpl_parity_scatter":
+            lo, hi = (min(all_xy), max(all_xy)) if all_xy else (0.0, 1.0)
+            pad = (hi - lo) * 0.08 if hi > lo else 0.1
+            lo_p, hi_p = round(lo - pad, 4), round(hi + pad, 4)
+            panel["x_axis"]["limits"] = [lo_p, hi_p]
+            panel["y1_axis"]["limits"] = [lo_p, hi_p]
+            panel["layers"][0]["series"][0]["x"] = [lo_p, hi_p]
+            panel["layers"][0]["series"][0]["y"] = [lo_p, hi_p]
+            panel["layers"][0]["series"][0]["color"] = "#666666"
+            panel["layers"][1]["series"] = series_list
+            if parity_metrics:
+                panel["metrics_summary"] = parity_metrics
+        elif template_name == "tpl_dft_dos":
+            x_lo, x_hi = (min(all_x), max(all_x)) if all_x else (-6.0, 6.0)
+            y_lo, y_hi = (min(all_y), max(all_y)) if all_y else (-20.0, 20.0)
+            y_pad = max(abs(y_lo), abs(y_hi)) * 0.08 or 1.0
+            if y_lo >= 0.0:
+                ef_lo = 0.0
+                ef_hi = round(y_hi + y_pad, 4)
+                panel["y1_axis"]["limits"] = [0.0, round(y_hi * 1.16, 2)]
+            else:
+                ef_lo = round(min(y_lo - y_pad, 0.0), 4)
+                ef_hi = round(max(y_hi + y_pad, 0.0), 4)
+            panel["x_axis"]["limits"] = [round(x_lo, 2), round(x_hi, 2)]
+            panel["layers"][0]["series"][0]["y"] = [ef_lo, ef_hi]
+            panel["layers"][0]["series"][1]["x"] = [round(x_lo, 4), round(x_hi, 4)]
+            panel["layers"][1]["series"] = series_list
+        elif template_name == "tpl_mlip_error_cdf":
+            x_lo, x_hi = (min(all_x), max(all_x)) if all_x else (0.0, 100.0)
+            panel["x_axis"]["limits"] = [0.0, round(x_hi * 1.05, 2)]
+            panel["y1_axis"]["limits"] = [0.0, 105.0]
+            panel["layers"][0]["series"][0]["x"] = [0.0, round(x_hi * 1.05, 2)]
+            panel["layers"][1]["series"] = series_list
+        elif template_name == "tpl_md_rdf":
+            x_lo, x_hi = (min(all_x), max(all_x)) if all_x else (1.5, 6.0)
+            panel["layers"][0]["series"][0]["x"] = [round(x_lo, 4), round(x_hi, 4)]
+            panel["layers"][1]["series"] = series_list
+            if len(panel["layers"]) > 2:
+                panel["layers"] = panel["layers"][:2]
+        else:
+            panel["layers"][0]["series"] = series_list
+    return cfg
+TEMPLATE_CATALOG: Dict[str, Dict[str, str]] = {
+    "tpl_neb_barrier": {
+        "name": "NEB Migration Barrier (Line + Scatter)",
+        "mark": "line_scatter",
+        "use_case": "Reaction / migration energy profiles comparing DFT vs MLIPs (DPA-3, MACE).",
+    },
+    "tpl_parity_scatter": {
+        "name": "DFT vs MLIP Parity Scatter + y=x Diagonal",
+        "mark": "scatter + line_scatter",
+        "use_case": "Predicted vs reference energy/force parity plot with diagonal reference line.",
+    },
+    "tpl_grouped_bar": {
+        "name": "Grouped Bar Comparison",
+        "mark": "bar_grouped_gradient",
+        "use_case": "Multi-model or multi-pathway metric comparison (barriers, RMSE, MAE).",
+    },
+    "tpl_dual_y": {
+        "name": "Dual-Y Evolution Curve",
+        "mark": "line_scatter (y1 + y2)",
+        "use_case": "Two coupled observables vs temperature/time (e.g., Force RMSE + Diffusivity).",
+    },
+    "tpl_heatmap": {
+        "name": "2D Matrix Heatmap (Diverging)",
+        "mark": "matrix_heatmap",
+        "use_case": "Signed error or 2D parameter grid with value labels and zero-centered diverging colorbar.",
+    },
+    "tpl_line_band": {
+        "name": "Line with Uncertainty Band",
+        "mark": "line_band",
+        "use_case": "Mean curve with +/- std shaded uncertainty band (MD/KMC ensemble trajectories).",
+    },
+    "tpl_box_jitter": {
+        "name": "Box + Jitter Distribution",
+        "mark": "stat_box_jitter",
+        "use_case": "Error or property distribution across models/conditions with individual data points.",
+    },
+    "tpl_device_dual_y": {
+        "name": "IEEE TED / Nature Electronics Dual-Y Transfer & Calibration",
+        "mark": "line + scatter(circle_open) on dual color-bound Y1/Y2",
+        "use_case": "Semiconductor transfer (I_DS-V_GS log+linear) or coupled DFT/NEGF vs MLIP/TCAD model calibration with open-circle reference points and smooth solid model curves.",
+    },
+    "tpl_family_sweep": {
+        "name": "Sequential Parameter-Sweep Output Family",
+        "mark": "line + scatter(circle_open) sequential gradient",
+        "use_case": "Multi-curve output characteristics (I_DS-V_DS) or bias/temperature/field sweep families with smooth cream-yellow to emerald gradient.",
+    },
+    "tpl_calib_multi": {
+        "name": "Multi-Group Calibration (Solid Model + Open-Circle Reference + Subtle Grid)",
+        "mark": "line + scatter(circle_open) paired by condition",
+        "use_case": "3-condition model vs reference calibration (e.g., DFT vs MLIP or TCAD vs NEGF) with matching open circles, smooth curves, and clean dashed grid.",
+    },
+    "tpl_energy_pathway": {
+        "name": "Nature Materials Stepped Energy Pathway Diagram",
+        "mark": "free_energy_diagram (energy_step)",
+        "use_case": "Stepped reaction or vacancy migration energy profile (IS -> TS1 -> Int -> TS2 -> FS) comparing charge states or catalysts.",
+    },
+    "tpl_violin_dist": {
+        "name": "Nature / Science Violin + Inner Box Distribution",
+        "mark": "stat_violin_raincloud (violin_box)",
+        "use_case": "Full distribution comparison across MLIP models or experimental groups with kernel density violin and inner quartiles.",
+    },
+    "tpl_nature_hero_band": {
+        "name": "Nature Hero Focus Curve + Shaded Uncertainty Band (Open L-Frame)",
+        "mark": "line_band (vermilion hero vs muted slate baselines)",
+        "use_case": "Signature Nature editorial style highlighting one hero model/condition in vermilion with shaded SD band against restrained charcoal/slate baselines.",
+    },
+    "tpl_arrhenius_fit": {
+        "name": "Science / Nature Materials Arrhenius Log-Diffusion Fit",
+        "mark": "line_scatter + scatter(circle_open) on log10 Y",
+        "use_case": "Arrhenius diffusivity or conductivity vs 1000/T with open-circle MD/KMC/experiment data and sleek solid Arrhenius fit lines.",
+    },
+    "tpl_dumbbell_delta": {
+        "name": "pymatviz / ggsci Paired Before-After Dumbbell Comparison",
+        "mark": "dumbbell_slope_plot (dumbbell with delta labels)",
+        "use_case": "Before-vs-after model upgrade or ablation error reduction across material splits (e.g. Short-range MLIP -> DPA-3 + LES).",
+    },
+    "tpl_forest_ci": {
+        "name": "ggsci / NEJM Multi-Model 95% CI Forest Benchmark",
+        "mark": "forest_ablation_plot (horizontal point + CI + null reference line)",
+        "use_case": "Multi-model or ablation barrier/property bias with 95% confidence intervals against a zero-error DFT reference line.",
+    },
+    "tpl_ridge_spectra": {
+        "name": "Fabio Crameri / pymatviz Stacked Ridgeline Density & Spectra",
+        "mark": "ridge_joyplot (overlapping sequential ridgelines)",
+        "use_case": "Stacked temperature- or composition-dependent DOS, XRD, or energy-distribution curves with perceptually uniform Crameri Batlow gradient.",
+    },
+    "tpl_multipanel_1x2": {
+        "name": "Native 1x2 Publication Main Figure ((a) + (b))",
+        "mark": "chart_grammar 1x2 multi-panel with native (a)/(b) tags",
+        "use_case": "Two-panel side-by-side main figure in a single editable Origin GraphPage (e.g., NEB barrier + force/stress benchmark).",
+    },
+    "tpl_multipanel_2x2": {
+        "name": "Native 2x2 Publication Main Figure ((a)(b)(c)(d))",
+        "mark": "chart_grammar 2x2 multi-panel with native (a)-(d) tags",
+        "use_case": "Four-panel main figure in a single editable Origin GraphPage combining NEB, parity, thermal evolution, and diffusivity.",
+    },
+    "tpl_dft_dos": {
+        "name": "DFT Spin-Polarized Electronic DOS / PDOS (VASP)",
+        "mark": "line_scatter + E_F=0 dashed reference",
+        "use_case": "Spin-up/spin-down total and projected DOS (O 2p, Hf 5d, defect states) with Fermi-level reference line.",
+    },
+    "tpl_dft_defect_formation": {
+        "name": "DFT Charged Defect Formation Energy vs Fermi Level",
+        "mark": "line_scatter (piecewise charge states + envelope)",
+        "use_case": "Charged oxygen vacancy formation energy E_f(Vo^q) vs E_F - E_VBM across q=+2, +1, 0 charge states.",
+    },
+    "tpl_mlip_learning_curve": {
+        "name": "MLIP Active Learning / Training Convergence (Log-Log)",
+        "mark": "line_scatter (log10 X & log10 Y)",
+        "use_case": "Force RMSE or Energy MAE scaling vs training configurations or AL rounds (DPA-3+LES, MACE+QEq-SPD, NEP4).",
+    },
+    "tpl_mlip_error_cdf": {
+        "name": "MLIP Cumulative Error Distribution (CDF + P90 Reference)",
+        "mark": "line_scatter + P90 horizontal dashed threshold",
+        "use_case": "Tail-error CDF comparison across MLIP models with explicit 90% (P90) reference line.",
+    },
+    "tpl_md_rdf": {
+        "name": "AIMD vs MLMD Radial Distribution Function g(r)",
+        "mark": "line_scatter (MLMD) + open-circle scatter (AIMD) + g=1 line",
+        "use_case": "LAMMPS MLMD vs VASP AIMD structural pair-correlation g(r) validation for Hf-O / O-O / Hf-Hf pairs.",
+    },
+}
+
+def _export_block(target: str) -> Dict[str, Any]:
+    if target == "ppt":
+        return {
+            "formats": ["png"],
+            "dpi": 300,
+            "compression": "lzw",
+            "crop": "tight_in_page",
+            "build_opju": True,
+        }
+    return {
+        "formats": ["pdf", "tif"],
+        "dpi": 600,
+        "compression": "lzw",
+        "crop": "page",
+        "build_opju": True,
+    }
+
+
+def _journal_spec(target: str) -> str:
+    return "presentation_4_3" if target == "ppt" else "nature_single_89mm"
+
+
+def build_template_config(
+    template_name: str,
+    *,
+    target: str = "journal",
+    title: Optional[str] = None,
+    colors: Optional[List[str]] = None,
+    theme_name: Optional[str] = None,
+    style_preset: Optional[str] = None,
+    palette_name: Optional[str] = None,
+    style_overrides: Optional[Dict[str, Any]] = None,
+    subtle_grid: Optional[bool] = None,
+    output_dir: Optional[str] = None,
+    data_path: Optional[Path] = None,
+    sheet: Optional[str] = None,
+    x_col: Optional[str] = None,
+    y_cols: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    if template_name not in TEMPLATE_CATALOG:
+        raise KeyError(template_name)
+
+    t_meta = resolve_theme_meta(
+        theme_name=theme_name,
+        style_preset=style_preset,
+        palette_name=palette_name,
+    )
+    pal = list(colors) if colors else list(t_meta["colors"])
+    eff_pal_name = palette_name or t_meta["palette"]
+    cfg = _build_skeleton_config(
+        template_name,
+        target=target,
+        title=title,
+        pal=pal,
+        palette_name=eff_pal_name,
+        output_dir=output_dir,
+    )
+    cfg["theme"] = t_meta["theme"]
+    cfg["style_preset"] = t_meta["style_preset"]
+    merged_overrides: Dict[str, Any] = {}
+    if isinstance(cfg.get("style_overrides"), dict):
+        merged_overrides = _deep_merge_dict(merged_overrides, cfg["style_overrides"])
+    if t_meta.get("refined_profile"):
+        merged_overrides = _deep_merge_dict(
+            merged_overrides,
+            _refined_profile_overrides(str(t_meta["refined_profile"]), target),
+        )
+    if isinstance(t_meta.get("style_overrides"), dict):
+        merged_overrides = _deep_merge_dict(merged_overrides, t_meta["style_overrides"])
+    if isinstance(style_overrides, dict):
+        merged_overrides = _deep_merge_dict(merged_overrides, style_overrides)
+    if target == "ppt" and "typography" not in merged_overrides:
+        merged_overrides = _deep_merge_dict(_refined_profile_overrides("nature_open", "ppt"), merged_overrides)
+    if merged_overrides:
+        cfg["style_overrides"] = merged_overrides
+    if subtle_grid is True or (subtle_grid is None and t_meta.get("subtle_grid")):
+        cfg["subtle_grid"] = True
+    if t_meta.get("soft_ink"):
+        cfg["soft_ink"] = True
+    if t_meta.get("style_architecture"):
+        cfg["style_architecture"] = t_meta["style_architecture"]
+    if data_path is not None:
+        headers, rows = load_table_from_file(data_path, sheet=sheet)
+        cfg = _apply_real_data(cfg, template_name, headers, rows, pal, x_col=x_col, y_cols=y_cols)
+    return cfg
+
+
+def _build_skeleton_config(
+    template_name: str,
+    *,
+    target: str,
+    title: Optional[str],
+    pal: List[str],
+    palette_name: str = "academic_restrained",
+    output_dir: Optional[str],
+) -> Dict[str, Any]:
+    c0, c1, c2, c3 = pal[0], pal[1 % len(pal)], pal[2 % len(pal)], pal[3 % len(pal)]
+    jspec = _journal_spec(target)
+    exp = _export_block(target)
+    out_dir = output_dir or f"./out_{template_name}"
+
+    if template_name == "tpl_neb_barrier":
+        import math
+        t = title or "HfO2 NEB Migration Barrier"
+        lw_m = 3.0 if target == "ppt" else 1.6
+        mk_s = 9.0 if target == "ppt" else 4.6
+        # Smooth physical asymmetric NEB barrier profile (25 dense curve points + 9 discrete DFT image markers)
+        xs_dense = [round(i / 24.0, 4) for i in range(25)]
+        def _neb_curve(x: float, peak: float, end_e: float, shift: float = 0.0) -> float:
+            bump = peak * (math.sin(math.pi * x) ** 2.2) * math.exp(-1.2 * ((x - 0.50 - shift) ** 2))
+            tilt = end_e * (0.5 * (1.0 - math.cos(math.pi * x)))
+            return round(bump + tilt, 4)
+        xs_dft = [round(i / 8.0, 4) for i in range(9)]
+        ys_dft = [_neb_curve(x, 1.12, 0.14, 0.0) for x in xs_dft]
+        ys_dpa3 = [_neb_curve(x, 1.09, 0.13, -0.01) for x in xs_dense]
+        ys_mace = [_neb_curve(x, 1.21, 0.16, 0.015) for x in xs_dense]
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_neb",
+                    "title": t,
+                    "x_axis": {"label": "Reaction coordinate", "unit": "norm."},
+                    "y1_axis": {"label": "Relative energy", "unit": "eV", "limits": [-0.08, 1.55]},
+                    "legend_style": "interior_upper_left",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "DPA-3", "x": xs_dense, "y": ys_dpa3, "color": c1, "marker_style": "none", "line_style": "solid", "line_width_pt": lw_m},
+                                {"name": "MACE", "x": xs_dense, "y": ys_mace, "color": c2, "marker_style": "none", "line_style": "solid", "line_width_pt": lw_m},
+                            ],
+                        },
+                        {
+                            "mark": "scatter",
+                            "series": [
+                                {"name": "DFT", "x": xs_dft, "y": ys_dft, "color": c0, "marker_style": "circle_open", "line_style": "none", "marker_size_pt": mk_s},
+                            ],
+                        },
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_parity_scatter":
+        t = title or "DFT vs DPA-3 Energy Parity"
+        lw_ref = 2.2 if target == "ppt" else 1.2
+        mk_p = 10.5 if target == "ppt" else 5.2
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_machine_learning",
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_parity",
+                    "title": t,
+                    "x_axis": {"label": "DFT energy", "unit": "eV/atom", "limits": [-9.66, -8.94]},
+                    "y1_axis": {"label": "MLIP energy", "unit": "eV/atom", "limits": [-9.66, -8.94]},
+                    "legend_style": "interior_upper_left",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "Ideal y=x", "x": [-9.62, -8.98], "y": [-9.62, -8.98], "color": "#222222", "line_style": "dash", "line_width_pt": lw_ref, "marker_style": "none"},
+                            ],
+                        },
+                        {
+                            "mark": "scatter",
+                            "series": [
+                                {"name": "H07", "x": [-9.55, -9.46, -9.38, -9.29, -9.18, -9.08], "y": [-9.54, -9.47, -9.37, -9.28, -9.19, -9.07], "color": c1, "marker_style": "circle_solid", "marker_size_pt": mk_p},
+                                {"name": "H10", "x": [-9.52, -9.42, -9.33, -9.24, -9.14, -9.05], "y": [-9.50, -9.43, -9.31, -9.25, -9.12, -9.06], "color": c2, "marker_style": "square_solid", "marker_size_pt": mk_p},
+                            ],
+                        },
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_grouped_bar":
+        t = title or "MLIP Force RMSE Comparison"
+        bc1 = pal[1 % len(pal)] if len(pal) > 1 else c0
+        bc2 = pal[2 % len(pal)] if len(pal) > 2 else c1
+        bc3 = pal[3 % len(pal)] if len(pal) > 3 else c2
+        bc4 = pal[4 % len(pal)] if len(pal) > 4 else bc1
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_machine_learning",
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": False,
+            "panels": [
+                {
+                    "panel_id": "panel_bar_dot",
+                    "title": t,
+                    "x_axis": {"label": "Potential model", "unit": "", "axis_kind": "categorical", "categories": ["DPA-3+LES", "MACE", "NEP4", "CHGNet"]},
+                    "y1_axis": {"label": "Force RMSE (mean ± SD)", "unit": "meV/A", "limits": [0.0, 52.0]},
+                    "layers": [
+                        {
+                            "mark": "bar_dot_error",
+                            "categories": ["DPA-3+LES", "MACE", "NEP4", "CHGNet"],
+                            "series": [
+                                {"name": "DPA-3+LES", "y": [15.1, 16.4, 17.8, 16.0, 18.2, 15.8], "color": bc1},
+                                {"name": "MACE", "y": [20.5, 22.1, 24.0, 21.8, 23.4, 22.9], "color": bc2},
+                                {"name": "NEP4", "y": [28.4, 30.2, 32.5, 29.8, 31.6, 33.1], "color": bc3},
+                                {"name": "CHGNet", "y": [36.2, 39.0, 41.5, 38.4, 42.1, 40.0], "color": bc4},
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+    if template_name == "tpl_dual_y":
+        t = title or "MD Force Error and Diffusivity"
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_machine_learning",
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_dualy",
+                    "title": t,
+                    "x_axis": {"label": "Temperature", "unit": "K"},
+                    "y1_axis": {"label": "Force RMSE", "unit": "meV/A"},
+                    "y2_axis": {"label": "log10(Diffusivity)", "unit": "cm^2/s"},
+                    "legend_style": "interior_top",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "y_axis": "y1",
+                            "series": [
+                                {"name": "Force RMSE", "x": [600, 900, 1200, 1500, 1800], "y": [19.5, 24.8, 31.2, 39.4, 48.1], "color": c0, "marker_style": "circle_solid", "line_style": "solid"},
+                            ],
+                        },
+                        {
+                            "mark": "line_scatter",
+                            "y_axis": "y2",
+                            "series": [
+                                {"name": "Diffusivity", "x": [600, 900, 1200, 1500, 1800], "y": [-11.4, -9.2, -7.8, -6.7, -5.9], "color": c2, "marker_style": "square_solid", "line_style": "dash"},
+                            ],
+                        },
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_heatmap":
+        t = title or "HfO2 Signed Barrier Error Matrix"
+        return {
+            "mode": "matrix_heatmap",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_machine_learning",
+            "journal_spec": jspec,
+            "x_label": "Charge state",
+            "y_label": "Vacancy configuration",
+            "z_label": "Error (eV)",
+            "color_scheme": "diverging_blue_white_red",
+            "center_zero": True,
+            "z_limits": [-0.25, 0.25],
+            "show_value_labels": True,
+            "value_format": ".2f",
+            "series": [
+                {
+                    "name": "Signed barrier error (ML - DFT)",
+                    "matrix_x": ["q = 0", "q = +1", "q = +2"],
+                    "matrix_y": ["Isolated", "Adjacent", "Separated"],
+                    "matrix_z": [
+                        [-0.14, 0.05, 0.19],
+                        [0.11, -0.07, 0.04],
+                        [0.21, -0.16, -0.03],
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_line_band":
+        t = title or "KMC Ensemble Migration Curve"
+        lw_b = 3.3 if target == "ppt" else 1.8
+        bc1 = pal[1 % len(pal)] if len(pal) > 1 else c0
+        bc2 = pal[2 % len(pal)] if len(pal) > 2 else c1
+        bc3 = pal[3 % len(pal)] if len(pal) > 3 else c2
+        ts = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_machine_learning",
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_band",
+                    "title": t,
+                    "x_axis": {"label": "Simulation time", "unit": "ns", "limits": [0.0, 10.2]},
+                    "y1_axis": {"label": "Mean squared displacement", "unit": "A^2", "limits": [0.0, 10.5]},
+                    "legend_style": "interior_upper_left",
+                    "layers": [
+                        {
+                            "mark": "line_band",
+                            "series": [
+                                {
+                                    "name": "DPA-3 (Vo0)",
+                                    "x": ts,
+                                    "y": [0.0, 0.72, 1.50, 2.35, 3.22, 4.18, 5.15, 6.18, 7.20, 8.25, 9.30],
+                                    "y_err": [0.0, 0.14, 0.24, 0.34, 0.42, 0.50, 0.58, 0.65, 0.72, 0.78, 0.85],
+                                    "color": bc1,
+                                    "line_width_pt": lw_b,
+                                },
+                                {
+                                    "name": "MACE (Vo0)",
+                                    "x": ts,
+                                    "y": [0.0, 0.52, 1.08, 1.66, 2.28, 2.94, 3.60, 4.30, 5.02, 5.75, 6.50],
+                                    "y_err": [0.0, 0.12, 0.20, 0.28, 0.34, 0.40, 0.46, 0.52, 0.58, 0.62, 0.68],
+                                    "color": bc2,
+                                    "line_width_pt": lw_b,
+                                },
+                                {
+                                    "name": "NEP4 (Vo2+)",
+                                    "x": ts,
+                                    "y": [0.0, 0.28, 0.58, 0.90, 1.24, 1.60, 1.98, 2.38, 2.78, 3.20, 3.64],
+                                    "y_err": [0.0, 0.08, 0.14, 0.19, 0.24, 0.28, 0.32, 0.36, 0.40, 0.44, 0.48],
+                                    "color": bc3,
+                                    "line_width_pt": lw_b,
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+        lw_m = 1.9 if target == "ppt" else 1.2
+        mk_s = 4.8 if target == "ppt" else 3.2
+        ov = _refined_device_style_overrides(target)
+        vgs_line = [-0.50 + i * 0.05 for i in range(25)]  # -0.50 to 0.70 V
+        ids_model = [
+            round(min(6.6e-6, (1.1e-10 * (10.0 ** ((v + 0.50) * 7.8))) / (1.0 + 1.65e-5 * (10.0 ** ((v + 0.50) * 7.8)))), 12)
+            for v in vgs_line
+        ]
+        ref_idx = list(range(0, len(vgs_line), 2))
+        vgs_ref = [vgs_line[i] for i in ref_idx]
+        ids_ref = [round(ids_model[i] * (0.94 + 0.09 * ((i % 3) / 2.0)), 12) for i in ref_idx]
+
+        if is_nelec:
+            c_left = pal[0]   # #749E2A olive
+            c_right = pal[1 % len(pal)]  # #008B8B teal
+            c_ref = pal[2 % len(pal)] if len(pal) > 2 else "#111111"
+            ids_uA_model = [round(val * 3.0e6, 5) for val in ids_model]
+            ids_uA_ref = [round(val * 3.0e6, 5) for val in ids_ref]
+            return {
+                "mode": "chart_grammar",
+                "title": t,
+                "output_dir": out_dir,
+                "style_preset": "style_semiconductor",
+                "style_overrides": ov,
+                "journal_spec": jspec,
+                "nrows": 1,
+                "ncols": 1,
+                "show_legend": True,
+                "panels": [
+                    {
+                        "panel_id": "panel_nelec_dual",
+                        "title": t,
+                            "x_axis": {"label": "Vgs", "unit": "V", "origin_rich_label": "\\b(\\i(V)\\-(gs) (V))"},
+                        "y1_axis": {"label": "Ids (linear)", "unit": "uA", "scale": "linear", "color": c_left, "origin_rich_label": "\\b(\\i(I)\\-(ds) (\\g(m)A))"},
+                        "y2_axis": {"label": "Ids (log)", "unit": "uA", "scale": "log10", "color": c_right, "origin_rich_label": "\\b(\\i(I)\\-(ds) (\\g(m)A))"},
+                        "legend_style": "interior_lower_right",
+                        "layers": [
+                            {
+                                "mark": "line_scatter",
+                                "y_axis": "y1",
+                                "series": [
+                                    {"name": "Model lin", "x": vgs_line, "y": ids_uA_model, "color": c_left, "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none"},
+                                ],
+                            },
+                            {
+                                "mark": "scatter",
+                                "y_axis": "y1",
+                                "series": [
+                                    {"name": "Exp.", "x": vgs_ref, "y": ids_uA_ref, "color": c_ref, "line_style": "none", "marker_style": "circle_open", "marker_size_pt": mk_s},
+                                ],
+                            },
+                            {
+                                "mark": "line_scatter",
+                                "y_axis": "y2",
+                                "series": [
+                                    {"name": "Model log", "x": vgs_line, "y": ids_uA_model, "color": c_right, "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none"},
+                                ],
+                            },
+                            {
+                                "mark": "scatter",
+                                "y_axis": "y2",
+                                "series": [
+                                    {"name": "Exp. log", "x": vgs_ref, "y": ids_uA_ref, "color": c_ref, "line_style": "none", "marker_style": "circle_open", "marker_size_pt": mk_s, "meta": {"skip_legend": True}},
+                                ],
+                            },
+                        ],
+                    }
+                ],
+                "export": exp,
+            }
+
+        c_left = pal[0]   # #B22234 crimson
+        c_right = pal[1 % len(pal)]  # #5A21B5 violet
+        ids_lin_model = [round(val * 1.0e6, 5) for val in ids_model]
+        ids_lin_ref = [round(val * 1.0e6, 5) for val in ids_ref]
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_semiconductor",
+            "style_overrides": ov,
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_ted_dual",
+                    "title": t,
+                    "x_axis": {"label": "Vgs", "unit": "V", "origin_rich_label": "\\b(\\i(V)\\-(GS) (V))"},
+                    "y1_axis": {"label": "Ids (log)", "unit": "A/um", "scale": "log10", "color": c_left, "origin_rich_label": "\\b(\\i(I)\\-(DS) (A/\\g(m)m) (log))"},
+                    "y2_axis": {"label": "Ids (linear)", "unit": "uA/um", "scale": "linear", "color": c_right, "origin_rich_label": "\\b(\\i(I)\\-(DS) (\\g(m)A/\\g(m)m) (linear))"},
+                    "legend_style": "interior_upper_left",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "y_axis": "y1",
+                            "series": [
+                                {"name": "SDevice_calib", "x": vgs_line, "y": ids_model, "color": c_left, "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none"},
+                            ],
+                        },
+                        {
+                            "mark": "scatter",
+                            "y_axis": "y1",
+                            "series": [
+                                {"name": "NEGF", "x": vgs_ref, "y": ids_ref, "color": c_left, "line_style": "none", "marker_style": "circle_open", "marker_size_pt": mk_s},
+                            ],
+                        },
+                        {
+                            "mark": "line_scatter",
+                            "y_axis": "y2",
+                            "series": [
+                                {"name": "SDevice_calib lin", "x": vgs_line, "y": ids_lin_model, "color": c_right, "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none", "meta": {"skip_legend": True}},
+                            ],
+                        },
+                        {
+                            "mark": "scatter",
+                            "y_axis": "y2",
+                            "series": [
+                                {"name": "NEGF lin", "x": vgs_ref, "y": ids_lin_ref, "color": c_right, "line_style": "none", "marker_style": "circle_open", "marker_size_pt": mk_s, "meta": {"skip_legend": True}},
+                            ],
+                        },
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_family_sweep":
+        t = title or "Output Characteristics Family (Vgs Sweep)"
+        lw_m = 3.0 if target == "ppt" else 1.6
+        mk_s = 8.0 if target == "ppt" else 4.2
+        ov = _refined_device_style_overrides(target)
+        vds = [round(i * 0.05, 3) for i in range(17)]
+        vds_ref = vds[::2]
+        vgs_levels = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
+        line_series = []
+        ref_series = []
+        for idx, vg in enumerate(vgs_levels):
+            col = pal[idx % len(pal)]
+            sat = (vg - 0.12) ** 1.45 * 42.0
+            ys_m = [round(sat * (1.0 - (2.71828 ** (-v / (0.18 + 0.35 * vg)))), 3) for v in vds]
+            ys_r = [round(ys_m[k] * (0.97 + 0.05 * ((k + idx) % 2)), 3) for k in range(0, len(vds), 2)]
+            line_series.append({
+                "name": f"{vg:.1f}V",
+                "x": vds,
+                "y": ys_m,
+                "color": col,
+                "line_style": "solid",
+                "line_width_pt": lw_m,
+                "marker_style": "none",
+            })
+            ref_series.append({
+                "name": f"Ref {vg:.1f}V",
+                "x": vds_ref,
+                "y": ys_r,
+                "color": col,
+                "line_style": "none",
+                "marker_style": "circle_open",
+                "marker_size_pt": mk_s,
+                "meta": {"skip_legend": True},
+            })
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_semiconductor",
+            "style_overrides": ov,
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_family",
+                    "title": t,
+                    "x_axis": {"label": "Vds", "unit": "V", "origin_rich_label": "\\i(V)\\-(DS) (V)"},
+                    "y1_axis": {"label": "Ids", "unit": "uA/um", "limits": [0.0, 28.0], "origin_rich_label": "\\i(I)\\-(DS) (\\g(m)A/\\g(m)m)"},
+                    "legend_style": "interior_top",
+                    "layers": [
+                        {"mark": "line_scatter", "series": line_series},
+                        {"mark": "scatter", "series": ref_series},
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_calib_multi":
+        t = title or "Multi-Condition Calibration (Solid Model + Open Ref)"
+        lw_m = 1.9 if target == "ppt" else 1.2
+        mk_s = 4.8 if target == "ppt" else 3.2
+        ov = _refined_device_style_overrides(target)
+        xs = [round(i * 0.05, 3) for i in range(21)]
+        xs_ref = xs[::2]
+        groups = [
+            ("Vo⁰", 1.18, 0.14, pal[0]),
+            ("Vo⁺", 0.96, 0.08, pal[1 % len(pal)]),
+            ("Vo²⁺", 0.78, 0.04, pal[2 % len(pal)]),
+        ]
+        line_series = []
+        ref_series = []
+        for gname, peak, end_val, col in groups:
+            ys_m = [
+                round(peak * (2.71828 ** (-((x - 0.48) ** 2) / 0.065)) + end_val * x, 4)
+                for x in xs
+            ]
+            ys_r = [
+                round(ys_m[k] + (0.025 if (k % 4 == 0) else -0.018), 4)
+                for k in range(0, len(xs), 2)
+            ]
+            line_series.append({
+                "name": f"{gname} MLIP",
+                "x": xs,
+                "y": ys_m,
+                "color": col,
+                "line_style": "solid",
+                "line_width_pt": lw_m,
+                "marker_style": "none",
+            })
+            ref_series.append({
+                "name": f"{gname} DFT",
+                "x": xs_ref,
+                "y": ys_r,
+                "color": col,
+                "line_style": "none",
+                "marker_style": "circle_open",
+                "marker_size_pt": mk_s,
+                "meta": {"skip_legend": True},
+            })
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_semiconductor",
+            "subtle_grid": True,
+            "style_overrides": ov,
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_calib",
+                    "title": t,
+                    "x_axis": {"label": "Reaction coordinate", "unit": "norm.", "limits": [-0.04, 1.04]},
+                    "y1_axis": {"label": "Relative energy", "unit": "eV", "limits": [-0.08, 1.55]},
+                    "legend_style": "interior_upper_right",
+                    "layers": [
+                        {"mark": "line_scatter", "series": line_series},
+                        {"mark": "scatter", "series": ref_series},
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_energy_pathway":
+        t = title or "HfO2 Oxygen Vacancy Migration Pathway"
+        return {
+            "mode": "free_energy_diagram",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "style_overrides": _refined_profile_overrides("nature_open_l", target),
+            "journal_spec": jspec,
+            "step_labels": ["IS", "TS1", "Int", "TS2", "FS"],
+            "y_label": "Relative energy (eV)",
+            "pathways": [
+                {"name": "Vo⁰", "steps": [0.00, 1.18, 0.34, 1.09, 0.14], "color": pal[1 % len(pal)]},
+                {"name": "Vo⁺", "steps": [0.00, 0.96, 0.21, 0.88, 0.08], "color": pal[2 % len(pal)]},
+                {"name": "Vo²⁺", "steps": [0.00, 0.78, 0.12, 0.71, 0.04], "color": pal[3 % len(pal)]},
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_violin_dist":
+        t = title or "MLIP Force Error Distribution"
+        return {
+            "mode": "stat_violin_raincloud",
+            "subtype": "violin_box",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "style_overrides": _refined_profile_overrides("nature_open_l", target),
+            "journal_spec": jspec,
+            "show_stats": False,
+            "x_label": "Potential model",
+            "y_label": "Force error (meV/Å)",
+            "groups": [
+                {"name": "DPA-3", "values": [12.4, 14.1, 15.0, 15.8, 16.5, 17.2, 18.0, 19.3, 21.1, 16.0, 14.8, 17.5], "color": pal[1 % len(pal)]},
+                {"name": "MACE", "values": [16.2, 18.4, 19.8, 20.9, 21.5, 22.8, 24.1, 25.6, 27.4, 21.0, 19.1, 23.2], "color": pal[2 % len(pal)]},
+                {"name": "NEP4", "values": [21.5, 24.0, 25.8, 27.4, 28.9, 30.2, 32.1, 34.5, 36.8, 29.5, 26.2, 31.4], "color": pal[3 % len(pal)]},
+                {"name": "CHGNet", "values": [28.0, 31.2, 33.5, 35.1, 37.8, 39.4, 41.9, 44.2, 47.0, 36.4, 34.0, 40.1], "color": pal[4 % len(pal)]},
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_nature_hero_band":
+        t = title or "Hero Model Trajectory vs Baselines"
+        xs = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "style_overrides": _refined_profile_overrides("nature_open_l", target),
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_hero_band",
+                    "title": t,
+                    "x_axis": {"label": "Annealing time", "unit": "ns"},
+                    "y1_axis": {"label": "MSD (mean +- SD)", "unit": "nm^2", "origin_rich_label": "\\b(MSD (nm\\+(2)))"},
+                    "legend_style": "interior_upper_left",
+                    "layers": [
+                        {
+                            "mark": "line_band",
+                            "series": [
+                                {
+                                    "name": "DPA-3 + LES",
+                                    "x": xs,
+                                    "y": [0.0, 0.9, 1.9, 3.0, 4.2, 5.4, 6.6, 8.9, 11.2],
+                                    "y_err": [0.0, 0.14, 0.22, 0.30, 0.38, 0.44, 0.50, 0.62, 0.72],
+                                    "color": pal[0],
+                                },
+                                {
+                                    "name": "Short-range MLIP",
+                                    "x": xs,
+                                    "y": [0.0, 0.6, 1.2, 1.8, 2.5, 3.2, 3.9, 5.3, 6.6],
+                                    "y_err": [0.0, 0.12, 0.18, 0.24, 0.30, 0.35, 0.40, 0.48, 0.56],
+                                    "color": pal[1 % len(pal)],
+                                },
+                                {
+                                    "name": "Classical FF",
+                                    "x": xs,
+                                    "y": [0.0, 0.35, 0.7, 1.05, 1.4, 1.75, 2.1, 2.8, 3.5],
+                                    "y_err": [0.0, 0.08, 0.12, 0.16, 0.20, 0.24, 0.28, 0.34, 0.40],
+                                    "color": pal[2 % len(pal)],
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_arrhenius_fit":
+        t = title or "Arrhenius Oxygen Vacancy Diffusivity"
+        lw_m = 1.9 if target == "ppt" else 1.15
+        mk_s = 4.6 if target == "ppt" else 3.0
+        inv_t = [0.60, 0.75, 0.90, 1.05, 1.20, 1.35, 1.50]  # 1000/T (K^-1)
+        # D(T) = D0 * exp(-Ea / (kB * T)), kB = 8.6173e-5 eV/K
+        def _arrh(d0: float, ea: float, x_inv_t: float) -> float:
+            import math
+            return float(f"{d0 * math.exp(-ea * x_inv_t / 0.086173):.4e}")
+
+        specs = [
+            ("Vo +2 (0.78 eV)", 2.8e-3, 0.78, pal[0]),
+            ("Vo +1 (0.96 eV)", 3.5e-3, 0.96, pal[1 % len(pal)]),
+            ("Vo 0 (1.18 eV)", 4.2e-3, 1.18, pal[2 % len(pal)]),
+        ]
+        line_series = []
+        ref_series = []
+        for idx, (lbl, d0, ea, col) in enumerate(specs):
+            ys_fit = [_arrh(d0, ea, x) for x in inv_t]
+            ys_md = [float(f"{y * (0.86 + 0.28 * (((k + idx) % 3) / 2.0)):.4e}") for k, y in enumerate(ys_fit)]
+            line_series.append({
+                "name": _sanitize_series_name(lbl),
+                "x": inv_t,
+                "y": ys_fit,
+                "color": col,
+                "line_style": "solid",
+                "line_width_pt": lw_m,
+                "marker_style": "none",
+            })
+            ref_series.append({
+                "name": f"MD {_sanitize_series_name(lbl)}",
+                "x": inv_t,
+                "y": ys_md,
+                "color": col,
+                "line_style": "none",
+                "marker_style": "circle_open",
+                "marker_size_pt": mk_s,
+                "meta": {"skip_legend": True},
+            })
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_semiconductor",
+            "style_overrides": _refined_profile_overrides("science_crisp_box", target),
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_arrhenius",
+                    "title": t,
+                    "x_axis": {"label": "1000/T", "unit": "K^-1", "origin_rich_label": "1000/\\i(T) (K\\+(-1))"},
+                    "y1_axis": {"label": "Diffusivity", "unit": "cm^2/s", "scale": "log10", "origin_rich_label": "\\i(D) (cm\\+(2)/s)"},
+                    "legend_style": "interior_lower_left",
+                    "layers": [
+                        {"mark": "line_scatter", "series": line_series},
+                        {"mark": "scatter", "series": ref_series},
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_dumbbell_delta":
+        t = title or "HfO2 MLIP Upgrade Error Reduction"
+        return {
+            "mode": "dumbbell_slope_plot",
+            "variant": "dumbbell",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "style_overrides": _refined_profile_overrides("nature_open_l", target),
+            "journal_spec": jspec,
+            "x_label": "Force RMSE (meV/Å)",
+            "categories": ["Bulk HfO₂", "Neutral Vo⁰", "Charged Vo⁺", "Charged Vo²⁺", "NEB TS"],
+            "x_before": [24.8, 33.5, 41.2, 46.8, 52.4],
+            "x_after": [14.2, 19.6, 22.4, 24.1, 28.9],
+            "before_label": "Short-range MLIP",
+            "after_label": "DPA-3 + LES",
+            "before_color": pal[2 % len(pal)] if len(pal) > 2 else pal[0],
+            "after_color": pal[1 % len(pal)],
+            "show_delta": True,
+            "delta_format": "{:+.1f}",
+            "marker_size_pt": 12.5 if target == "ppt" else 6.5,
+            "export": exp,
+        }
+
+    if template_name == "tpl_forest_ci":
+        t = title or "HfO2 Migration Barrier Bias vs DFT (95% CI)"
+        return {
+            "mode": "forest_ablation_plot",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "style_overrides": _refined_profile_overrides("nature_open_l", target),
+            "journal_spec": jspec,
+            "x_label": "Barrier error ML − DFT (eV)",
+            "y_label": "",
+            "null_value": 0.0,
+            "items": [
+                {"name": "DPA-3 + LES", "estimate": -0.015, "ci_low": -0.048, "ci_high": 0.018, "color": pal[1 % len(pal)]},
+                {"name": "MACE-MP + QEq", "estimate": 0.032, "ci_low": -0.014, "ci_high": 0.078, "color": pal[2 % len(pal)]},
+                {"name": "DPA-3 Short-range", "estimate": 0.088, "ci_low": 0.035, "ci_high": 0.141, "color": pal[3 % len(pal)]},
+                {"name": "NEP4 Baseline", "estimate": 0.135, "ci_low": 0.072, "ci_high": 0.198, "color": pal[3 % len(pal)]},
+                {"name": "Classical FF", "estimate": -0.185, "ci_low": -0.258, "ci_high": -0.112, "color": pal[4 % len(pal)]},
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_ridge_spectra":
+        import math
+        t = title or "Temperature-Dependent Vibrational DOS"
+        xs = [round(i * 0.25, 2) for i in range(65)]  # 0 to 16 THz
+        temps = [
+            ("300 K", 5.8, 0.95, 11.4, 1.05, pal[0]),
+            ("600 K", 5.6, 1.10, 11.1, 1.20, pal[1 % len(pal)]),
+            ("900 K", 5.3, 1.28, 10.7, 1.38, pal[2 % len(pal)]),
+            ("1200 K", 5.0, 1.48, 10.3, 1.58, pal[3 % len(pal)]),
+            ("1500 K", 4.7, 1.70, 9.9, 1.80, pal[4 % len(pal)]),
+        ]
+        curves = []
+        for lbl, m1, s1, m2, s2, col in temps:
+            ys = [
+                round(
+                    0.95 * math.exp(-0.5 * ((x - m1) / s1) ** 2)
+                    + 0.62 * math.exp(-0.5 * ((x - m2) / s2) ** 2),
+                    4,
+                )
+                for x in xs
+            ]
+            curves.append({"name": lbl, "x": xs, "y": ys, "color": col})
+        return {
+            "mode": "ridge_joyplot",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_semiconductor",
+            "style_overrides": _refined_profile_overrides("science_crisp_box", target),
+            "journal_spec": jspec,
+            "x_label": "Frequency (THz)",
+            "overlap": 0.42,
+            "fill_alpha": 0.78,
+            "curves": curves,
+            "export": exp,
+        }
+
+    if template_name == "tpl_multipanel_1x2":
+        t = title or "HfO2 MLIP Migration & Benchmark Overview"
+        mp_spec = "presentation_4_3" if target == "ppt" else "nature_double_183mm"
+        lw_m = 1.85 if target == "ppt" else 1.1
+        mk_s = 4.6 if target == "ppt" else 2.8
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "style_overrides": _refined_profile_overrides("nature_open_l", target),
+            "journal_spec": mp_spec,
+            "nrows": 1,
+            "ncols": 2,
+            "panel_tags": "top_left",
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_a_neb",
+                    "row": 0,
+                    "col": 0,
+                    "title": "H07 NEB Profile",
+                    "x_axis": {"label": "Coord.", "unit": "Å"},
+                    "y1_axis": {"label": "Rel. energy", "unit": "eV"},
+                    "legend_style": "interior_top",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "DFT", "x": [0.0, 0.5367, 1.0733, 1.5889, 2.1035], "y": [0.0619, 0.7404, 1.1201, 0.7338, 0.0], "color": pal[0], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "circle_open", "marker_size_pt": mk_s},
+                                {"name": "MLIP", "x": [0.0, 0.5367, 1.0733, 1.5889, 2.1035], "y": [0.0584, 0.7434, 1.1374, 0.7467, 0.0], "color": pal[1 % len(pal)], "line_style": "dash", "line_width_pt": lw_m, "marker_style": "square_solid", "marker_size_pt": mk_s},
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "panel_id": "panel_b_bench",
+                    "row": 0,
+                    "col": 1,
+                    "title": "M2-A Force RMSE",
+                    "x_axis": {"label": "Model stage", "unit": ""},
+                    "y1_axis": {"label": "Force RMSE", "unit": "meV/Å"},
+                    "legend_style": "interior_top",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "MACE M2-A", "x": [1, 2, 3], "y": [314.6, 237.7, 101.9], "color": pal[0], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "circle_solid", "marker_size_pt": mk_s},
+                                {"name": "DPA-3 Ref", "x": [1, 2, 3], "y": [185.0, 112.0, 66.0], "color": pal[2 % len(pal)], "line_style": "dash", "line_width_pt": lw_m, "marker_style": "triangle_solid", "marker_size_pt": mk_s},
+                            ],
+                        }
+                    ],
+                },
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_multipanel_2x2":
+        t = title or "HfO2 MLIP Comprehensive Evaluation"
+        mp_spec = "presentation_4_3" if target == "ppt" else "nature_double_183mm"
+        lw_m = 2.8 if target == "ppt" else 1.5
+        mk_s = 4.2 if target == "ppt" else 2.6
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_semiconductor",
+            "style_overrides": _refined_profile_overrides("aps_physics_box", target),
+            "journal_spec": mp_spec,
+            "nrows": 2,
+            "ncols": 2,
+            "panel_tags": "top_left",
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_a_neb",
+                    "row": 0,
+                    "col": 0,
+                    "title": "H07 NEB Barrier",
+                    "x_axis": {"label": "Coord.", "unit": "Å"},
+                    "y1_axis": {"label": "Rel. E", "unit": "eV"},
+                    "legend_style": "interior_top",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "DFT", "x": [0.0, 0.5367, 1.0733, 1.5889, 2.1035], "y": [0.0619, 0.7404, 1.1201, 0.7338, 0.0], "color": pal[0], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "circle_open", "marker_size_pt": mk_s},
+                                {"name": "MLIP", "x": [0.0, 0.5367, 1.0733, 1.5889, 2.1035], "y": [0.0584, 0.7434, 1.1374, 0.7467, 0.0], "color": pal[1 % len(pal)], "line_style": "dash", "line_width_pt": lw_m, "marker_style": "square_solid", "marker_size_pt": mk_s},
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "panel_id": "panel_b_parity",
+                    "row": 0,
+                    "col": 1,
+                    "title": "H07 Parity",
+                    "x_axis": {"label": "DFT E", "unit": "eV"},
+                    "y1_axis": {"label": "MLIP E", "unit": "eV"},
+                    "legend_style": "none",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "y = x", "x": [0.0, 1.2], "y": [0.0, 1.2], "color": "#555555", "line_style": "dash", "line_width_pt": 1.1, "marker_style": "none"},
+                            ],
+                        },
+                        {
+                            "mark": "scatter",
+                            "series": [
+                                {"name": "H07", "x": [0.0, 0.0619, 0.7338, 0.7404, 1.1201], "y": [0.0, 0.0584, 0.7467, 0.7434, 1.1374], "color": pal[0], "marker_style": "circle_solid", "marker_size_pt": mk_s + 0.8},
+                            ],
+                        },
+                    ],
+                },
+                {
+                    "panel_id": "panel_c_force",
+                    "row": 1,
+                    "col": 0,
+                    "title": "Force RMSE",
+                    "x_axis": {"label": "Stage", "unit": ""},
+                    "y1_axis": {"label": "Force RMSE", "unit": "meV/Å"},
+                    "legend_style": "none",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "M2-A", "x": [1, 2, 3, 4], "y": [314.6, 237.7, 101.9, 66.0], "color": pal[2 % len(pal)], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "diamond_solid", "marker_size_pt": mk_s},
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "panel_id": "panel_d_stress",
+                    "row": 1,
+                    "col": 1,
+                    "title": "Barrier MAE",
+                    "x_axis": {"label": "Stage", "unit": ""},
+                    "y1_axis": {"label": "Barrier MAE", "unit": "meV"},
+                    "legend_style": "none",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "18-Barriers", "x": [1, 2, 3, 4], "y": [1328.6, 202.9, 175.3, 129.9], "color": pal[1 % len(pal)], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "triangle_solid", "marker_size_pt": mk_s},
+                            ],
+                        }
+                    ],
+                },
+            ],
+            "export": exp,
+        }
+    if template_name == "tpl_dft_dos":
+        import math
+        t = title or "m-HfO2 Spin-Polarized Electronic DOS (Vo2+)"
+        lw_m = 1.75 if target == "ppt" else 1.05
+        es = [round(-6.0 + i * 0.2, 2) for i in range(61)]  # -6.0 to +6.0 eV
+        def _gauss(x: float, mu: float, sig: float, amp: float) -> float:
+            return amp * math.exp(-0.5 * ((x - mu) / sig) ** 2)
+        tdos_up = [round(_gauss(e, -3.4, 1.15, 18.5) + _gauss(e, -1.6, 0.75, 14.0) + _gauss(e, 3.6, 0.95, 16.0) + _gauss(e, 5.1, 0.85, 11.5), 3) for e in es]
+        tdos_dn = [round(-v * 0.98, 3) for v in tdos_up]
+        o2p_up = [round(_gauss(e, -3.4, 1.05, 13.8) + _gauss(e, -1.6, 0.70, 10.6) + _gauss(e, 3.8, 0.90, 3.2), 3) for e in es]
+        hf5d_up = [round(_gauss(e, -3.2, 1.10, 3.8) + _gauss(e, 3.6, 0.85, 12.2) + _gauss(e, 5.1, 0.80, 9.4), 3) for e in es]
+        y_lim = max(tdos_up) * 1.12
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_semiconductor",
+            "style_overrides": _refined_profile_overrides("aps_physics_box", target),
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_dft_dos",
+                    "title": t,
+                    "x_axis": {"label": "E - E_F", "unit": "eV", "origin_rich_label": "\\i(E) − \\i(E)\\-(F) (eV)"},
+                    "y1_axis": {"label": "DOS", "unit": "states/eV", "limits": [-24.0, 36.0], "origin_rich_label": "DOS (states/eV)"},
+                    "legend_style": "interior_top",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "E_F = 0", "x": [0.0, 0.0], "y": [-22.0, 22.0], "color": "#555555", "line_style": "dash", "line_width_pt": 1.8, "marker_style": "none", "meta": {"skip_legend": True}},
+                                {"name": "Zero", "x": [es[0], es[-1]], "y": [0.0, 0.0], "color": "#888888", "line_style": "solid", "line_width_pt": 0.7, "marker_style": "none", "meta": {"skip_legend": True}},
+                            ],
+                        },
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "TDOS up", "x": es, "y": tdos_up, "color": pal[0], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none"},
+                                {"name": "TDOS down", "x": es, "y": tdos_dn, "color": pal[0], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none", "meta": {"skip_legend": True}},
+                                {"name": "O 2p", "x": es, "y": o2p_up, "color": pal[1 % len(pal)], "line_style": "dash", "line_width_pt": lw_m, "marker_style": "none"},
+                                {"name": "Hf 5d", "x": es, "y": hf5d_up, "color": pal[2 % len(pal)], "line_style": "dot", "line_width_pt": lw_m, "marker_style": "none"},
+                            ],
+                        },
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_dft_defect_formation":
+        t = title or "m-HfO2 Oxygen Vacancy Formation Energy (HSE06)"
+        lw_m = 1.9 if target == "ppt" else 1.25
+        ef_grid = [0.0, 1.0, 2.0, 3.0, 3.8, 4.4, 5.0, 5.6]
+        # E_f(q) = E_f(q, VBM) + q * E_F (O-poor illustrative slopes)
+        q2_vals = [round(-1.20 + 2.0 * x, 3) for x in ef_grid]
+        q1_vals = [round(2.15 + 1.0 * x, 3) for x in ef_grid]
+        q0_vals = [round(6.10, 3) for _ in ef_grid]
+        env_vals = [min(a, b, c) for a, b, c in zip(q2_vals, q1_vals, q0_vals)]
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "style_overrides": _refined_profile_overrides("nature_open_l", target),
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_defect_ef",
+                    "title": t,
+                    "x_axis": {"label": "E_F - E_VBM", "unit": "eV", "origin_rich_label": "\\i(E)\\-(F) − \\i(E)\\-(VBM) (eV)"},
+                    "y1_axis": {"label": "Formation energy E_f", "unit": "eV", "limits": [-2.0, 16.5], "origin_rich_label": "Formation energy \\i(E)\\-(f) (eV)"},
+                    "legend_style": "interior_upper_left",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "Envelope", "x": ef_grid, "y": env_vals, "color": pal[0], "line_style": "solid", "line_width_pt": lw_m + 0.5, "marker_style": "none"},
+                                {"name": "Vo²⁺", "x": ef_grid, "y": q2_vals, "color": pal[1 % len(pal)], "line_style": "dash", "line_width_pt": lw_m, "marker_style": "none"},
+                                {"name": "Vo⁺", "x": ef_grid, "y": q1_vals, "color": pal[2 % len(pal)], "line_style": "dot", "line_width_pt": lw_m, "marker_style": "none"},
+                                {"name": "Vo⁰", "x": ef_grid, "y": q0_vals, "color": pal[3 % len(pal)], "line_style": "dash_dot", "line_width_pt": lw_m, "marker_style": "none"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_mlip_learning_curve":
+        t = title or "HfO2 MLIP Active Learning Convergence"
+        lw_m = 1.9 if target == "ppt" else 1.2
+        mk_s = 5.0 if target == "ppt" else 3.4
+        n_train = [200, 500, 1000, 2000, 4000, 8000]
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_machine_learning",
+            "style_overrides": _refined_profile_overrides("science_crisp_box", target),
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_learning_curve",
+                    "title": t,
+                    "x_axis": {"label": "Training configurations", "unit": "", "scale": "log10"},
+                    "y1_axis": {"label": "Force RMSE", "unit": "meV/Å", "scale": "log10"},
+                    "legend_style": "interior_upper_right",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "DPA-3 + LES", "x": n_train, "y": [142.0, 89.5, 58.4, 38.2, 26.5, 19.8], "color": pal[1 % len(pal)], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "circle_solid", "marker_size_pt": mk_s},
+                                {"name": "MACE + QEq-SPD", "x": n_train, "y": [165.0, 104.2, 69.0, 45.8, 32.1, 24.4], "color": pal[2 % len(pal)], "line_style": "dash", "line_width_pt": lw_m, "marker_style": "square_solid", "marker_size_pt": mk_s},
+                                {"name": "NEP4", "x": n_train, "y": [210.0, 138.0, 96.5, 68.4, 49.2, 37.8], "color": pal[3 % len(pal)], "line_style": "dot", "line_width_pt": lw_m, "marker_style": "triangle_solid", "marker_size_pt": mk_s},
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_mlip_error_cdf":
+        t = title or "MLIP Force Error CDF (P90 Tail Diagnosis)"
+        lw_m = 1.9 if target == "ppt" else 1.2
+        err_grid = [0.0, 10.0, 20.0, 30.0, 40.0, 60.0, 80.0, 100.0, 140.0]
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "style_overrides": _refined_profile_overrides("nature_open_l", target),
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_error_cdf",
+                    "title": t,
+                    "x_axis": {"label": "Force error |F_MLIP - F_DFT|", "unit": "meV/Å"},
+                    "y1_axis": {"label": "Cumulative fraction", "unit": "%", "limits": [0.0, 102.0]},
+                    "legend_style": "interior_lower_right",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "P90 ref", "x": [err_grid[0], err_grid[-1]], "y": [90.0, 90.0], "color": "#555555", "line_style": "dash", "line_width_pt": 1.0, "marker_style": "none", "meta": {"skip_legend": True}},
+                            ],
+                        },
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "DPA-3 + LES", "x": err_grid, "y": [0.0, 38.0, 69.5, 84.2, 91.8, 96.9, 98.8, 99.5, 100.0], "color": pal[1 % len(pal)], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none"},
+                                {"name": "MACE + QEq-SPD", "x": err_grid, "y": [0.0, 31.0, 61.0, 77.5, 86.4, 94.1, 97.6, 99.0, 100.0], "color": pal[2 % len(pal)], "line_style": "dash", "line_width_pt": lw_m, "marker_style": "none"},
+                                {"name": "NEP4", "x": err_grid, "y": [0.0, 22.0, 47.5, 65.0, 76.2, 88.4, 94.2, 97.5, 99.6], "color": pal[3 % len(pal)], "line_style": "dot", "line_width_pt": lw_m, "marker_style": "none"},
+                            ],
+                        },
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_md_rdf":
+        import math
+        t = title or "m-HfO2 AIMD vs MLMD Radial Distribution Function"
+        lw_m = 2.6 if target == "ppt" else 1.2
+        mk_s = 7.5 if target == "ppt" else 2.8
+        rs = [round(1.5 + i * 0.1, 2) for i in range(46)]  # 1.5 to 6.0 A
+        def _rdf(r: float, p1: float, s1: float, a1: float, p2: float, s2: float, a2: float) -> float:
+            base = 0.0 if r < p1 - 2.6 * s1 else 1.0 / (1.0 + math.exp(-(r - (p1 + 0.4)) * 3.0))
+            return round(max(0.0, base + a1 * math.exp(-0.5 * ((r - p1) / s1) ** 2) + a2 * math.exp(-0.5 * ((r - p2) / s2) ** 2)), 3)
+        hfo_ml = [_rdf(r, 2.12, 0.14, 4.6, 4.15, 0.28, 0.85) for r in rs]
+        hfo_aimd = [round(hfo_ml[k] * (0.98 + 0.04 * ((k % 3) / 2.0)), 3) for k in range(0, len(rs), 2)]
+        oo_ml = [_rdf(r, 2.68, 0.18, 2.1, 4.65, 0.34, 0.45) for r in rs]
+        oo_aimd = [round(oo_ml[k] * (0.97 + 0.05 * ((k % 3) / 2.0)), 3) for k in range(0, len(rs), 2)]
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_semiconductor",
+            "style_overrides": _refined_profile_overrides("aps_physics_box", target),
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "panels": [
+                {
+                    "panel_id": "panel_md_rdf",
+                    "title": t,
+                    "x_axis": {"label": "Pair distance r", "unit": "Å", "origin_rich_label": "Pair distance \\i(r) (Å)"},
+                    "y1_axis": {"label": "g(r)", "unit": "", "origin_rich_label": "\\i(g)(\\i(r))"},
+                    "legend_style": "interior_upper_right",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "Bulk g=1", "x": [rs[0], rs[-1]], "y": [1.0, 1.0], "color": "#777777", "line_style": "dash", "line_width_pt": 1.2 if target == "ppt" else 0.9, "marker_style": "none", "meta": {"skip_legend": True}},
+                            ],
+                        },
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "Hf-O MLMD", "x": rs, "y": hfo_ml, "color": pal[1 % len(pal)], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none"},
+                                {"name": "O-O MLMD", "x": rs, "y": oo_ml, "color": pal[2 % len(pal)], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none"},
+                            ],
+                        },
+                        {
+                            "mark": "scatter",
+                            "series": [
+                                {"name": "Hf-O AIMD", "x": rs[::2], "y": hfo_aimd, "color": pal[0], "line_style": "none", "marker_style": "circle_open", "marker_size_pt": mk_s},
+                                {"name": "O-O AIMD", "x": rs[::2], "y": oo_aimd, "color": pal[0], "line_style": "none", "marker_style": "square_open", "marker_size_pt": mk_s},
+                            ],
+                        },
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    # tpl_box_jitter
+    t = title or "Force Error Distribution"
+    bc1 = pal[1 % len(pal)] if len(pal) > 1 else c0
+    bc2 = pal[2 % len(pal)] if len(pal) > 2 else c1
+    bc3 = pal[3 % len(pal)] if len(pal) > 3 else c2
+    return {
+        "mode": "chart_grammar",
+        "title": t,
+        "output_dir": out_dir,
+        "style_preset": "style_machine_learning",
+        "journal_spec": jspec,
+        "nrows": 1,
+        "ncols": 1,
+        "show_legend": False,
+        "panels": [
+            {
+                "panel_id": "panel_dist",
+                "title": t,
+                "x_axis": {"label": "Potential model", "unit": ""},
+                "y1_axis": {"label": "Force error", "unit": "meV/A"},
+                "layers": [
+                    {
+                        "mark": "stat_box_jitter",
+                        "series": [
+                            {"name": "DPA-3", "y": [14.2, 16.5, 18.1, 19.4, 21.0, 22.8, 25.1, 17.6], "color": bc1},
+                            {"name": "MACE", "y": [17.8, 20.1, 22.4, 24.9, 27.3, 29.8, 32.0, 23.5], "color": bc2},
+                            {"name": "NEP4", "y": [22.5, 26.0, 29.4, 33.1, 36.8, 41.2, 44.5, 31.0], "color": bc3},
+                        ],
+                    }
+                ],
+            }
+        ],
+        "export": exp,
+    }

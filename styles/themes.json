@@ -1,0 +1,71 @@
+{
+  "_meta": {
+    "description": "Curated zero-grid, high-contrast publication plotting themes (pure white background, crisp black closed box, inward ticks, open-circle truth + thick solid model curves).",
+    "default": "dft_mlip_nature",
+    "groups": {
+      "dft_mlip": ["dft_mlip_nature", "nature_jewel_crisp", "nature_hero_accent"],
+      "sequential_sweep": ["sweep_green_teal", "crameri_batlow"],
+      "journal_specialty": ["aps_prl_serif", "semi_iedm_vlsi_bench"]
+    }
+  },
+  "themes": {
+    "dft_mlip_nature": {
+      "group": "dft_mlip",
+      "label": "DFT & MLIP Crisp Editorial [DEFAULT] (Zero grid, pure-black closed box, inward ticks, bold Arial, #000000 open-circle truth + Deep Teal/Olive/Crimson solid curves)",
+      "style_preset": "style_arial_clean",
+      "palette": "dft_mlip_semantic",
+      "refined_profile": "device_crisp",
+      "soft_ink": false
+    },
+    "nature_jewel_crisp": {
+      "group": "dft_mlip",
+      "label": "Nature Jewel Crisp (Zero grid, pure-black closed box, inward ticks, bold Arial, high-clarity Cerulean/Vermilion/Emerald/Amber palette)",
+      "style_preset": "style_arial_clean",
+      "palette": "nature_jewel_crisp",
+      "refined_profile": "device_crisp",
+      "soft_ink": false
+    },
+    "nature_hero_accent": {
+      "group": "dft_mlip",
+      "label": "Hero Accent Focus (Zero grid, pure-black closed box, inward ticks, bold Vermilion hero curve vs restrained slate baselines for ablation/highlight)",
+      "style_preset": "style_arial_clean",
+      "palette": ["#000000", "#D94E34", "#64748B", "#94A3B8", "#1F6F9F", "#E69F00"],
+      "refined_profile": "device_crisp",
+      "soft_ink": false
+    },
+    "sweep_green_teal": {
+      "group": "sequential_sweep",
+      "label": "Green-Teal Parameter Sweep (Zero grid, pure-black closed box, inward ticks, smooth Cream-Lime -> Mint -> Teal -> Forest gradient for family sweeps)",
+      "style_preset": "style_arial_clean",
+      "palette": "sweep_green_teal",
+      "refined_profile": "device_crisp",
+      "soft_ink": false
+    },
+    "crameri_batlow": {
+      "group": "sequential_sweep",
+      "label": "Fabio Crameri Batlow Sequential (Zero grid, perceptually uniform, colorblind & grayscale print safe, closed box, ideal for continuous sweeps)",
+      "style_preset": "style_arial_clean",
+      "palette": "crameri_batlow",
+      "refined_profile": "science_crisp_box",
+      "soft_ink": false
+    },
+    "aps_prl_serif": {
+      "group": "journal_specialty",
+      "label": "APS / PRL / JACS Classic Serif (Zero grid, full Times New Roman serif, 4-sided pure-black closed box, inward ticks, high-contrast physics palette)",
+      "style_preset": "style_academic_acs_nature",
+      "palette": "nature_jewel_crisp",
+      "refined_profile": "aps_physics_box",
+      "style_architecture": "aps_prl_serif",
+      "soft_ink": false
+    },
+    "semi_iedm_vlsi_bench": {
+      "group": "journal_specialty",
+      "label": "IEEE IEDM / VLSI Device Benchmark (Zero grid, crisp pure-black closed box, inward major/minor ticks, bold Arial, Navy & Crimson highlight)",
+      "style_preset": "style_arial_clean",
+      "palette": ["#000000", "#1B3B6F", "#C82829", "#008B8B", "#D97706", "#6B7280"],
+      "refined_profile": "device_crisp",
+      "style_architecture": "semi_iedm_vlsi_bench",
+      "soft_ink": false
+    }
+  }
+}

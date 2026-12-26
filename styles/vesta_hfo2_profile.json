@@ -1,0 +1,19 @@
+﻿{
+  "vesta_exe": "D:\\qk\\VESTA-win-x64\\VESTA.exe",
+  "ref_toolkit_dir": "D:\\ref_repos\\scientific-ppt-illustration\\scientific-ppt-illustration",
+  "defaults": {
+    "width_angstrom": 18,
+    "scale": 3,
+    "rotate_zx": [12, -76],
+    "hide_axes": true,
+    "background": "#FFFFFF",
+    "element_colors": {
+      "Hf": "#3B6EA5",
+      "O": "#D94E4E"
+    },
+    "highlight_colors": {
+      "Vo_site": "#F59E0B",
+      "migrating_O": "#10B981"
+    }
+  }
+}

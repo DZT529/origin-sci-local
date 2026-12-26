@@ -1,0 +1,121 @@
+{
+  "_meta": {
+    "description": "Decoupled journal vs PPT presets for OriginSci local workflow. Never reuse presentation_4_3 for journal submission.",
+    "updated": "2026-12-24"
+  },
+  "journal_presets": {
+    "hfo2_nature_single_89mm": {
+      "target": "journal",
+      "upstream_journal_spec": "nature_single_89mm",
+      "width_mm": 89.0,
+      "height_mm": 66.75,
+      "crop": "page",
+      "allowed_fonts": ["Arial", "Helvetica"],
+      "min_axis_title_pt": 8.0,
+      "min_tick_label_pt": 7.0,
+      "min_legend_pt": 7.0,
+      "panel_tag_pt": 9.0,
+      "panel_tag_case": "lower_bold",
+      "dpi_line_art": 600,
+      "dpi_halftone": 450,
+      "formats": ["pdf", "tif"]
+    },
+    "hfo2_nature_double_183mm": {
+      "target": "journal",
+      "upstream_journal_spec": "nature_double_183mm",
+      "width_mm": 183.0,
+      "height_mm": 138.0,
+      "default_gap_mm": [17.0, 20.0],
+      "crop": "page",
+      "allowed_fonts": ["Arial", "Helvetica"],
+      "min_axis_title_pt": 8.0,
+      "min_tick_label_pt": 7.0,
+      "min_legend_pt": 7.0,
+      "panel_tag_pt": 9.0,
+      "panel_tag_case": "lower_bold",
+      "dpi_line_art": 600,
+      "dpi_halftone": 450,
+      "formats": ["pdf", "tif"]
+    },
+    "hfo2_acs_single_82_5mm": {
+      "target": "journal",
+      "upstream_journal_spec": "acs_single_3.25in",
+      "width_mm": 82.55,
+      "height_mm": 61.9,
+      "crop": "page",
+      "allowed_fonts": ["Arial", "Helvetica"],
+      "min_axis_title_pt": 8.0,
+      "min_tick_label_pt": 7.0,
+      "min_legend_pt": 7.0,
+      "panel_tag_pt": 9.0,
+      "panel_tag_case": "lower_bold",
+      "dpi_line_art": 600,
+      "dpi_halftone": 300,
+      "formats": ["pdf", "tif"]
+    },
+    "hfo2_cell_single_85mm": {
+      "target": "journal",
+      "upstream_journal_spec": "cell_single_85mm",
+      "width_mm": 85.0,
+      "height_mm": 64.0,
+      "crop": "page",
+      "allowed_fonts": ["Arial", "Helvetica"],
+      "min_axis_title_pt": 8.0,
+      "min_tick_label_pt": 7.0,
+      "min_legend_pt": 7.0,
+      "panel_tag_pt": 8.5,
+      "panel_tag_case": "upper_bold",
+      "dpi_line_art": 600,
+      "dpi_halftone": 450,
+      "formats": ["pdf", "tif"]
+    },
+    "hfo2_cell_double_174mm": {
+      "target": "journal",
+      "upstream_journal_spec": "cell_double_174mm",
+      "width_mm": 174.0,
+      "height_mm": 118.0,
+      "default_gap_mm": [15.0, 18.0],
+      "crop": "page",
+      "allowed_fonts": ["Arial", "Helvetica"],
+      "min_axis_title_pt": 8.0,
+      "min_tick_label_pt": 7.0,
+      "min_legend_pt": 7.0,
+      "panel_tag_pt": 9.0,
+      "panel_tag_case": "upper_bold",
+      "dpi_line_art": 600,
+      "dpi_halftone": 450,
+      "formats": ["pdf", "tif"]
+    }
+  },
+  "ppt_presets": {
+    "hfo2_ppt_16_9_single": {
+      "target": "ppt",
+      "upstream_journal_spec": "presentation_4_3",
+      "width_mm": 240.0,
+      "height_mm": 150.0,
+      "crop": "tight_in_page",
+      "allowed_fonts": ["Arial", "Helvetica", "Calibri"],
+      "min_axis_title_pt": 18.0,
+      "min_tick_label_pt": 15.0,
+      "min_legend_pt": 14.0,
+      "panel_tag_pt": 20.0,
+      "dpi_line_art": 300,
+      "formats": ["png"]
+    },
+    "hfo2_ppt_16_9_2x2": {
+      "target": "ppt",
+      "upstream_journal_spec": "presentation_4_3",
+      "width_mm": 280.0,
+      "height_mm": 155.0,
+      "default_gap_mm": [14.0, 18.0],
+      "crop": "tight_in_page",
+      "allowed_fonts": ["Arial", "Helvetica", "Calibri"],
+      "min_axis_title_pt": 14.0,
+      "min_tick_label_pt": 12.0,
+      "min_legend_pt": 12.0,
+      "panel_tag_pt": 16.0,
+      "dpi_line_art": 300,
+      "formats": ["png"]
+    }
+  }
+}

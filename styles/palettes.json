@@ -1,0 +1,349 @@
+{
+  "_meta": {
+    "description": "Curated scientific color palettes (Nature, Science, APS/PRL, Cell/Joule, IEEE TED, Nature Electronics, Fabio Crameri, ggsci, SciencePlots, ACS, Paul Tol, Okabe-Ito).",
+    "default": "nature_materials_soft"
+  },
+  "palettes": {
+    "aps_prl_classic": {
+      "label": "APS / Physical Review Letters Classic (Prussian blue, brick crimson, forest green, plum, burnt ochre)",
+      "colors": [
+        "#1B3B6F",
+        "#B8292F",
+        "#2A7B4F",
+        "#6C3D8A",
+        "#C46D1B",
+        "#2E7D8A"
+      ]
+    },
+    "cell_joule_warm": {
+      "label": "Cell Press / Joule / Matter Editorial (Warm terracotta, deep teal, indigo, golden ochre, sage)",
+      "colors": [
+        "#C84B31",
+        "#1B6B7A",
+        "#35497F",
+        "#D99B26",
+        "#4D8B6F",
+        "#7E5A8A"
+      ]
+    },
+    "nature_morandi_soft": {
+      "label": "Nature Soft Charcoal / Morandi-Scientific (Airy low-saturation steel, terracotta, eucalyptus, mauve, sand)",
+      "colors": [
+        "#3A5A78",
+        "#C86D51",
+        "#4F8A7B",
+        "#8B6B99",
+        "#B8934A",
+        "#6D7B88"
+      ]
+    },
+    "crameri_batlow": {
+      "label": "Fabio Crameri Batlow (Nature Comm. 2020 perceptually uniform, colorblind & grayscale safe sequential)",
+      "colors": [
+        "#011959",
+        "#1C5A62",
+        "#3C6D56",
+        "#687B3E",
+        "#9D892B",
+        "#D29343"
+      ]
+    },
+    "crameri_vik": {
+      "label": "Fabio Crameri Vik (Perceptually uniform diverging deep blue to terracotta)",
+      "colors": [
+        "#253E5D",
+        "#426B8A",
+        "#6996B1",
+        "#BC8970",
+        "#925D48",
+        "#5D3028"
+      ]
+    },
+    "ggsci_jama": {
+      "label": "ggsci JAMA (Top colorblind-safe journal palette: slate, amber, cyan, brick, sage, iris)",
+      "colors": [
+        "#374E55",
+        "#DF8F44",
+        "#00A1D5",
+        "#B24745",
+        "#79AF97",
+        "#6A6599"
+      ]
+    },
+    "ggsci_nejm": {
+      "label": "ggsci NEJM (Warm editorial journal palette: crimson, cobalt, ochre, forest, lavender, steel)",
+      "colors": [
+        "#BC3C29",
+        "#0072B5",
+        "#E18727",
+        "#20854E",
+        "#7876B1",
+        "#6F99AD"
+      ]
+    },
+    "ggsci_lancet": {
+      "label": "ggsci Lancet (High-clarity clinical/physics contrast: navy, red, emerald, cyan, violet, burgundy)",
+      "colors": [
+        "#00468B",
+        "#ED0000",
+        "#42B540",
+        "#0099B4",
+        "#925E9F",
+        "#AD002A"
+      ]
+    },
+    "ggsci_jco": {
+      "label": "ggsci JCO (Colorblind-safe blue, gold, neutral gray, coral, sky, deep navy)",
+      "colors": [
+        "#0073C2",
+        "#EFC000",
+        "#868686",
+        "#CD534C",
+        "#7AA6DC",
+        "#003C67"
+      ]
+    },
+    "scienceplots_vibrant": {
+      "label": "SciencePlots Vibrant (Paul Tol Vibrant colorblind-safe cycle for multi-curve physics/engineering)",
+      "colors": [
+        "#0077BB",
+        "#EE7733",
+        "#009988",
+        "#CC3311",
+        "#33BBEE",
+        "#EE3377"
+      ]
+    },
+    "nature_materials_soft": {
+      "label": "Nature Materials / Nature Energy Editorial (Low-saturation slate, coral, sage-teal, plum, ochre)",
+      "colors": [
+        "#2B4C7E",
+        "#D46A52",
+        "#3B8E82",
+        "#7D5BA6",
+        "#C9973B",
+        "#5E6B78"
+      ]
+    },
+    "nature_mono_accent": {
+      "label": "Nature Hero Accent (Signature vermilion highlight against charcoal & cool slate baselines)",
+      "colors": [
+        "#D6453A",
+        "#22272E",
+        "#6B7C93",
+        "#98A4B3",
+        "#2B4C7E",
+        "#3B8E82"
+      ]
+    },
+    "science_editorial": {
+      "label": "Science / Science Advances Editorial (Tempered cobalt, crimson, emerald, amethyst, amber)",
+      "colors": [
+        "#2E4A8F",
+        "#C93B3B",
+        "#1F8A5B",
+        "#6F4685",
+        "#D4882A",
+        "#1D7A8A"
+      ]
+    },
+    "ted_crimson_violet": {
+      "label": "IEEE TED Dual-Y Crimson & Royal Violet (Transfer / Coupled Curves)",
+      "colors": [
+        "#B22234",
+        "#5A21B5",
+        "#1F4E79",
+        "#2E7D8A",
+        "#72A647",
+        "#E87A35"
+      ]
+    },
+    "nelec_olive_teal": {
+      "label": "Nature Electronics Olive & Deep Teal (+ Black Open-Circle Reference)",
+      "colors": [
+        "#749E2A",
+        "#008B8B",
+        "#111111",
+        "#B22234",
+        "#3B73C8",
+        "#E87A35"
+      ]
+    },
+    "device_family_green": {
+      "label": "Sequential Output / Parameter-Sweep Gradient (Gold-Lime -> Leaf -> Mint -> Teal -> Emerald)",
+      "colors": [
+        "#C4B64A",
+        "#92BE43",
+        "#5EB35C",
+        "#2E9B83",
+        "#137C7A",
+        "#005A32"
+      ]
+    },
+    "tcad_calib_trio": {
+      "label": "TCAD / MLIP Multi-Group Calibration Trio (Royal Blue, Warm Orange, Fresh Olive)",
+      "colors": [
+        "#3B73C8",
+        "#E87A35",
+        "#72A647",
+        "#B22234",
+        "#5A21B5",
+        "#008B8B"
+      ]
+    },
+    "academic_restrained": {
+      "label": "Academic Restrained (Nature-inspired low-saturation)",
+      "colors": [
+        "#1F4E79",
+        "#2E7D8A",
+        "#C24D17",
+        "#6B4C8C",
+        "#4A7C59",
+        "#B07D2B"
+      ]
+    },
+    "paul_tol_muted": {
+      "label": "Paul Tol Muted (Colorblind-safe, 4-9 curves gold standard)",
+      "colors": [
+        "#332288",
+        "#44AA99",
+        "#CC6677",
+        "#117733",
+        "#88CCEE",
+        "#882255",
+        "#DDCC77",
+        "#999933",
+        "#AA4499"
+      ]
+    },
+    "paul_tol_bright": {
+      "label": "Paul Tol Bright (High-clarity on white or slide backgrounds)",
+      "colors": [
+        "#4477AA",
+        "#EE6677",
+        "#228833",
+        "#AA3377",
+        "#66CCEE",
+        "#CCBB44",
+        "#BBBBBB"
+      ]
+    },
+    "okabe_ito": {
+      "label": "Okabe-Ito (Universal colorblind-safe default)",
+      "colors": [
+        "#0072B2",
+        "#009E73",
+        "#D55E00",
+        "#CC79A7",
+        "#E69F00",
+        "#56B4E9"
+      ]
+    },
+    "nature_npg": {
+      "label": "Nature Publishing Group (NPG)",
+      "colors": [
+        "#3C5488",
+        "#00A087",
+        "#E64B35",
+        "#4DBBD5",
+        "#8491B4",
+        "#F39B7F"
+      ]
+    },
+    "science_aaas": {
+      "label": "Science / AAAS",
+      "colors": [
+        "#3B4992",
+        "#008B45",
+        "#EE0000",
+        "#631879",
+        "#008280",
+        "#BB0021"
+      ]
+    },
+    "acs_classic": {
+      "label": "ACS / JACS Restrained",
+      "colors": [
+        "#1B365D",
+        "#2E8540",
+        "#B83A4B",
+        "#5B4B8A",
+        "#D97706",
+        "#007791"
+      ]
+    },
+    "ieee_bw_safe": {
+      "label": "IEEE Grayscale / Print-Safe (Luminance-ordered + line/marker redundant)",
+      "colors": [
+        "#111111",
+        "#0072B2",
+        "#D55E00",
+        "#009E73",
+        "#7F7F7F",
+        "#CC79A7"
+      ]
+    },
+    "dft_mlip_semantic": {
+      "label": "DFT + MLIP Crisp Editorial (Pure-black DFT/Exp truth, Deep Teal DPA-3, Olive Green MACE, Coral Crimson NEP4, Cerulean, Amber)",
+      "colors": [
+        "#000000",
+        "#008B8B",
+        "#6B9E1F",
+        "#D64045",
+        "#1F6F9F",
+        "#E08E00"
+      ]
+    },
+    "nature_jewel_crisp": {
+      "label": "Nature Jewel Crisp (Pure-black truth + luminous Cerulean, Vermilion, Emerald, Amber, Violet)",
+      "colors": [
+        "#000000",
+        "#1F6F9F",
+        "#D94E34",
+        "#1B9E77",
+        "#E69F00",
+        "#75509B"
+      ]
+    },
+    "sweep_green_teal": {
+      "label": "Green-Teal Parameter Sweep Gradient (Cream-Yellow -> Lime -> Mint -> Teal -> Forest Green)",
+      "colors": [
+        "#D9D27E",
+        "#A8C938",
+        "#7FC97F",
+        "#45B88B",
+        "#0E8A8A",
+        "#007A1C"
+      ]
+    },
+    "oxide_material_swatch": {
+      "label": "Oxide / Semiconductor Native Material Swatch (HfO2 ceramic #E8E4DA, Si #7894A8, TiN/W #A8AFB6, Cu #B87333 + navy/terracotta accents)",
+      "colors": [
+        "#2B4C7E",
+        "#C84B31",
+        "#7894A8",
+        "#B87333",
+        "#A8AFB6",
+        "#E8E4DA"
+      ]
+    }
+  },
+  "semi_ref1_trio": [
+    "#4472C4",
+    "#ED7D31",
+    "#70AD47"
+  ],
+  "semi_ref2_dual_y": [
+    "#000000",
+    "#6B9E1F",
+    "#008B8B"
+  ],
+  "semi_ref2_green_sweep": [
+    "#E8DF9B",
+    "#A8C957",
+    "#7AA672",
+    "#45B89E",
+    "#15848A",
+    "#007A1C"
+  ]
+}
