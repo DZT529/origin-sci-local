@@ -789,7 +789,7 @@ def _journal_spec(target: str) -> str:
     return "presentation_4_3" if target == "ppt" else "nature_single_89mm"
 
 
-def build_template_config(
+def _build_template_config_raw(
     template_name: str,
     *,
     target: str = "journal",
@@ -1011,9 +1011,9 @@ def _build_skeleton_config(
                 {
                     "panel_id": "panel_dualy",
                     "title": t,
-                    "x_axis": {"label": "Temperature", "unit": "K"},
-                    "y1_axis": {"label": "Force RMSE", "unit": "meV/A"},
-                    "y2_axis": {"label": "log10(Diffusivity)", "unit": "cm^2/s"},
+                    "x_axis": {"label": "Temperature", "unit": "K", "limits": [520, 1880], "tick_step": 300},
+                    "y1_axis": {"label": "Force RMSE", "unit": "meV/Å", "limits": [12, 56]},
+                    "y2_axis": {"label": "log\\-(10)(D)", "unit": "cm\\+(2)/s", "limits": [-12.3, -4.7]},
                     "legend_style": "interior_top",
                     "layers": [
                         {
@@ -1478,8 +1478,8 @@ def _build_skeleton_config(
 
     if template_name == "tpl_arrhenius_fit":
         t = title or "Arrhenius Oxygen Vacancy Diffusivity"
-        lw_m = 1.9 if target == "ppt" else 1.15
-        mk_s = 4.6 if target == "ppt" else 3.0
+        lw_m = 3.2 if target == "ppt" else 1.7
+        mk_s = 9.5 if target == "ppt" else 5.5
         inv_t = [0.60, 0.75, 0.90, 1.05, 1.20, 1.35, 1.50]  # 1000/T (K^-1)
         # D(T) = D0 * exp(-Ea / (kB * T)), kB = 8.6173e-5 eV/K
         def _arrh(d0: float, ea: float, x_inv_t: float) -> float:
@@ -2039,3 +2039,48 @@ def _build_skeleton_config(
         ],
         "export": exp,
     }
+
+def _enforce_visual_weight_floor(cfg: Dict[str, Any], target: str) -> Dict[str, Any]:
+    """Enforce harmonized curve line width and symbol size floors across all chart_grammar templates."""
+    if not isinstance(cfg, dict) or cfg.get("mode") != "chart_grammar":
+        return cfg
+    is_ppt = (target == "ppt")
+    min_lw = 3.4 if is_ppt else 1.8
+    min_mk = 10.5 if is_ppt else 6.0
+    for panel in (cfg.get("panels") or []):
+        if not isinstance(panel, dict):
+            continue
+        for lyr in (panel.get("layers") or []):
+            if not isinstance(lyr, dict):
+                continue
+            mark = str(lyr.get("mark") or "").lower()
+            if mark in ("stat_box_jitter", "violin_plot", "bar_grouped_gradient", "bar_dot_error"):
+                continue
+            for ser in (lyr.get("series") or []):
+                if not isinstance(ser, dict):
+                    continue
+                nm = str(ser.get("name") or "").lower()
+                is_ref = bool((ser.get("meta") or {}).get("skip_legend")) or any(
+                    tok in nm for tok in ("p90", "reference", "parity", "fermi", "y=x", "g(r)=1", "zero")
+                )
+                if is_ref:
+                    continue
+                ls = str(ser.get("line_style") or "solid").lower()
+                if ls != "none":
+                    cur_lw = float(ser.get("line_width_pt") or 0.0)
+                    if cur_lw < min_lw:
+                        ser["line_width_pt"] = min_lw
+                ms = str(ser.get("marker_style") or "none").lower()
+                if ms != "none":
+                    cur_mk = float(ser.get("marker_size_pt") or ser.get("symbol_size") or 0.0)
+                    if cur_mk < min_mk:
+                        ser["marker_size_pt"] = min_mk
+                        ser["symbol_size"] = min_mk
+    return cfg
+
+
+def build_template_config(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    cfg = _build_template_config_raw(*args, **kwargs)
+    target = str(kwargs.get("target") or (args[1] if len(args) > 1 else "journal"))
+    return _enforce_visual_weight_floor(cfg, target)
+

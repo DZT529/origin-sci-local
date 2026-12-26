@@ -446,7 +446,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
         arch_applied = ""
         is_ppt = (meta.get("journal_spec") == "presentation_4_3")
         is_horiz = str(meta.get("mode") or "").lower() in ("dumbbell_slope_plot", "forest_ci", "forest_ci_plot")
-        leg_fs = 17.5 if is_ppt else (8.5 if is_horiz else 9)
+        leg_fs = 19.0 if is_ppt else (8.5 if is_horiz else 9.5)
         title_fs = 18 if is_ppt else 10
         arch_lw_open = "1.8" if is_ppt else "0.85"
         arch_lw_serif = "1.8" if is_ppt else "0.9"
@@ -779,20 +779,55 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                     legend_polished = True
                                 # Enforce harmonized visual skeleton (2.2pt crisp black frame, unified Legend fsize, pure black bold ink)
                                 # Note: Origin 2025b LabTalk text objects (xb/yl/Legend) do NOT support .bold; bolding requires \b(...) markup.
+                                is_dual_y_graph = (not is_multi_panel) and (len(gp) == 2)
                                 if arch != "aps_prl_serif":
-                                    frame_lw = "2.2" if is_ppt_page else "1.1"
-                                    uni_leg_fs = "16.5" if is_ppt_page else "9.5"
-                                    gl.lt_exec(
-                                        f"layer.x.thickness = {frame_lw}; layer.y.thickness = {frame_lw}; "
-                                        f"layer.x2.thickness = {frame_lw}; layer.y2.thickness = {frame_lw}; "
-                                        "layer.x.color = color(0, 0, 0); layer.y.color = color(0, 0, 0); "
-                                        "layer.x2.color = color(0, 0, 0); layer.y2.color = color(0, 0, 0); "
-                                        "layer.x.label.bold = 1; layer.y.label.bold = 1; "
-                                        "layer.x.label.color = color(0, 0, 0); layer.y.label.color = color(0, 0, 0); "
-                                        "if (exist(xb, 16)) { xb.color = color(0, 0, 0); }; "
-                                        "if (exist(yl, 16)) { yl.color = color(0, 0, 0); }; "
-                                        f"if (exist(Legend, 16)) {{ Legend.color = color(0, 0, 0); Legend.fsize = {uni_leg_fs}; }};"
-                                    )
+                                    # Visual Weight Guard: frame (1.8pt PPT / 1.0pt journal) stays slimmer than data curves (3.4pt / 1.8pt)
+                                    frame_lw = "1.8" if is_ppt_page else "1.0"
+                                    uni_leg_fs = "19.0" if is_ppt_page else "9.5"
+                                    if is_dual_y_graph and li == 1:
+                                        # Preserve right-Y color on overlay layer; only harmonize thickness
+                                        gl.lt_exec(
+                                            f"layer.y2.thickness = {frame_lw}; "
+                                            "layer.y2.label.bold = 1;"
+                                        )
+                                    else:
+                                        gl.lt_exec(
+                                            f"layer.x.thickness = {frame_lw}; layer.y.thickness = {frame_lw}; "
+                                            f"layer.x2.thickness = {frame_lw}; layer.y2.thickness = {frame_lw}; "
+                                            "layer.x.color = color(0, 0, 0); layer.y.color = color(0, 0, 0); "
+                                            "layer.x2.color = color(0, 0, 0); layer.y2.color = color(0, 0, 0); "
+                                            "layer.x.label.bold = 1; layer.y.label.bold = 1; "
+                                            "layer.x.label.color = color(0, 0, 0); layer.y.label.color = color(0, 0, 0); "
+                                            "if (exist(xb, 16)) { xb.color = color(0, 0, 0); }; "
+                                            "if (exist(yl, 16)) { yl.color = color(0, 0, 0); }; "
+                                            f"if (exist(Legend, 16)) {{ Legend.color = color(0, 0, 0); Legend.fsize = {uni_leg_fs}; }};"
+                                        )
+                                    # Symmetric dual-Y color binding: match left Y axis (ticks + spine + title) to y1 curve color
+                                    if is_dual_y_graph and li == 0:
+                                        try:
+                                            y1_hex = ""
+                                            for _p in (cfg_data.get("panels") or []):
+                                                for _ly in (_p.get("layers") or []):
+                                                    if str(_ly.get("y_axis") or "y1").lower() == "y1":
+                                                        _ss = _ly.get("series") or []
+                                                        if _ss and _ss[0].get("color"):
+                                                            y1_hex = str(_ss[0]["color"]).strip().lstrip("#")
+                                                            break
+                                            if len(y1_hex) == 6:
+                                                r1, g1, b1 = int(y1_hex[0:2], 16), int(y1_hex[2:4], 16), int(y1_hex[4:6], 16)
+                                                gl.lt_exec(
+                                                    f"layer.y.color = color({r1}, {g1}, {b1}); "
+                                                    f"layer.y.label.color = color({r1}, {g1}, {b1}); "
+                                                    f"if (exist(yl, 16)) {{ yl.color = color({r1}, {g1}, {b1}); }};"
+                                                )
+                                            # Ensure X axis title retains unit on dual-Y graphs (e.g. Temperature (K))
+                                            _xp = (cfg_data.get("panels") or [{}])[0].get("x_axis") or {}
+                                            _xl, _xu = str(_xp.get("label") or "").strip(), str(_xp.get("unit") or "").strip()
+                                            if _xl and _xu and f"({_xu})" not in _xl:
+                                                _full_x = f"{_xl} ({_xu})".replace('"', "'")
+                                                gl.lt_exec(f'if (exist(xb, 16)) {{ xb.text$ = "\b({_full_x})"; }};')
+                                        except Exception:
+                                            pass
                                     legend_polished = True
                                 # Always ensure zero background grid unless user explicitly sets subtle_grid=True
                                 if not meta.get("subtle_grid"):
