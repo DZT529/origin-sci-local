@@ -66,6 +66,18 @@ def _detect_format(path: Path, text_head: str) -> str:
         return "lammps_rdf"
     if name in {"neb.dat", "spline.dat"} or name.endswith("_neb.dat"):
         return "vasp_neb"
+    if ext == ".dat":
+        body_lns = [ln.strip() for ln in text_head.splitlines() if ln.strip() and not ln.lstrip().startswith(("#", "%", "//"))]
+        if len(body_lns) >= 2:
+            p0, p1 = body_lns[0].split(), body_lns[1].split()
+            if (
+                3 <= len(p0) <= 6
+                and len(p1) == len(p0)
+                and p0[0] in {"0", "00"}
+                and p1[0] in {"1", "01"}
+                and all(_to_float_clean(x) is not None for x in p0 + p1)
+            ):
+                return "vasp_neb"
     return "csv"
 
 
@@ -161,7 +173,7 @@ def _parse_vasp_neb(lines: List[str]) -> Tuple[List[str], List[List[str]]]:
 
 
 def _parse_dirty_csv(lines: List[str]) -> Tuple[List[str], List[List[str]]]:
-    clean_lines = [ln for ln in lines if ln.strip() and not ln.lstrip().startswith(("#", "//"))]
+    clean_lines = [ln for ln in lines if ln.strip() and not ln.lstrip().startswith(("#", "%", "//"))]
     if not clean_lines:
         return [], []
     sample = clean_lines[0]
@@ -349,7 +361,14 @@ def main() -> int:
     parser.add_argument("--metrics-cols", nargs=2, default=None, metavar=("TRUE_COL", "PRED_COL"))
     args = parser.parse_args()
 
-    res = ingest_table(args.input, sheet=args.sheet, format_hint=args.format, unit_convert=args.unit_convert)
+    try:
+        res = ingest_table(args.input, sheet=args.sheet, format_hint=args.format, unit_convert=args.unit_convert)
+    except FileNotFoundError as exc:
+        print(json.dumps({"status": "error", "error_code": "DATA_FILE_NOT_FOUND", "path": str(args.input), "message": str(exc)}, ensure_ascii=False, indent=2))
+        return 10
+    except Exception as exc:
+        print(json.dumps({"status": "error", "error_code": "DATA_INGEST_FAILED", "path": str(args.input), "message": str(exc)}, ensure_ascii=False, indent=2))
+        return 10
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with args.out.open("w", encoding="utf-8", newline="") as fh:

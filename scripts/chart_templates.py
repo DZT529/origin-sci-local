@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scientific OriginPro chart template library for origin-sci-local.
 
-Provides 17 publication-grade scientific plotting templates across Nature, Science, APS/PRL,
+Provides 24 publication-grade scientific plotting templates across Nature, Science, APS/PRL,
 Cell/Joule, IEEE TED, Fabio Crameri, ggsci, SciencePlots, and pymatviz design systems,
 supporting both `--target journal` (89mm print specs) and `--target ppt` (presentation specs).
 """
@@ -77,6 +77,48 @@ REFINED_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
             "axes": {"frame": "open_l", "box_lw_pt": 0.9, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
             "legend": {"box": False},
             "plots": {"curve_lw_pt": 1.6, "marker_size_pt": 5.5},
+        },
+    },
+    "cell_joule_editorial": {
+        "ppt": {
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 22.5, "tick_label_pt": 18.5, "legend_pt": 18.0, "callout_pt": 15.5},
+            "axes": {"frame": "open_l", "box_lw_pt": 1.55, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 3.6, "marker_size_pt": 10.8},
+        },
+        "journal": {
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.5, "legend_pt": 7.2, "callout_pt": 7.0},
+            "axes": {"frame": "open_l", "box_lw_pt": 0.9, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 1.9, "marker_size_pt": 5.8},
+        },
+    },
+    "nature_materials_airy": {
+        "ppt": {
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 22.5, "tick_label_pt": 18.5, "legend_pt": 18.0, "callout_pt": 15.5},
+            "axes": {"frame": "open_l", "box_lw_pt": 1.6, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 3.6, "marker_size_pt": 10.5},
+        },
+        "journal": {
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.5, "legend_pt": 7.2, "callout_pt": 7.0},
+            "axes": {"frame": "open_l", "box_lw_pt": 0.88, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 1.95, "marker_size_pt": 5.8},
+        },
+    },
+    "science_aaas_grand": {
+        "ppt": {
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 22.5, "tick_label_pt": 18.5, "legend_pt": 18.0, "callout_pt": 15.5},
+            "axes": {"frame": "box", "box_lw_pt": 1.75, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 3.6, "marker_size_pt": 10.5},
+        },
+        "journal": {
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.5, "legend_pt": 7.2, "callout_pt": 7.0},
+            "axes": {"frame": "box", "box_lw_pt": 0.95, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
+            "legend": {"box": False},
+            "plots": {"curve_lw_pt": 1.95, "marker_size_pt": 5.8},
         },
     },
     "nature_open_l": {
@@ -392,14 +434,48 @@ def _apply_real_data(
     x_lbl, x_unit = _split_label_unit(headers[x_idx])
 
     if template_name == "tpl_grouped_bar":
-        cfg["x_label"] = format_origin_richtext(x_lbl or cfg.get("x_label", "Category"))
-        cfg["categories"] = [format_unicode_label(str(r[x_idx])) for r in rows if x_idx < len(r)]
+        panel = (cfg.get("panels") or [None])[0]
+        if not isinstance(panel, dict):
+            return cfg
+        x_col_cells = [str(r[x_idx]).strip() for r in rows if x_idx < len(r) and str(r[x_idx]).strip()]
+        x_is_categorical = any(_to_float(c) is None for c in x_col_cells) and bool(y_indices)
         series_list = []
-        for si, ci in enumerate(y_indices):
-            vals = [(_to_float(r[ci]) if ci < len(r) else 0.0) or 0.0 for r in rows]
-            series_list.append({"name": format_unicode_label(_sanitize_series_name(headers[ci])), "y": vals, "color": pal[si % len(pal)]})
+        cats: List[str] = []
+        pal_off = 1 if (len(pal) > 1 and str(pal[0]).lower() in ("#1a1a1a", "#111111", "#000000", "#222222")) else 0
+        if x_is_categorical:
+            for ri, r in enumerate(rows):
+                if x_idx >= len(r) or not str(r[x_idx]).strip():
+                    continue
+                vals = [v for ci in y_indices if ci < len(r) and (v := _to_float(r[ci])) is not None]
+                if vals:
+                    cname = format_unicode_label(_sanitize_series_name(str(r[x_idx])))
+                    cats.append(cname)
+                    series_list.append({"name": cname, "y": vals, "color": pal[(ri + pal_off) % len(pal)]})
+            if x_lbl:
+                panel["x_axis"]["label"] = x_lbl
+            if len(y_indices) == 1:
+                yl, yu = _split_label_unit(headers[y_indices[0]])
+                if yl:
+                    panel["y1_axis"]["label"] = yl
+                if yu:
+                    panel["y1_axis"]["unit"] = yu.replace("meV/A", "meV/Å").replace("eV/A", "eV/Å")
+        else:
+            cols_use = y_indices if y_cols else list(range(len(headers)))
+            for si, ci in enumerate(cols_use):
+                vals = [v for r in rows if ci < len(r) and (v := _to_float(r[ci])) is not None]
+                if vals:
+                    cname = format_unicode_label(_sanitize_series_name(headers[ci]))
+                    cats.append(cname)
+                    series_list.append({"name": cname, "y": vals, "color": pal[(si + pal_off) % len(pal)]})
         if series_list:
-            cfg["series"] = series_list
+            panel["x_axis"]["categories"] = cats
+            panel["layers"][0]["categories"] = cats
+            panel["layers"][0]["series"] = series_list
+            flat_y = [v for s in series_list for v in s["y"]]
+            if flat_y:
+                lo_y = min(0.0, min(flat_y) * 1.15)
+                hi_y = max(flat_y) * 1.22 if max(flat_y) > 0 else 1.0
+                panel["y1_axis"]["limits"] = [round(lo_y, 4), round(hi_y, 4)]
         return cfg
 
     if template_name == "tpl_dumbbell_delta" and len(y_indices) >= 2:
@@ -671,7 +747,22 @@ def _apply_real_data(
             if all_y and isinstance(panel.get("y1_axis"), dict):
                 y_lo, y_hi = min(all_y), max(all_y)
                 y_span = max(y_hi - y_lo, 1e-3)
-                panel["y1_axis"]["limits"] = [round(y_lo - 0.07 * y_span, 4), round(y_hi + 0.24 * y_span, 4)]
+                # Smart empty-corner legend placement: flip upper_left <-> upper_right if data peaks in the legend corner
+                cur_leg = str(panel.get("legend_style") or "")
+                if all_x and len(all_x) >= 3 and cur_leg in ("interior_upper_right", "interior_upper_left"):
+                    x_mid = 0.5 * (min(all_x) + max(all_x))
+                    left_ys = [yv for s_it in series_list for xv, yv in zip(s_it.get("x") or [], s_it.get("y") or []) if xv <= x_mid]
+                    right_ys = [yv for s_it in series_list for xv, yv in zip(s_it.get("x") or [], s_it.get("y") or []) if xv >= x_mid]
+                    if left_ys and right_ys:
+                        l_peak, r_peak = max(left_ys), max(right_ys)
+                        if cur_leg == "interior_upper_right" and (r_peak - l_peak) > 0.16 * y_span:
+                            panel["legend_style"] = "interior_upper_left"
+                        elif cur_leg == "interior_upper_left" and (l_peak - r_peak) > 0.16 * y_span:
+                            panel["legend_style"] = "interior_upper_right"
+                has_upper_leg = bool(cfg.get("show_legend", True)) and ("upper" in str(panel.get("legend_style") or "") or "top" in str(panel.get("legend_style") or ""))
+                top_pad = 0.26 if has_upper_leg else 0.15
+                bot_lim = 0.0 if (y_lo == 0.0 and template_name not in ("tpl_neb_barrier", "tpl_dft_defect_formation")) else round(y_lo - 0.07 * y_span, 4)
+                panel["y1_axis"]["limits"] = [bot_lim, round(y_hi + top_pad * y_span, 4)]
     return cfg
 TEMPLATE_CATALOG: Dict[str, Dict[str, str]] = {
     "tpl_neb_barrier": {
@@ -1011,7 +1102,7 @@ def _build_skeleton_config(
                     "panel_id": "panel_bar_dot",
                     "title": t,
                     "x_axis": {"label": "Potential model", "unit": "", "axis_kind": "categorical", "categories": ["DPA-3+LES", "MACE", "NEP4", "CHGNet"]},
-                    "y1_axis": {"label": "Force RMSE (mean ± SD)", "unit": "meV/A", "limits": [0.0, 52.0]},
+                    "y1_axis": {"label": "Force RMSE (mean ± SD)", "unit": "meV/Å", "limits": [0.0, 52.0]},
                     "layers": [
                         {
                             "mark": "bar_dot_error",
@@ -2056,7 +2147,7 @@ def _build_skeleton_config(
                 "panel_id": "panel_dist",
                 "title": t,
                 "x_axis": {"label": "Potential model", "unit": ""},
-                "y1_axis": {"label": "Force error", "unit": "meV/A"},
+                "y1_axis": {"label": "Force error", "unit": "meV/Å"},
                 "layers": [
                     {
                         "mark": "stat_box_jitter",
@@ -2114,9 +2205,17 @@ def _match_locked_entity(series_name: str, lock_map: Dict[str, Dict[str, Any]]) 
             spec = {"color": str(spec)}
         aliases = [str(canon).lower()] + [str(a).lower() for a in (spec.get("aliases") or [])]
         for al in aliases:
-            if len(al) >= 3 and al in sn and len(al) > best[0]:
+            if len(al) < 3 or len(al) <= best[0]:
+                continue
+            if len(al) <= 4:
+                if re.search(rf"(?<![a-z0-9]){re.escape(al)}(?![a-z0-9])", sn):
+                    best = (len(al), spec)
+            elif al in sn:
                 best = (len(al), spec)
     return best[1]
+
+
+_REFERENCE_SERIES_NAMES = {"ideal y=x", "y = x", "y=x", "p90 ref", "bulk g=1", "e_f = 0", "zero"}
 
 
 def apply_entity_color_lock(cfg: Dict[str, Any], color_lock: Any) -> Dict[str, Any]:
@@ -2134,7 +2233,11 @@ def apply_entity_color_lock(cfg: Dict[str, Any], color_lock: Any) -> Dict[str, A
             for ser in (lyr.get("series") or []):
                 if not isinstance(ser, dict):
                     continue
+                if bool((ser.get("meta") or {}).get("skip_legend")):
+                    continue
                 nm = str(ser.get("name") or "")
+                if nm.strip().lower() in _REFERENCE_SERIES_NAMES:
+                    continue
                 spec = _match_locked_entity(nm, lock_map)
                 if not spec:
                     continue
@@ -2145,6 +2248,22 @@ def apply_entity_color_lock(cfg: Dict[str, Any], color_lock: Any) -> Dict[str, A
                     ser["marker_style"] = str(spec["marker_style"])
                 if spec.get("line_style") and str(ser.get("line_style") or "").lower() != "none" and str(spec["line_style"]).lower() != "none":
                     ser["line_style"] = str(spec["line_style"])
+    for coll_key in ("groups", "items", "pathways", "curves"):
+        for entry in (cfg.get(coll_key) or []):
+            if not isinstance(entry, dict):
+                continue
+            nm = str(entry.get("name") or "")
+            spec = _match_locked_entity(nm, lock_map)
+            if spec and spec.get("color"):
+                entry["color"] = str(spec["color"])
+                locked_hits[nm] = str(spec["color"])
+    for lbl_k, col_k in (("before_label", "before_color"), ("after_label", "after_color")):
+        lbl_val = str(cfg.get(lbl_k) or "").strip()
+        if lbl_val:
+            spec = _match_locked_entity(lbl_val, lock_map)
+            if spec and spec.get("color"):
+                cfg[col_k] = str(spec["color"])
+                locked_hits[lbl_val] = str(spec["color"])
     if locked_hits:
         cfg["color_lock_applied"] = locked_hits
     return cfg

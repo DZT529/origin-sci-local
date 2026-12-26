@@ -93,6 +93,10 @@ class PersistentOriginWorker:
         claim = self._owned_claim()
         return {int(claim["pid"])} if (claim and claim.get("pid")) else set()
 
+    def is_active(self) -> bool:
+        with self._lock:
+            return self._proc is not None and self._proc.poll() is None
+
     def _kill_and_clean(self) -> None:
         claim = self._owned_claim()
         if self._proc is not None:
@@ -225,7 +229,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "origin_inspect",
-        "description": "Inspect a CSV/Excel data table or Origin .opju/.otpu asset and suggest chart configuration.",
+        "description": "Inspect a scientific data file (dirty CSV/Excel, VASP neb.dat, LAMMPS log.lammps/rdf.dat) or Origin .opju/.otpu asset and recommend theme & template.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -243,6 +247,7 @@ TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "config_path": {"type": "string", "description": "Path to figure task_config.json."},
+                "additional_configs": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional extra config JSON paths for batch validation."},
                 "target": {"type": "string", "enum": ["auto", "journal", "ppt"], "default": "journal"},
                 "fix": {"type": "boolean", "default": False, "description": "Auto-fix case-whitelist, crop, and sub-floor fonts before validating."},
             },
@@ -252,7 +257,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "origin_run_batch",
-        "description": "Run one or more figure JSON configs in a persistent warm Origin COM session, with pre-validation, automatic post-export PDF/.opju audit, and optional PowerPoint OLE embedding.",
+        "description": "Run one or more figure JSON configs with runtime journal/ppt target adaptation, --resume caching, post-export PDF/.opju audit, optional 180mm journal composition (compose_out), or PowerPoint OLE embedding (embed_pptx).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -260,8 +265,13 @@ TOOLS: List[Dict[str, Any]] = [
                 "target": {"type": "string", "enum": ["auto", "journal", "ppt"], "default": "journal"},
                 "auto_heal": {"type": "integer", "default": 0},
                 "auto_audit": {"type": "boolean", "default": True},
+                "resume": {"type": "boolean", "default": False, "description": "Skip configs whose config+data+engine SHA-256 already passed."},
+                "compose_out": {"type": "string", "description": "Optional composite PNG path (e.g. Fig1_Composite.png); also writes matching .pdf."},
+                "compose_layout": {"type": "string", "enum": ["auto", "1x2", "1x3", "2x2", "2x3", "3x2", "hero_left_1x2", "hero_top_1x2", "hero_top_1x3", "mosaic_2plus3"], "default": "1x2"},
+                "compose_width_mm": {"type": "number", "default": 180.0},
+                "tag_style": {"type": "string", "enum": ["nature", "science", "paren"], "default": "nature"},
                 "embed_pptx": {"type": "string", "description": "Optional .pptx path to embed generated .opju graphs as editable OLE objects."},
-                "slide_mode": {"type": "string", "enum": ["one_per_slide", "grid_1x2", "grid_2x2", "hero_left_1x2", "hero_top_2x1", "both"], "default": "one_per_slide"},
+                "slide_mode": {"type": "string", "enum": ["one_per_slide", "grid_1x2", "grid_1x3", "grid_2x2", "hero_left_1x2", "hero_top_2x1", "both"], "default": "one_per_slide"},
                 "workers": {"type": "integer", "default": 1, "description": "Requested workers. The local Origin automation limit is one."},
                 "timeout_s": {"type": "integer", "default": 300},
                 "keep_alive": {"type": "boolean", "default": False, "description": "Keep background Origin COM worker warm after plotting (default false: exit immediately with 0 residual PIDs)."},
@@ -294,7 +304,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "opju_path": {"type": "string"},
                 "pptx_path": {"type": "string"},
                 "graphs": {"type": "array", "items": {"type": "string"}, "default": []},
-                "slide_mode": {"type": "string", "enum": ["one_per_slide", "grid_1x2", "grid_2x2", "hero_left_1x2", "hero_top_2x1", "both"], "default": "one_per_slide"},
+                "slide_mode": {"type": "string", "enum": ["one_per_slide", "grid_1x2", "grid_1x3", "grid_2x2", "hero_left_1x2", "hero_top_2x1", "both"], "default": "one_per_slide"},
                 "dry_run": {"type": "boolean", "default": False},
             },
             "required": ["opju_path", "pptx_path"],
@@ -330,15 +340,64 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return _run_cmd(["pwsh", "-NoProfile", "-File", str(INVOKE_LOCAL_PS1), "doctor"], timeout_s=60)
 
     if name == "origin_inspect":
+        p = Path(str(args["path"]))
+        if not p.exists():
+            return {"exit_code": 10, "stdout": json.dumps({"status": "error", "error_code": "FILE_NOT_FOUND", "path": str(p)}, ensure_ascii=False, indent=2), "stderr": ""}
+        is_origin_asset = p.suffix.lower() in (".opju", ".opj", ".otpu", ".otp", ".oth")
+        ing: Optional[Dict[str, Any]] = None
+        if p.is_file() and not is_origin_asset:
+            try:
+                import data_adapter  # type: ignore
+                import style_advisor  # type: ignore
+                ing = data_adapter.ingest_table(p)
+                if ing.get("format") in ("vasp_neb", "lammps_log", "lammps_rdf"):
+                    dt = "truth_models" if ing["format"] in ("vasp_neb", "lammps_rdf") else "sequential"
+                    rec = style_advisor.recommend_style(data_type=dt, n_series=max(2, int(ing.get("n_cols", 2)) - 1))
+                    auto_m = data_adapter.compute_auto_table_metrics(ing["headers"], ing.get("rows") or [])
+                    out_ing = {
+                        "status": "ok",
+                        "inspector": "data_adapter_scientific",
+                        "source": ing["source"],
+                        "format": ing["format"],
+                        "n_rows": ing["n_rows"],
+                        "n_cols": ing["n_cols"],
+                        "headers": ing["headers"],
+                        "sample_rows": (ing.get("rows") or [])[:5],
+                        "metrics": auto_m or None,
+                        "style_recommendation": rec,
+                    }
+                    return {"exit_code": 0, "stdout": json.dumps(out_ing, ensure_ascii=False, indent=2), "stderr": ""}
+            except Exception:
+                ing = None
         cmd = ["pwsh", "-NoProfile", "-File", str(INVOKE_LOCAL_PS1), "inspect", str(args["path"])]
         if args.get("suggest", True):
             cmd.append("--suggest")
-        return _run_cmd(cmd, timeout_s=90)
+        up_res = _run_cmd(cmd, timeout_s=90)
+        if up_res["exit_code"] != 0 and ing is not None and ing.get("n_rows", 0) > 0:
+            import data_adapter  # type: ignore
+            import style_advisor  # type: ignore
+            rec = style_advisor.recommend_style(n_series=max(2, int(ing.get("n_cols", 2)) - 1))
+            auto_m = data_adapter.compute_auto_table_metrics(ing["headers"], ing.get("rows") or [])
+            fallback_ing = {
+                "status": "ok",
+                "inspector": "data_adapter_fallback",
+                "source": ing["source"],
+                "format": ing["format"],
+                "n_rows": ing["n_rows"],
+                "n_cols": ing["n_cols"],
+                "headers": ing["headers"],
+                "sample_rows": (ing.get("rows") or [])[:5],
+                "metrics": auto_m or None,
+                "style_recommendation": rec,
+            }
+            return {"exit_code": 0, "stdout": json.dumps(fallback_ing, ensure_ascii=False, indent=2), "stderr": ""}
+        return up_res
 
     if name == "origin_validate":
+        extra_cfgs = [str(c) for c in (args.get("additional_configs") or []) if str(c).strip()]
         cmd = [
             "pwsh", "-NoProfile", "-File", str(INVOKE_LOCAL_PS1),
-            "validate", str(args["config_path"]), "--target", str(args.get("target", "journal")),
+            "validate", str(args["config_path"]), *extra_cfgs, "--target", str(args.get("target", "journal")),
         ]
         if args.get("fix"):
             cmd.append("--fix")
@@ -348,7 +407,27 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         cfgs = [Path(str(c)) for c in args["configs"]]
         target = str(args.get("target", "journal"))
         workers = int(args.get("workers", 1))
+        compose_out = str(args.get("compose_out") or "").strip()
+        embed_pptx = str(args.get("embed_pptx") or "").strip()
+        use_cli_workflow = bool(compose_out or embed_pptx or args.get("resume") or not args.get("keep_alive", False))
+        if use_cli_workflow:
+            if WORKER.is_active():
+                WORKER.shutdown()
+            if compose_out:
+                sub = ["plot-and-compose", *[str(c) for c in cfgs], "--out", compose_out, "--layout", str(args.get("compose_layout", "1x2")), "--width-mm", str(args.get("compose_width_mm", 180.0)), "--tag-style", str(args.get("tag_style", "nature"))]
+            elif embed_pptx:
+                sub = ["plot-and-embed", *[str(c) for c in cfgs], "--pptx", embed_pptx, "--slide-mode", str(args.get("slide_mode", "one_per_slide"))]
+            else:
+                sub = ["run-parallel", *[str(c) for c in cfgs]]
+            sub += ["--target", target, "--auto-heal", str(int(args.get("auto_heal", 0))), "--timeout-s", str(int(args.get("timeout_s", 120))), "--quiet"]
+            if args.get("resume"):
+                sub.append("--resume")
+            if not args.get("auto_audit", True):
+                sub.append("--no-post-audit")
+            return _run_cmd(["pwsh", "-NoProfile", "-File", str(INVOKE_LOCAL_PS1), *sub], timeout_s=max(240, int(args.get("timeout_s", 120)) * max(2, len(cfgs))))
         if workers > 1 and len(cfgs) > 1:
+            if WORKER.is_active():
+                WORKER.shutdown()
             parallel_py = SCRIPTS_DIR / "parallel_runner.py"
             cmd = [
                 DEFAULT_PY, "-B", str(parallel_py),
@@ -370,35 +449,60 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 embed = _embed_run_projects([item["result"] for item in parsed["items"]], args)
                 combined_p["embed_ppt"] = embed
             return {"exit_code": embed["exit_code"], "stdout": json.dumps(combined_p, ensure_ascii=False, indent=2), "stderr": ""}
-        # 1. Pre-flight local guard on all configs
-        for cp in cfgs:
-            g_res = local_guard.validate_config(cp, target=target)
-            if g_res["status"] != "ok":
-                return {"exit_code": 2, "stdout": json.dumps(g_res, ensure_ascii=False, indent=2), "stderr": ""}
-
-        # 2. Execute through isolated Origin worker and immediately shut down Origin afterward unless keep_alive=true
-        cli_args = (["run", str(cfgs[0])] if len(cfgs) == 1 else ["run-batch", *[str(c) for c in cfgs]]) + [
-            "--auto-heal", str(int(args.get("auto_heal", 0))),
-        ]
-        keep_alive = bool(args.get("keep_alive", False)) and not args.get("embed_pptx")
-        cleanup_info: Dict[str, Any] = {}
+        # 1. Compile seamless runtime target adaptation (journal <-> ppt) & pre-flight local guard
+        adapt_dir = Path(tempfile.mkdtemp(prefix="sciorigin_mcp_adapt_"))
+        exec_cfgs: List[Path] = []
+        orig_by_exec: Dict[str, Path] = {}
         try:
-            run_res = WORKER.call(cli_args, timeout_s=int(args.get("timeout_s", 300)))
-        finally:
-            if not keep_alive:
-                cleanup_info = WORKER.shutdown()
-        if run_res["exit_code"] != 0:
-            return run_res
+            for idx_c, cp in enumerate(cfgs):
+                if not cp.is_file():
+                    return {"exit_code": 10, "stdout": json.dumps({"status": "error", "error_code": "CONFIG_NOT_FOUND", "path": str(cp)}, ensure_ascii=False, indent=2), "stderr": ""}
+                eff_cp = cp.resolve()
+                if target in ("journal", "ppt"):
+                    try:
+                        raw_cfg = json.loads(eff_cp.read_text(encoding="utf-8"))
+                        adapted_cfg, changed = local_guard.adapt_config_for_target(raw_cfg, target, source_config_path=eff_cp)
+                        if changed:
+                            eff_cp = (adapt_dir / f"{idx_c:02d}_{target}_{cp.name}").resolve()
+                            eff_cp.write_text(json.dumps(adapted_cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                    except Exception:
+                        eff_cp = cp.resolve()
+                g_res = local_guard.validate_config(eff_cp, target=target)
+                if g_res["status"] != "ok":
+                    g_res["config"] = str(cp)
+                    return {"exit_code": 10, "stdout": json.dumps(g_res, ensure_ascii=False, indent=2), "stderr": ""}
+                exec_cfgs.append(eff_cp)
+                orig_by_exec[str(eff_cp)] = cp
 
-        combined: Dict[str, Any] = {"run": run_res["stdout"]}
-        if cleanup_info:
-            combined["origin_cleanup"] = cleanup_info
-        # 3. Optional automatic post-export PDF/.opju audit
-        if args.get("auto_audit", True):
-            audit = local_guard.post_audit_configs(cfgs)
-            combined["post_audit"] = audit
-            if audit["status"] != "ok":
-                return {"exit_code": 2, "stdout": json.dumps(combined, ensure_ascii=False, indent=2), "stderr": ""}
+            # 2. Execute through warm isolated Origin worker
+            cli_args = (["run", str(exec_cfgs[0])] if len(exec_cfgs) == 1 else ["run-batch", *[str(c) for c in exec_cfgs]]) + [
+                "--auto-heal", str(int(args.get("auto_heal", 0))),
+            ]
+            keep_alive = bool(args.get("keep_alive", False)) and not args.get("embed_pptx")
+            cleanup_info: Dict[str, Any] = {}
+            try:
+                run_res = WORKER.call(cli_args, timeout_s=int(args.get("timeout_s", 300)))
+            finally:
+                if not keep_alive:
+                    cleanup_info = WORKER.shutdown()
+            if run_res["exit_code"] != 0:
+                return run_res
+
+            combined: Dict[str, Any] = {"run": run_res["stdout"]}
+            if cleanup_info:
+                combined["origin_cleanup"] = cleanup_info
+            # 3. Optional automatic post-export PDF/.opju audit
+            if args.get("auto_audit", True):
+                audit = local_guard.post_audit_configs(exec_cfgs)
+                for item in (audit.get("items") or []):
+                    mapped = orig_by_exec.get(str(Path(item["config"]).resolve()))
+                    if mapped is not None:
+                        item["config"] = str(mapped)
+                combined["post_audit"] = audit
+                if audit["status"] != "ok":
+                    return {"exit_code": 2, "stdout": json.dumps(combined, ensure_ascii=False, indent=2), "stderr": ""}
+        finally:
+            shutil.rmtree(adapt_dir, ignore_errors=True)
 
         # 4. Optional one-shot PPT OLE embed
         embed = {"exit_code": 0}
@@ -420,6 +524,8 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return _run_cmd(cmd, timeout_s=60)
 
     if name == "origin_embed_ppt":
+        if WORKER.is_active():
+            WORKER.shutdown()
         cmd = [
             DEFAULT_PY, "-B", str(EMBED_PPT_PY),
             "--opju", str(args["opju_path"]),
@@ -463,7 +569,7 @@ def main() -> None:
                     "result": {
                         "protocolVersion": "2024-11-05",
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "origin-sci-local", "version": "1.2.0"},
+                        "serverInfo": {"name": "origin-sci-local", "version": "1.4.0"},
                     },
                 })
             elif method == "notifications/initialized":

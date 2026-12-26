@@ -27,6 +27,7 @@ RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
 LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
 SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
+SKILL_VERSION = "1.4.0"
 
 
 def load_local_env_config() -> Dict[str, Any]:
@@ -49,6 +50,44 @@ def resolve_python_exe() -> str:
     if Path(default_py).is_file():
         return default_py
     return sys.executable or "python"
+
+
+_DLL_DIR_HANDLES: List[Any] = []
+
+
+def bootstrap_conda_dll_paths() -> None:
+    """Prepend Conda Library\\bin to PATH and hold add_dll_directory handles to prevent Windows 0xc06d007f BLAS/MKL crashes."""
+    if os.name != "nt":
+        return
+    roots: List[Path] = []
+    for cand in (sys.executable, resolve_python_exe()):
+        if cand:
+            p = Path(cand)
+            if p.is_file():
+                rp = p.resolve().parent
+                if rp not in roots:
+                    roots.append(rp)
+    extra_dirs: List[str] = []
+    seen: Set[str] = set()
+    for r in roots:
+        for sub in (r, r / "Library" / "bin", r / "Library" / "mingw-w64" / "bin", r / "Library" / "usr" / "bin", r / "Scripts", r / "DLLs"):
+            if sub.is_dir():
+                s = str(sub)
+                sl = s.lower()
+                if sl not in seen:
+                    seen.add(sl)
+                    extra_dirs.append(s)
+                    if hasattr(os, "add_dll_directory"):
+                        try:
+                            _DLL_DIR_HANDLES.append(os.add_dll_directory(s))
+                        except Exception:
+                            pass
+    if extra_dirs:
+        cur_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = os.pathsep.join(extra_dirs + ([cur_path] if cur_path else []))
+
+
+bootstrap_conda_dll_paths()
 
 UPSTREAM_WIDTH_MM: Dict[str, float] = {
     "nature_single_89mm": 89.0,
@@ -774,7 +813,7 @@ def audit_png_edge_clip(
     diff_thresh: int = 28,
     min_ink_px: int = 3,
 ) -> Dict[str, Any]:
-    """Detect non-background foreground ink touching the outer bottom/right 2px edge (axis-title clipping gate)."""
+    """Quantitative visual inspection for exported PNGs: 4-edge clipping gate, blank-render detection, breathing-room margins, occupancy ratio, and aesthetic score."""
     if not png_path.is_file():
         return {"status": "error", "error_code": "PNG_NOT_FOUND", "path": str(png_path)}
     size_bytes = png_path.stat().st_size
@@ -800,12 +839,53 @@ def audit_png_edge_clip(
     ], axis=0)
     bg = np.median(corners, axis=0)
 
+    fg_mask = np.max(np.abs(arr - bg), axis=-1) > diff_thresh
+    t_band = fg_mask[:band_px, :]
+    l_band = fg_mask[:, :band_px]
     b_band = arr[-band_px:, :, :]
     r_band = arr[:, -band_px:, :]
+    top_ink_px = int(np.sum(t_band))
+    left_ink_px = int(np.sum(l_band))
     bottom_ink_px = int(np.sum(np.max(np.abs(b_band - bg), axis=-1) > diff_thresh))
     right_ink_px = int(np.sum(np.max(np.abs(r_band - bg), axis=-1) > diff_thresh))
 
+    total_px = max(1, w * h)
+    fg_count = int(np.sum(fg_mask))
+    ink_density_pct = round(100.0 * fg_count / total_px, 2)
+    ys, xs = np.where(fg_mask)
+    if len(xs) > 0 and len(ys) > 0:
+        x0, x1 = int(xs.min()), int(xs.max())
+        y0, y1 = int(ys.min()), int(ys.max())
+        bbox_px = [x0, y0, x1 + 1, y1 + 1]
+        margins_pct = {
+            "left": round(100.0 * x0 / w, 2),
+            "top": round(100.0 * y0 / h, 2),
+            "right": round(100.0 * (w - 1 - x1) / w, 2),
+            "bottom": round(100.0 * (h - 1 - y1) / h, 2),
+        }
+        occupancy_pct = round(100.0 * ((x1 - x0 + 1) * (y1 - y0 + 1)) / total_px, 2)
+    else:
+        bbox_px = [0, 0, 0, 0]
+        margins_pct = {"left": 100.0, "top": 100.0, "right": 100.0, "bottom": 100.0}
+        occupancy_pct = 0.0
+
     blocking: List[Dict[str, str]] = []
+    warnings: List[Dict[str, str]] = []
+    if fg_count < max(24, int(total_px * 0.0025)):
+        blocking.append({
+            "code": "PNG_NEARLY_BLANK",
+            "message": f"Rendered image {png_path.name} has near-zero foreground ink ({ink_density_pct}%); check column bindings or axis limits.",
+        })
+    if top_ink_px >= min_ink_px:
+        blocking.append({
+            "code": "PNG_EDGE_CLIPPED_TOP",
+            "message": f"Detected {top_ink_px} foreground pixel(s) in top {band_px}px band of {png_path.name}.",
+        })
+    if left_ink_px >= min_ink_px:
+        blocking.append({
+            "code": "PNG_EDGE_CLIPPED_LEFT",
+            "message": f"Detected {left_ink_px} foreground pixel(s) in left {band_px}px band of {png_path.name}.",
+        })
     if bottom_ink_px >= min_ink_px:
         blocking.append({
             "code": "PNG_EDGE_CLIPPED_BOTTOM",
@@ -817,15 +897,56 @@ def audit_png_edge_clip(
             "message": f"Detected {right_ink_px} foreground pixel(s) in right {band_px}px band of {png_path.name}.",
         })
 
+    if occupancy_pct > 0.0 and occupancy_pct < 32.0:
+        warnings.append({
+            "code": "PNG_EXCESSIVE_WHITESPACE",
+            "message": f"Plot occupies only {occupancy_pct}% of canvas area; consider tighter crop or larger layer proportions.",
+        })
+    min_margin = min(margins_pct.values())
+    if not blocking and min_margin < 1.0:
+        warnings.append({
+            "code": "PNG_TIGHT_BREATHING_ROOM",
+            "message": f"Minimum outer margin is tight ({min_margin}% < 1.0%); check long axis titles.",
+        })
+    if ink_density_pct > 42.0:
+        warnings.append({
+            "code": "PNG_HIGH_INK_CLUTTER",
+            "message": f"High foreground ink density ({ink_density_pct}% > 42%); reduce marker density or background clutter.",
+        })
+
+    score = 100.0
+    if blocking:
+        score -= 45.0 * len(blocking)
+    if occupancy_pct < 32.0:
+        score -= 15.0
+    elif occupancy_pct > 97.5:
+        score -= 10.0
+    if ink_density_pct > 42.0:
+        score -= 12.0
+    if min_margin < 1.0:
+        score -= 8.0
+    aesthetic_score = round(max(0.0, min(100.0, score)), 1)
+
     return {
         "status": "ok" if not blocking else "error",
         "path": str(png_path),
         "size_bytes": size_bytes,
         "size_px": [w, h],
         "band_px": band_px,
+        "top_ink_px": top_ink_px,
+        "left_ink_px": left_ink_px,
         "bottom_ink_px": bottom_ink_px,
         "right_ink_px": right_ink_px,
+        "visual_quality": {
+            "content_bbox_px": bbox_px,
+            "margins_pct": margins_pct,
+            "canvas_occupancy_pct": occupancy_pct,
+            "ink_density_pct": ink_density_pct,
+            "aspect_ratio": round(w / max(1, h), 3),
+            "aesthetic_score": aesthetic_score,
+        },
         "blocking_errors": blocking,
+        "warnings": warnings,
     }
 
 
@@ -1341,8 +1462,27 @@ def health_check() -> Dict[str, Any]:
     procs = list_origin_processes()
     insts = discover_installed_origins()
     magpie_dir = LOCAL_ROOT.resolve()
-    claude_dir = Path(os.path.expanduser("~")) / ".claude" / "skills" / "origin-sci-local"
+    home_dir = Path(os.path.expanduser("~"))
+    claude_dir = home_dir / ".claude" / "skills" / "origin-sci-local"
     is_junction, junction_ok = _check_directory_junction(claude_dir, magpie_dir)
+    agent_mirrors: Dict[str, Dict[str, Any]] = {}
+    for ag_name, rel_parts in (
+        ("claude", (".claude", "skills", "origin-sci-local")),
+        ("codex", (".codex", "skills", "origin-sci-local")),
+        ("agents", (".agents", "skills", "origin-sci-local")),
+        ("gemini", (".gemini", "config", "skills", "origin-sci-local")),
+    ):
+        m_dir = home_dir.joinpath(*rel_parts)
+        ij, jok = _check_directory_junction(m_dir, magpie_dir)
+        agent_mirrors[ag_name] = {"exists": m_dir.is_dir(), "is_junction": ij, "target_ok": jok}
+    upstream_ok = any(
+        home_dir.joinpath(*rel_u).is_file()
+        for rel_u in (
+            (".config", "magpie", "library", "skills", "origin-sci-pipeline", "scripts", "run_pipeline.py"),
+            (".claude", "skills", "origin-sci-pipeline", "scripts", "run_pipeline.py"),
+            (".codex", "skills", "origin-sci-pipeline", "scripts", "run_pipeline.py"),
+        )
+    ) or (LOCAL_ROOT.parent / "origin-sci-pipeline" / "scripts" / "run_pipeline.py").is_file()
     notes: List[str] = []
     if claude_dir.exists() and not junction_ok:
         notes.append(
@@ -1364,13 +1504,16 @@ def health_check() -> Dict[str, Any]:
         notes.append(f"Detected {len(procs['embedding_pids'])} active/lingering -Embedding COM Origin process(es).")
     return {
         "status": "ok",
+        "version": SKILL_VERSION,
         "python_exe": resolve_python_exe(),
+        "upstream_pipeline_ok": upstream_ok,
         "installed_origins": insts,
         "origin_processes": procs,
         "magpie_local_exists": magpie_dir.is_dir(),
         "claude_local_exists": claude_dir.is_dir(),
         "claude_is_junction": is_junction,
         "claude_junction_target_ok": junction_ok,
+        "agent_mirrors": agent_mirrors,
         "notes": notes,
     }
 

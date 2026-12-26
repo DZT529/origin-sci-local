@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Data-scenario to theme, color palette, and visual-encoding decision rules synthesized from Nature Methods (Okabe-Ito/Bang Wong), Fabio Crameri Scientific Colour Maps, SciencePlots (Paul Tol), ggsci, and scientific-ppt-illustration semantic palette discipline.",
-    "version": "1.0.0"
+    "version": "1.4.0"
   },
   "scenarios": {
     "truth_vs_models": {
@@ -274,6 +274,88 @@
         "不要在 NC/npj 开放轴图里叠加背景网格线或粗黑四面封闭框",
         "不要把刻度数字和图例全部加粗，保留轴标题粗体与刻度常规体的字重阶梯"
       ]
+    },
+    "energy_joule_editorial": {
+      "label_zh": "Cell Press / Joule / Nature Energy 大气现代横线导引风（开阔留白 + 极淡水平辅助线 + 暖调权威色板）",
+      "data_type": "energy_editorial",
+      "when_to_use": "投稿 Joule、Matter、Cell Reports Physical Science、Nature Energy 或组会主打汇报图，需要宽阔呼吸感与极浅水平读数导引线。",
+      "recommended_theme": "cell_joule_editorial",
+      "recommended_palette": "cell_joule_warm",
+      "fallback_palettes": [
+        "nature_materials_soft",
+        "ggsci_nejm",
+        "okabe_ito"
+      ],
+      "recommended_templates": [
+        "tpl_neb_barrier",
+        "tpl_line_band",
+        "tpl_energy_pathway",
+        "tpl_dumbbell_delta",
+        "tpl_forest_ci"
+      ],
+      "max_recommended_series": 6,
+      "encoding_rules": {
+        "axes_hierarchy": "隐藏上/右框线（Open-L #262D38 0.9pt），仅开启极淡水平主参考线（#E6EAF0 0.5pt），关闭垂直网格线，视觉横向舒展大气",
+        "palette_tone": "温暖赤陶红 #C84B31 + 深海青 #1B6B7A + 皇家靛蓝 #35497F + 琥珀金 #D99B26，主次分明且不刺眼"
+      },
+      "anti_patterns": [
+        "不要把水平导引线加深成深灰或同时开启垂直网格线（会变成老式 Excel 方格纸）",
+        "图例务必保持无边框透明底并置于空白象限"
+      ]
+    },
+    "materials_multifig_airy": {
+      "label_zh": "Nature Materials / Adv. Mater. 多面板主图舒展低饱和风（柔炭黑细轴 + 矿物莫兰迪色板）",
+      "data_type": "materials_airy",
+      "when_to_use": "拼装 4~6 面板 180/183mm 综合主图（Fig 1~4），希望整体色调沉稳高级、长久耐看、多子图并排零视觉疲劳。",
+      "recommended_theme": "nature_materials_airy",
+      "recommended_palette": "nature_materials_soft",
+      "fallback_palettes": [
+        "nature_morandi_soft",
+        "nature_editorial_print",
+        "paul_tol_muted"
+      ],
+      "recommended_templates": [
+        "tpl_neb_barrier",
+        "tpl_parity_scatter",
+        "tpl_violin_dist",
+        "tpl_box_jitter",
+        "tpl_md_rdf"
+      ],
+      "max_recommended_series": 6,
+      "encoding_rules": {
+        "axes_hierarchy": "柔炭黑 #1F242B Open-L 细轴（0.88pt）+ 外向刻度 + 充裕顶部呼吸留白，曲线加粗至 1.95pt 凸显数据张力",
+        "palette_tone": "石板深蓝 #2B4C7E / 矿物珊瑚 #D46A52 / 鼠尾草青 #3B8E82 / 烟紫 #7D5BA6，多图拼版色彩和谐统一"
+      },
+      "anti_patterns": [
+        "避免在 4~6 子图综合大图里混用荧光高饱和色与厚重粗黑框"
+      ]
+    },
+    "science_flagship_box": {
+      "label_zh": "Science / Science Advances 旗舰精密四框风（0.95pt 纤细四面框 + 内向主次刻度 + 典雅高对比色板）",
+      "data_type": "science_flagship",
+      "when_to_use": "投稿 Science、Science Advances、PNAS 等偏好四面精密闭合坐标框、内向主次刻度与鲜明权威色彩对比的旗舰期刊。",
+      "recommended_theme": "science_aaas_grand",
+      "recommended_palette": "science_editorial",
+      "fallback_palettes": [
+        "science_aaas",
+        "ggsci_jama",
+        "okabe_ito"
+      ],
+      "recommended_templates": [
+        "tpl_neb_barrier",
+        "tpl_arrhenius_fit",
+        "tpl_mlip_learning_curve",
+        "tpl_parity_scatter",
+        "tpl_dft_defect_formation"
+      ],
+      "max_recommended_series": 6,
+      "encoding_rules": {
+        "axes_hierarchy": "四面纤细深炭框（#181C22 0.95pt）配向内主次刻度，框线显著细于数据曲线（1.95pt），彻底告别笨重黑框感",
+        "palette_tone": "节制钴蓝 #2E4A8F / AAAS 绯红 #C93B3B / 深祖母绿 #1F8A5B / 紫晶 #6F4685，白底对比度全部 >= 4.2"
+      },
+      "anti_patterns": [
+        "四面闭合框切忌把框线设得和曲线一样粗（框线 <= 1.0pt，曲线 >= 1.85pt 才显大气精密）"
+      ]
     }
   },
   "journal_layout_specs": {
@@ -316,6 +398,14 @@
       "dpi": 300
     },
     "cell": {
+      "single_mm": 85.0,
+      "double_mm": 174.0,
+      "tag_style": "science",
+      "font": "Arial",
+      "min_pt": 7.0,
+      "dpi": 300
+    },
+    "joule": {
       "single_mm": 85.0,
       "double_mm": 174.0,
       "tag_style": "science",

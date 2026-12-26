@@ -149,6 +149,8 @@ def _compute_engine_sha256(target: str = "auto") -> str:
     for ep in (
         BOOTSTRAP_PY,
         POLISH_PY,
+        SCRIPT_DIR / "chart_templates.py",
+        SCRIPT_DIR / "sci_typography.py",
         STYLES_DIR / "themes.json",
         STYLES_DIR / "palettes.json",
         STYLES_DIR / "local_rules.json",

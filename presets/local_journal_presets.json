@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Decoupled journal vs PPT presets for OriginSci local workflow. Never reuse presentation_4_3 for journal submission.",
-    "updated": "2026-12-24"
+    "updated": "2026-12-27"
   },
   "journal_presets": {
     "hfo2_nature_single_89mm": {

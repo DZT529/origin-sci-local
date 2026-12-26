@@ -14,6 +14,9 @@
       "enum": [
         "dft_mlip_nature",
         "nature_editorial_open",
+        "cell_joule_editorial",
+        "nature_materials_airy",
+        "science_aaas_grand",
         "nature_jewel_crisp",
         "nature_hero_accent",
         "crameri_batlow",

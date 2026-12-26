@@ -32,9 +32,9 @@
         "#C84B31",
         "#1B6B7A",
         "#35497F",
-        "#D99B26",
-        "#4D8B6F",
-        "#7E5A8A"
+        "#A36A12",
+        "#2F7A5E",
+        "#7A4D8B"
       ]
     },
     "nature_morandi_soft": {
@@ -129,11 +129,11 @@
       "label": "Nature Materials / Nature Energy Editorial (Low-saturation slate, coral, sage-teal, plum, ochre)",
       "colors": [
         "#2B4C7E",
-        "#D46A52",
-        "#3B8E82",
-        "#7D5BA6",
-        "#C9973B",
-        "#5E6B78"
+        "#C2593F",
+        "#2E7D73",
+        "#735299",
+        "#9E6B1E",
+        "#52606D"
       ]
     },
     "nature_mono_accent": {
@@ -152,10 +152,10 @@
       "colors": [
         "#2E4A8F",
         "#C93B3B",
-        "#1F8A5B",
+        "#1B7F54",
         "#6F4685",
-        "#D4882A",
-        "#1D7A8A"
+        "#A66814",
+        "#186E7D"
       ]
     },
     "ted_crimson_violet": {

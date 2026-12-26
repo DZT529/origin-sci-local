@@ -1,0 +1,71 @@
+# 原生 LabTalk 标注配方、物理排版与错误码自愈手册
+
+## 1. 原生高亮带（`highlight_bands`）与标注框（`callouts`）
+
+在图配置 `.json` 顶层（默认作用于首图层）或指定面板 `panels[i]` 内添加（多面板 `2x2` 图可按 `panels[i]` 分别指定到各自图层）：
+
+```json
+{
+  "hide_title": true,
+  "highlight_bands": [
+    {
+      "x_min": 0.40,
+      "x_max": 0.60,
+      "color": "#DBEAFE",
+      "transparency": 72,
+      "label": "TS region",
+      "label_y_frac": 0.93
+    },
+    {
+      "axis": "y",
+      "range": [0.0, 25.0],
+      "color": "#DCFCE7",
+      "alpha": 0.25,
+      "label": "Target < 25 meV/A"
+    }
+  ],
+  "callouts": [
+    {
+      "text": "\\g(D)\\i(E)\\-(a) = 1.12 eV",
+      "x": 0.68,
+      "y": 0.95,
+      "color": "#1E293B",
+      "box": true
+    }
+  ]
+}
+```
+
+- **坐标与层级契约**：
+  - `highlight_bands` 兼容 `x_min/x_max`、`x0/x1`、`y_min/y_max`、`y0/y1` 或 `axis + range:[lo, hi]`；自动置于数据曲线底层（`back = 1`）。
+  - `callouts` 的 `x, y` 为**真实物理数据坐标**（`attach = 2`），请将其放置在远离曲线密集峰值的空白象限（参考 `visual_report.spatial_metrics.empty_corners`），避免触发 `WARN_VISUAL_LABEL_DATA_COLLISION`。
+  - `opju_polish.py` 会在保存前同步原子重导 `.png`、`.tif` 与矢量 `.pdf`，确保三者与 `.opju` 100% 所见即所得。
+
+---
+
+## 2. 科学符号与 Origin 富文本排版速查
+
+- **轴标题 / 图标题 / Callout（支持 Origin LabTalk 富文本转义）**：
+  - `scripts/sci_typography.py` 会自动转换常见简写：`HfO2` → `HfO\-(2)`、`m-HfO2` → `\i(m)-HfO\-(2)`、`Vo2+` / `V_O^2+` → `V\-(O)\+(2+)`、`E_F` → `\i(E)\-(F)`、`cm^2/s` → `cm\+(2)/s`、`meV/A` → `meV/Å`、`R^2` → `\i(R)\+(2)`。
+  - 手写高级富文本语法：斜体 `\i(x)`、加粗 `\b(text)`、下标 `\-(sub)`、上标 `\+(sup)`、希腊字母 `\g(D)`（$\Delta$）/ `\g(m)`（$\mu$）。
+- **系列名称 `series[*].name` 与分类轴标签（严禁含圆括号 `()` 或斜杠 `/`）**：
+  - Origin LabTalk 的 `Col("... ")` 绑定遇到圆括号会断链；系列名请用纯文本或 Unicode 上下标（如 `DPA-3 + LES`、`Vo²⁺`、`m-HfO₂`），勿在 `series.name` 中手写 `\-(2)`。
+
+---
+
+## 3. 错误码与退出码闭环自愈表（Agent Deterministic Recovery）
+
+| 退出码 / `error_code` | 根因诊断 | Agent 标准自愈动作（勿盲目重试同一命令） |
+| :--- | :--- | :--- |
+| **`Exit 10` / `CONFIG_NOT_FOUND`** | JSON 配置或 `--manifest` 路径不存在 | 检查工作区 `01_configs/` 真实文件名，修正路径 |
+| **`Exit 10` / `LOCAL_CASE_MISMATCH`** 或 **`LOCAL_FONT_TOO_SMALL`** | 专有名词大小写不规范（如 `hfo2`/`dpa-3`）或字号低于期刊/PPT 下限 | 执行 `invoke_local.ps1 validate <cfg.json> --target <journal\|ppt> --fix` 一键自动修复 |
+| **`Exit 10` / `LOCAL_LOG10_NONPOSITIVE`** | 对数轴（`scale: "log10"`）包含 `<= 0` 的数据点 | 过滤非正值、加偏移量，或将轴改为线性刻度并在标签注明 `log10(...)` |
+| **`Exit 10` / `LOCAL_INVALID_HIGHLIGHT_BAND` / `CALLOUT`** | 标注缺少坐标范围或 `text`/`x`/`y` | 对照上方第 1 节或 `schemas/figure_config.schema.json` 补齐必填键 |
+| **`PANEL_COUNT_MISMATCH`** | `compose` 传入的图片数与 `--layout` 槽位数不符（如 2 张图传了 `2x2`） | 调整输入图数量，或改用匹配数量的版式（2 图用 `1x2`，3 图用 `1x3`/`hero_left_1x2`，或 `--layout auto`） |
+| **`ERR_VISUAL_LEGEND_COLLISION`** | 图例遮挡了数据曲线 | 读取返回 JSON 中 `visual_report.top_actions[0].config_patch_hint`（例如改 `legend_style` 到 `empty_corners` 指出的空角，或增大 `y1_axis.limits[1]` 顶部留白 20%）后重跑 |
+| **`WARN_VISUAL_LABEL_DATA_COLLISION`** | `callouts` 文本压在曲线上 | 将 `callouts[i].x / y` 移向空白区，或适度下调 `fsize` |
+| **`PNG_EDGE_CLIPPED_TOP / BOTTOM / LEFT / RIGHT`** | 标题或轴标签过长触碰画布四边 2px 裁切门禁 | 精简轴标题冗余词（使用标准符号缩写）、调 `hide_title: true` 或检查 `canvas_aspect` |
+| **`PNG_NEARLY_BLANK`** | 渲染 PNG 前景墨水占比 `< 0.25%`（列未绑定或 `limits` 偏离数据区间） | 检查 `x_axis/y1_axis.limits` 与数据真实范围是否匹配 |
+| **`ORIGIN_CAPACITY_BLOCKED`** | 系统中存在残留 `-Embedding` 或跨会话 Origin 实例阻塞容量门禁 | 先跑 `invoke_local.ps1 doctor` 查看 `origin_processes`；绝不关闭用户的 `interactive_pids`，仅清理残留自动化进程或等待并发任务释放 |
+| **`ORIGIN_AUTOMATION_BUSY`** | 另一个 CLI 批处理或 MCP 常驻热会话占用了全局 COM 锁超过 20s | 等待前序绘图任务结束，勿并发开多终端抢占同一 Origin COM 服务 |
+| **`CIF_REQUIRES_ASE`** | `build-hybrid` 传入 `.cif` 但环境未装 `ase` | 改传 `POSCAR` / `CONTCAR` / `.vasp`（内置纯 NumPy 3D 球棍渲染器零依赖直出）或安装 `ase` |

@@ -216,6 +216,12 @@ def recommend_style(
             chosen_key = "grayscale_print"
         elif j_low in ("aps", "prl", "prb"):
             chosen_key = "physics_serif"
+        elif j_low in ("joule", "cell", "matter", "chem", "nature_energy", "nat_energy") and dt not in ("diverging", "signed", "error_matrix", "heatmap", "sequential", "sweep", "continuous", "gradient", "dual_y", "coupled"):
+            chosen_key = "energy_joule_editorial"
+        elif j_low in ("science", "sci_adv", "science_advances", "aaas", "pnas") and dt not in ("diverging", "signed", "error_matrix", "heatmap", "sequential", "sweep", "continuous", "gradient", "dual_y", "coupled"):
+            chosen_key = "science_flagship_box"
+        elif j_low in ("nature_materials", "nat_mater", "adv_mater", "wiley", "nature_nanotech") and dt not in ("diverging", "signed", "error_matrix", "heatmap", "sequential", "sweep", "continuous", "gradient", "dual_y", "coupled"):
+            chosen_key = "materials_multifig_airy"
         elif j_low in ("nc", "nature_communications", "npj", "npj_compumats") and dt not in ("diverging", "signed", "error_matrix", "heatmap", "sequential", "sweep", "continuous", "gradient", "dual_y", "coupled"):
             chosen_key = "nc_npj_editorial"
         elif dt in ("diverging", "signed", "error_matrix", "heatmap"):

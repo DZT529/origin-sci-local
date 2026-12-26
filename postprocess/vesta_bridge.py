@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Lightweight bridge connecting origin-sci-local to local VESTA + scientific-ppt-illustration.
 
 Tries VESTA CLI (via scientific-ppt-illustration/scripts/vesta_si.py) first; if VESTA is unavailable
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,72 @@ from typing import Any, Dict, Optional
 
 LOCAL_ROOT = Path(__file__).resolve().parent.parent
 PROFILE_PATH = LOCAL_ROOT / "styles" / "vesta_hfo2_profile.json"
+_VB_DLL_HANDLES: list[Any] = []
+
+if os.name == "nt":
+    _py_root = Path(sys.executable).resolve().parent if sys.executable and Path(sys.executable).is_file() else None
+    if _py_root is not None:
+        _bins = [str(d) for d in (_py_root, _py_root / "Library" / "bin", _py_root / "Library" / "mingw-w64" / "bin", _py_root / "DLLs") if d.is_dir()]
+        for _b in _bins:
+            if hasattr(os, "add_dll_directory"):
+                try:
+                    _VB_DLL_HANDLES.append(os.add_dll_directory(_b))
+                except Exception:
+                    pass
+        if _bins:
+            os.environ["PATH"] = os.pathsep.join(_bins + [os.environ.get("PATH", "")])
+
+
+def _det3(m) -> float:
+    """BLAS-free analytic 3x3 determinant (immune to Windows Conda MKL/LAPACK delay-load 0xc06d007f)."""
+    return float(
+        m[0, 0] * (m[1, 1] * m[2, 2] - m[1, 2] * m[2, 1])
+        - m[0, 1] * (m[1, 0] * m[2, 2] - m[1, 2] * m[2, 0])
+        + m[0, 2] * (m[1, 0] * m[2, 1] - m[1, 1] * m[2, 0])
+    )
+
+
+def _inv3(m):
+    """BLAS-free analytic 3x3 matrix inverse."""
+    import numpy as np  # type: ignore
+    d = _det3(m)
+    if abs(d) < 1e-15:
+        raise ValueError("Singular 3x3 unit-cell matrix")
+    adj = np.array([
+        [
+            (m[1, 1] * m[2, 2] - m[1, 2] * m[2, 1]),
+            -(m[0, 1] * m[2, 2] - m[0, 2] * m[2, 1]),
+            (m[0, 1] * m[1, 2] - m[0, 2] * m[1, 1]),
+        ],
+        [
+            -(m[1, 0] * m[2, 2] - m[1, 2] * m[2, 0]),
+            (m[0, 0] * m[2, 2] - m[0, 2] * m[2, 0]),
+            -(m[0, 0] * m[1, 2] - m[0, 2] * m[1, 0]),
+        ],
+        [
+            (m[1, 0] * m[2, 1] - m[1, 1] * m[2, 0]),
+            -(m[0, 0] * m[2, 1] - m[0, 1] * m[2, 0]),
+            (m[0, 0] * m[1, 1] - m[0, 1] * m[1, 0]),
+        ],
+    ], dtype=float)
+    return adj / d
+
+
+def _matmul3(a, b):
+    """BLAS-free (..., 3) x (3, 3) matrix product via pure elementwise broadcasting."""
+    import numpy as np  # type: ignore
+    a_arr = np.asarray(a, dtype=float)
+    b_arr = np.asarray(b, dtype=float)
+    if a_arr.ndim == 1:
+        return (a_arr[:, None] * b_arr).sum(axis=0)
+    return (a_arr[:, :, None] * b_arr[None, :, :]).sum(axis=1)
+
+
+def _norm3(v, axis=None):
+    """BLAS-free Euclidean norm."""
+    import numpy as np  # type: ignore
+    sq = np.sum(np.square(v), axis=axis)
+    return float(np.sqrt(sq)) if axis is None else np.sqrt(sq)
 
 
 def load_profile() -> Dict[str, Any]:
@@ -37,21 +104,45 @@ def load_profile() -> Dict[str, Any]:
 
 
 def _read_poscar_pure(path: Path):
-    """Pure-NumPy POSCAR/VASP5 reader (zero ASE dependency)."""
+    """Pure-NumPy POSCAR reader supporting both VASP 5 (element symbols) and VASP 4 (counts-only)."""
     import numpy as np  # type: ignore
-    lines = [ln.strip() for ln in path.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
-    scale = float(lines[1].split()[0])
-    cell = np.array([[float(x) for x in lines[i].split()[:3]] for i in (2, 3, 4)], dtype=float) * scale
-    els = lines[5].split()
-    counts = [int(x) for x in lines[6].split()]
-    idx = 7
+    raw_lines = path.read_text(encoding="utf-8-sig", errors="ignore").splitlines()
+    if not raw_lines:
+        raise ValueError(f"Empty POSCAR/CONTCAR file: {path}")
+    # Line 0 is always the comment line (even when blank); preserve it so line indices never shift.
+    lines = [raw_lines[0].strip()] + [ln.strip() for ln in raw_lines[1:] if ln.strip()]
+    if len(lines) < 8:
+        raise ValueError(f"Invalid POSCAR/CONTCAR file (too few lines): {path}")
+    raw_scale = float(lines[1].split()[0])
+    cell = np.array([[float(x) for x in lines[i].split()[:3]] for i in (2, 3, 4)], dtype=float)
+    if raw_scale < 0:
+        vol = abs(_det3(cell))
+        eff_scale = (abs(raw_scale) / max(vol, 1e-12)) ** (1.0 / 3.0)
+    else:
+        eff_scale = raw_scale
+    cell = cell * eff_scale
+    tok5 = lines[5].split()
+    if all(t.isdigit() for t in tok5):
+        # VASP 4 format: line 5 has atom counts directly; infer element hints from comment line or default Hf/O
+        counts = [int(x) for x in tok5]
+        hdr_toks = [t for t in lines[0].split() if t.isalpha() and len(t) <= 3]
+        if len(hdr_toks) == len(counts):
+            els = hdr_toks
+        else:
+            defaults = ["Hf", "O", "Zr", "Si", "Ti", "N"]
+            els = [defaults[i] if i < len(defaults) else f"El{i+1}" for i in range(len(counts))]
+        idx = 6
+    else:
+        els = tok5
+        counts = [int(x) for x in lines[6].split()]
+        idx = 7
     if lines[idx].lower().startswith("s"):  # Selective dynamics
         idx += 1
     coord_mode = lines[idx].lower()
     idx += 1
     total = sum(counts)
     raw = np.array([[float(x) for x in lines[idx + k].split()[:3]] for k in range(total)], dtype=float)
-    pos = raw @ cell if coord_mode.startswith("d") else raw * scale
+    pos = _matmul3(raw, cell) if coord_mode.startswith("d") else (raw * eff_scale)
     syms = []
     for e, c in zip(els, counts):
         syms.extend([e] * c)
@@ -114,13 +205,13 @@ def _detect_oxygen_vacancy_site(cell, pos, syms):
     o_idx = [i for i, s in enumerate(syms) if s == "O"]
     if not hf_idx or not o_idx or len(o_idx) >= 2 * len(hf_idx):
         return None, []
-    inv_cell = np.linalg.inv(cell)
-    frac = pos @ inv_cell
+    inv_cell = _inv3(cell)
+    frac = _matmul3(pos, inv_cell)
     under = []
     for i in hf_idx:
         df = frac[o_idx] - frac[i]
         df -= np.round(df)
-        dists = np.linalg.norm(df @ cell, axis=1)
+        dists = _norm3(_matmul3(df, cell), axis=1)
         if int(np.sum(dists <= 2.45)) < 7:
             under.append(i)
     if len(under) < 3 or len(under) > 6:
@@ -129,7 +220,7 @@ def _detect_oxygen_vacancy_site(cell, pos, syms):
     dfs = frac[under] - ref
     dfs -= np.round(dfs)
     vo_frac = (ref + dfs.mean(axis=0)) % 1.0
-    vo_cart = vo_frac @ cell
+    vo_cart = _matmul3(vo_frac, cell)
     return vo_cart, under
 
 
@@ -196,7 +287,7 @@ def _render_ase_3d_fallback(
         [0.0, np.cos(elev), -np.sin(elev)],
         [0.0, np.sin(elev),  np.cos(elev)],
     ])
-    R = Rx @ Rz
+    R = _matmul3(Rx, Rz)
 
     # Center on unit-cell midpoint
     a, b, c = cell[0], cell[1], cell[2]
@@ -204,9 +295,9 @@ def _render_ase_3d_fallback(
     corners = np.array([
         np.zeros(3), a, b, c, a + b, a + c, b + c, a + b + c
     ])
-    corners_rot = (corners - cell_center) @ R.T
-    pos_rot = (pos - cell_center) @ R.T
-    vo_rot = (vo_cart - cell_center) @ R.T if vo_cart is not None else None
+    corners_rot = _matmul3(corners - cell_center, R.T)
+    pos_rot = _matmul3(pos - cell_center, R.T)
+    vo_rot = _matmul3(vo_cart - cell_center, R.T) if vo_cart is not None else None
 
     all_xy = np.vstack([corners_rot[:, :2], pos_rot[:, :2]])
     span_x = float(np.ptp(all_xy[:, 0]))
@@ -248,7 +339,7 @@ def _render_ase_3d_fallback(
     for i in range(n_atoms):
         for j in range(i + 1, n_atoms):
             if syms[i] != syms[j]:
-                d = float(np.linalg.norm(pos[j] - pos[i]))
+                d = _norm3(pos[j] - pos[i])
                 if d <= 2.38:
                     p0 = proj(pos_rot[i])
                     p1 = proj(pos_rot[j])
@@ -260,7 +351,7 @@ def _render_ase_3d_fallback(
     if vo_rot is not None:
         vo_proj = proj(vo_rot)
         for nb_i in vo_hf_neighbors:
-            if float(np.linalg.norm(pos[nb_i] - vo_cart)) <= 2.85:
+            if _norm3(pos[nb_i] - vo_cart) <= 2.85:
                 p_nb = proj(pos_rot[nb_i])
                 z_mid = 0.5 * (vo_proj[2] + p_nb[2]) - 0.10
                 drawables.append((z_mid, "vo_bond", (vo_proj, p_nb)))
@@ -359,12 +450,12 @@ def _render_ase_3d_fallback(
     ox, oy = 290.0, H - 410.0
     triad_len = 165.0
     axes_spec = [
-        ("a", a / max(float(np.linalg.norm(a)), 1e-6), (220, 38, 38, 255)),
-        ("b", b / max(float(np.linalg.norm(b)), 1e-6), (22, 163, 74, 255)),
-        ("c", c / max(float(np.linalg.norm(c)), 1e-6), (37, 99, 235, 255)),
+        ("a", a / max(_norm3(a), 1e-6), (220, 38, 38, 255)),
+        ("b", b / max(_norm3(b), 1e-6), (22, 163, 74, 255)),
+        ("c", c / max(_norm3(c), 1e-6), (37, 99, 235, 255)),
     ]
     for ax_name, vec, col in axes_spec:
-        vr = vec @ R.T
+        vr = _matmul3(vec, R.T)
         ex, ey = ox + float(vr[0]) * triad_len, oy - float(vr[1]) * triad_len
         draw.line([(ox, oy), (ex, ey)], fill=col, width=9)
         draw.ellipse([ex - 11, ey - 11, ex + 11, ey + 11], fill=col)
@@ -404,7 +495,12 @@ def _render_ase_3d_fallback(
     # Downsample 2x with Lanczos for crisp 300 DPI publication quality
     final_img = img.convert("RGB").resize((W // 2, H // 2), Image.Resampling.LANCZOS)
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    final_img.save(str(out_png), format="PNG", dpi=(300, 300))
+    tmp_png = out_png.with_name(f"{out_png.stem}.tmp{out_png.suffix}")
+    try:
+        final_img.save(str(tmp_png), format="PNG", dpi=(300, 300))
+        os.replace(str(tmp_png), str(out_png))
+    finally:
+        tmp_png.unlink(missing_ok=True)
     return out_png
 
 
@@ -418,6 +514,13 @@ def render_structure_png(
     allow_fallback: bool = True,
 ) -> Dict[str, Any]:
     """Render a POSCAR/CONTCAR/.vasp/.cif into a pure-white publication PNG."""
+    if not Path(structure_path).is_file():
+        return {
+            "status": "error",
+            "error_code": "STRUCTURE_NOT_FOUND",
+            "message": f"Structure file not found: {structure_path}",
+            "path": str(structure_path),
+        }
     prof = load_profile()
     vesta_exe = Path(prof["vesta_exe"])
     toolkit = Path(prof["ref_toolkit_dir"])
@@ -426,11 +529,20 @@ def render_structure_png(
     el_colors = defs.get("element_colors", {"Hf": "#3B6EA5", "O": "#D94E4E"})
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    canonical_png = out_dir / f"{structure_path.stem}_crystal3d.png"
     src_dir = out_dir / "_vesta_src"
     src_dir.mkdir(parents=True, exist_ok=True)
 
     if structure_path.suffix.lower() == ".cif":
-        from ase.io import read as ase_read, write as ase_write  # type: ignore
+        try:
+            from ase.io import read as ase_read, write as ase_write  # type: ignore
+        except ImportError:
+            return {
+                "status": "error",
+                "error_code": "CIF_REQUIRES_ASE",
+                "message": "Reading .cif requires 'ase' package; convert to POSCAR/.vasp (pure NumPy supported) or `pip install ase`.",
+                "path": str(structure_path),
+            }
         atoms = ase_read(str(structure_path))
         vasp_name = structure_path.stem + ".vasp"
         ase_write(str(src_dir / vasp_name), atoms, format="vasp", direct=True, sort=True)
@@ -465,10 +577,16 @@ def render_structure_png(
             model_pngs = [p for p in pngs if "page" not in p.stem.lower() and p.stat().st_size > 1000]
             vesta_files = sorted(render_dir.rglob("*.vesta"))
             if proc.returncode == 0 and model_pngs:
+                tmp_out = canonical_png.with_name(f"{canonical_png.stem}.tmp{canonical_png.suffix}")
+                try:
+                    shutil.copy2(model_pngs[0], tmp_out)
+                    os.replace(str(tmp_out), str(canonical_png))
+                finally:
+                    tmp_out.unlink(missing_ok=True)
                 return {
                     "status": "ok",
                     "renderer": "vesta_cli",
-                    "model_png": str(model_pngs[0]),
+                    "model_png": str(canonical_png),
                     "vesta_project": str(vesta_files[0]) if vesta_files else "",
                 }
             vesta_err = (proc.stderr or proc.stdout or f"rc={proc.returncode}")[-300:]
@@ -476,13 +594,12 @@ def render_structure_png(
             vesta_err = str(exc)
 
     if allow_fallback:
-        fb_png = out_dir / f"{structure_path.stem}_crystal3d.png"
-        _render_ase_3d_fallback(src_dir / vasp_name, fb_png, el_colors, title=label)
+        _render_ase_3d_fallback(src_dir / vasp_name, canonical_png, el_colors, title=label)
         return {
             "status": "ok",
             "renderer": "ase_matplotlib_3d_fallback",
             "vesta_note": f"VESTA headless unavailable ({vesta_err.strip()}); used 300 DPI pure-white ASE 3D renderer",
-            "model_png": str(fb_png),
+            "model_png": str(canonical_png),
             "vasp_source": str(src_dir / vasp_name),
         }
     return {"status": "error", "error": vesta_err}

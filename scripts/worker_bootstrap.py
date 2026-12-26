@@ -36,7 +36,17 @@ UPSTREAM_SCRIPTS = Path(
     )
 )
 if not UPSTREAM_SCRIPTS.is_dir():
-    UPSTREAM_SCRIPTS = Path(os.path.expanduser("~")) / ".claude" / "skills" / "origin-sci-pipeline" / "scripts"
+    _home = Path(os.path.expanduser("~"))
+    for _rel in (
+        (".config", "magpie", "library", "skills", "origin-sci-pipeline", "scripts"),
+        (".claude", "skills", "origin-sci-pipeline", "scripts"),
+        (".codex", "skills", "origin-sci-pipeline", "scripts"),
+        (".agents", "skills", "origin-sci-pipeline", "scripts"),
+    ):
+        _cand = _home.joinpath(*_rel)
+        if _cand.is_dir():
+            UPSTREAM_SCRIPTS = _cand
+            break
 
 if str(UPSTREAM_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(UPSTREAM_SCRIPTS))

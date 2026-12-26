@@ -1,7 +1,7 @@
 [project]
 name = "origin-sci-local"
-version = "1.3.0"
-description = "Decoupled local OriginPro scientific plotting skill with zero-grid publication themes and 5-layer COM anti-hang guard"
+version = "1.4.0"
+description = "Decoupled local OriginPro scientific plotting skill with 10 publication themes, smart layout visual QA, and 5-layer COM anti-hang guard"
 requires-python = ">=3.10"
 
 [tool.pytest.ini_options]

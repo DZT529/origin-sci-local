@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Local HfO2 / academic restrained style rules, redundant encoding, and exact-case whitelist.",
-    "updated": "2026-12-24"
+    "updated": "2026-12-27"
   },
   "palette_academic_restrained": {
     "description": "Low-saturation Nature-inspired navy/teal/slate progression + single terracotta accent.",

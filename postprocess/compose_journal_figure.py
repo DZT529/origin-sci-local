@@ -238,19 +238,22 @@ def _compose_hero_left_1x2(
     placements.append({
         "index": 0, "tag": tag0, "source": str(panel_paths[0].resolve()),
         "box_px": [x0, y0, x0 + tw0, y0 + th0], "plot_frame_y_px": [y0 + bt0, y0 + bb0], "size_px": [tw0, th0],
+        "row": 0, "scale": round(float(sc0), 4),
     })
 
     # Place right stack (b, c)
     rx_cell = margin_px + left_cell_w + gutter_x_px
     ry = margin_px + (content_h - right_total_h) // 2
-    for idx, rim, bt, bb in right_imgs:
+    for r_sub, (idx, rim, bt, bb) in enumerate(right_imgs, start=1):
         rx = rx_cell + tag_col_w
         canvas.paste(rim, (rx, ry))
         tag_t = _format_tag(idx, tag_style)
         draw.text((rx_cell + 2, max(margin_px, ry + bt - int(round(tag_px * 0.15)))), tag_t, fill=(0, 0, 0), font=font)
+        sc_r = rim.width / max(1, loaded[idx].width)
         placements.append({
             "index": idx, "tag": tag_t, "source": str(panel_paths[idx].resolve()),
             "box_px": [rx, ry, rx + rim.width, ry + rim.height], "plot_frame_y_px": [ry + bt, ry + bb], "size_px": [rim.width, rim.height],
+            "row": r_sub, "scale": round(float(sc_r), 4),
         })
         ry += rim.height + gutter_y_px
 
@@ -385,6 +388,8 @@ def compose_journal_figure(
                     "box_px": [img_x, img_y, img_x + im.width, img_y + im.height],
                     "plot_frame_y_px": [img_y + bt, img_y + bb],
                     "size_px": [im.width, im.height],
+                    "row": r,
+                    "scale": round(float(im.width / max(1, loaded[idx].width)), 4),
                 })
             y_cursor += rh + gutter_y_px
         layout_label = layout if layout != "auto" else "+".join(str(x) for x in row_specs)
@@ -417,6 +422,33 @@ def compose_journal_figure(
         "left": int(np.sum(np.any(arr[:, :2, :] < 245, axis=2))),
         "right": int(np.sum(np.any(arr[:, -2:, :] < 245, axis=2))),
     }
+    # Quantitative composite visual QA: verify horizontal spine alignment & uniform font scaling per multi-panel row
+    by_row: Dict[int, List[Dict[str, Any]]] = {}
+    for pl in placements:
+        by_row.setdefault(int(pl.get("row", 0)), []).append(pl)
+    max_spine_drift_px = 0
+    max_scale_disparity_pct = 0.0
+    qa_warnings: List[str] = []
+    for r_id, r_pls in sorted(by_row.items()):
+        if len(r_pls) < 2:
+            continue
+        tops = [int(p["plot_frame_y_px"][0]) for p in r_pls]
+        bots = [int(p["plot_frame_y_px"][1]) for p in r_pls]
+        drift = max(max(tops) - min(tops), max(bots) - min(bots))
+        max_spine_drift_px = max(max_spine_drift_px, drift)
+        scs = [float(p.get("scale", 1.0)) for p in r_pls if float(p.get("scale", 0.0)) > 0]
+        if len(scs) >= 2:
+            disp = round(100.0 * (max(scs) - min(scs)) / max(scs), 1)
+            max_scale_disparity_pct = max(max_scale_disparity_pct, disp)
+            if disp > 28.0:
+                qa_warnings.append(f"Row {r_id} panel scale disparity is {disp}% (>28%); unify panel aspect ratios for uniform font pt.")
+    visual_qa = {
+        "ok": (sum(edge_ink.values()) == 0 and max_spine_drift_px <= 2),
+        "max_row_spine_drift_px": max_spine_drift_px,
+        "max_row_scale_disparity_pct": max_scale_disparity_pct,
+        "edge_clip_total_px": int(sum(edge_ink.values())),
+        "warnings": qa_warnings,
+    }
     height_mm = round(canvas.height / px_per_mm, 1)
     return {
         "status": "ok" if sum(edge_ink.values()) == 0 else "warning",
@@ -429,6 +461,7 @@ def compose_journal_figure(
         "dpi": dpi,
         "size_px": [canvas.width, canvas.height],
         "edge_ink_px": edge_ink,
+        "visual_qa": visual_qa,
         "panels": placements,
     }
 

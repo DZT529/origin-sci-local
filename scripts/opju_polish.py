@@ -29,7 +29,7 @@ except Exception:
 
 
 def _sanitize_lt_str(text: str) -> str:
-    """Sanitize dynamic text for LabTalk string literals while preserving Origin Rich Text escapes (\b, \i, \g, \+, \-)."""
+    r"""Sanitize dynamic text for LabTalk string literals while preserving Origin Rich Text escapes (, \i, \g, \+, \-)."""
     s = str(text or "").replace("\x00", "")
     s = s.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
     return s.replace('"', "'").strip()
@@ -498,6 +498,38 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 f"if (exist(GraphTitle, 16)) {{ GraphTitle.font = font(\"Arial\"); GraphTitle.fsize = {title_fs}; GraphTitle.color = color(15, 23, 42); }};"
                             )
                         arch_applied = arch
+                    elif arch == "cell_joule_editorial":
+                        lw_cj = "1.55" if is_ppt else "0.9"
+                        leg_cj = "18.0" if is_ppt else "7.6"
+                        grid_cj = (
+                            "layer.x.grid.show = 1; layer.x.grid.majorColor = color(230, 234, 240); "
+                            "layer.x.grid.majorStyle = 0; layer.x.grid.majorWidth = 0.5; layer.y.grid.show = 0; "
+                            if is_horiz else
+                            "layer.x.grid.show = 0; layer.y.grid.show = 1; layer.y.grid.majorColor = color(230, 234, 240); "
+                            "layer.y.grid.majorStyle = 0; layer.y.grid.majorWidth = 0.5; "
+                        )
+                        for gl in gp:
+                            gl.lt_exec(
+                                "layer.color = color(255, 255, 255); "
+                                "layer.frame = 0; "
+                                "layer.x.showAxes = 1; layer.y.showAxes = 1; "
+                                "layer.x2.showAxes = 0; layer.y2.showAxes = 0; "
+                                "layer.x.color = color(38, 45, 56); layer.y.color = color(38, 45, 56); "
+                                f"layer.x.thickness = {lw_cj}; layer.y.thickness = {lw_cj}; "
+                                "layer.x.ticks = 1; layer.y.ticks = 1; "
+                                "layer.x2.ticks = 0; layer.y2.ticks = 0; "
+                                "layer.x.minorTicks = 0; layer.y.minorTicks = 0; "
+                                + grid_cj +
+                                "layer.x.label.font = font(\"Arial\"); layer.y.label.font = font(\"Arial\"); "
+                                "layer.x.label.bold = 0; layer.y.label.bold = 0; "
+                                + ("" if is_ppt else "if (layer.x.label.fsize < 7.5) { layer.x.label.fsize = 7.5; }; if (layer.y.label.fsize < 7.5) { layer.y.label.fsize = 7.5; }; ") +
+                                "layer.x.label.color = color(51, 65, 85); layer.y.label.color = color(51, 65, 85); "
+                                "if (exist(xb, 16)) { xb.font = font(\"Arial\"); xb.color = color(30, 41, 59); }; "
+                                "if (exist(yl, 16)) { yl.font = font(\"Arial\"); yl.color = color(30, 41, 59); }; "
+                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.fsize = {leg_cj}; Legend.linespace = 88; Legend.color = color(30, 41, 59); Legend.background = 0; Legend.frame = 0; }}; "
+                                f"if (exist(GraphTitle, 16)) {{ GraphTitle.font = font(\"Arial\"); GraphTitle.fsize = {title_fs}; GraphTitle.color = color(15, 23, 42); }};"
+                            )
+                        arch_applied = arch
                     elif arch in ("nature_open_minimal", "nature_direct_label"):
                         for gl in gp:
                             gl.lt_exec(
@@ -820,7 +852,17 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 # Enforce harmonized visual skeleton (2.2pt crisp black frame, unified Legend fsize, pure black bold ink)
                                 # Note: Origin 2025b LabTalk text objects (xb/yl/Legend) do NOT support .bold; bolding requires \b(...) markup.
                                 is_dual_y_graph = (not is_multi_panel) and (len(gp) == 2)
-                                if arch not in ("aps_prl_serif", "nature_editorial_open"):
+                                _editorial_archs = {
+                                    "aps_prl_serif", "nature_editorial_open", "cell_joule_editorial",
+                                    "nature_open_minimal", "nature_direct_label", "science_crisp_box",
+                                    "science_jewel_box", "cell_lancet_tufte", "adv_mater_editorial",
+                                    "nature_energy_clean", "cell_hgrid_clean", "editorial_economist", "seaborn_modern_grid",
+                                }
+                                _hgrid_archs = {
+                                    "cell_joule_editorial", "cell_lancet_tufte", "adv_mater_editorial",
+                                    "nature_energy_clean", "cell_hgrid_clean", "editorial_economist", "seaborn_modern_grid",
+                                }
+                                if arch not in _editorial_archs and not meta.get("soft_ink"):
                                     # Visual Weight Guard: frame (1.8pt PPT / 1.0pt journal) stays slimmer than data curves (3.4pt / 1.8pt)
                                     frame_lw = "1.8" if is_ppt_page else "1.0"
                                     uni_leg_fs = "19.0" if is_ppt_page else "9.5"
@@ -869,8 +911,8 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                         except Exception:
                                             pass
                                     legend_polished = True
-                                # Always ensure zero background grid unless user explicitly sets subtle_grid=True
-                                if not meta.get("subtle_grid"):
+                                # Always ensure zero background grid unless user explicitly sets subtle_grid=True or uses a horizontal-guide editorial architecture
+                                if not meta.get("subtle_grid") and arch not in _hgrid_archs:
                                     gl.lt_exec("layer.x.grid.show = 0; layer.y.grid.show = 0;")
                                 if meta.get("hide_title", False):
                                     gl.lt_exec("if (exist(GraphTitle, 16)) { del GraphTitle; };")
@@ -921,7 +963,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                                 gl.lt_exec(f'if (exist({obj_nm}, 16)) {{ {obj_nm}.text$ = "\\b({esc_t})"; }};')
                                                 legend_polished = True
                                         cur_leg = str(op.get_lt_str("Legend.text$") or "")
-                                        if cur_leg and arch != "nature_editorial_open":
+                                        if cur_leg and arch not in ("nature_editorial_open", "cell_joule_editorial", "nature_open_minimal", "science_crisp_box"):
                                             import re as _re
                                             if "%(" in cur_leg and "@C" not in cur_leg:
                                                 cur_leg = _re.sub(r"%\((\d+)\)", r"%(\1,@C)", cur_leg)

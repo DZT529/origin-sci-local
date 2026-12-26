@@ -242,3 +242,212 @@ def test_init_workspace_and_junction_health(tmp_path: Path):
     hc = local_guard.health_check()
     assert hc["claude_is_junction"] is True
     assert hc["claude_junction_target_ok"] is True
+
+def test_cli_single_json_stdout_contract(tmp_path: Path):
+    invoke_ps1 = SCRIPTS_DIR / "invoke_local.ps1"
+
+    # 1. --help must return single valid JSON
+    h_res = subprocess.run(["pwsh", "-NoProfile", "-File", str(invoke_ps1), "--help"], capture_output=True, text=True, encoding="utf-8", check=True)
+    h_obj = json.loads(h_res.stdout)
+    assert h_obj["status"] == "ok" and "commands" in h_obj
+
+    # 2. doctor must return single merged JSON (not two JSON blobs separated by banner text)
+    d_res = subprocess.run(["pwsh", "-NoProfile", "-File", str(invoke_ps1), "doctor"], capture_output=True, text=True, encoding="utf-8", check=True)
+    d_obj = json.loads(d_res.stdout)
+    assert d_obj["status"] == "ok" and "local_extension" in d_obj and d_obj["local_extension"]["claude_junction_target_ok"] is True
+
+    # 3. multi-file validate with --fix must return single valid JSON
+    c1 = tmp_path / "v1.json"
+    c2 = tmp_path / "v2.json"
+    local_guard.init_preset("tpl_neb_barrier", c1, target="journal")
+    local_guard.init_preset("tpl_mlip_error_cdf", c2, target="journal")
+    v_res = subprocess.run(["pwsh", "-NoProfile", "-File", str(invoke_ps1), "validate", str(c1), str(c2), "--target", "journal", "--fix"], capture_output=True, text=True, encoding="utf-8", check=True)
+    v_obj = json.loads(v_res.stdout)
+    assert v_obj["status"] == "ok" and v_obj["validated_count"] == 2
+
+
+def test_mcp_scientific_inspect_and_strict_6_tool_budget(tmp_path: Path):
+    assert len(mcp_server.TOOLS) == 6, f"MCP tool count drifted from 6: {len(mcp_server.TOOLS)}"
+    neb = tmp_path / "neb.dat"
+    neb.write_text("0 0.0 -500.0 0.0\n1 1.5 -498.8 0.0\n2 3.0 -499.9 0.0\n", encoding="utf-8")
+    resp = mcp_server._dispatch_tool("origin_inspect", {"path": str(neb)})
+    assert resp["exit_code"] == 0
+    parsed = json.loads(resp["stdout"])
+    assert parsed["format"] == "vasp_neb" and "style_recommendation" in parsed
+
+
+def test_vesta_bridge_bom_free_and_vasp4_poscar_render(tmp_path: Path):
+    import vesta_bridge
+    vb_bytes = (POST_DIR / "vesta_bridge.py").read_bytes()
+    assert not vb_bytes.startswith(b"\xef\xbb\xbf"), "UTF-8 BOM still present in vesta_bridge.py"
+
+    # VASP 4 POSCAR (no element line on line 5; counts directly on line 5)
+    poscar4 = tmp_path / "POSCAR"
+    poscar4.write_text(
+        "Hf O cubic\n1.0\n5.12 0.0 0.0\n0.0 5.12 0.0\n0.0 0.0 5.12\n1 2\nDirect\n0.0 0.0 0.0\n0.25 0.25 0.25\n0.75 0.75 0.75\n",
+        encoding="utf-8",
+    )
+    cell, pos, syms = vesta_bridge._read_poscar_pure(poscar4)
+    assert syms == ["Hf", "O", "O"] and len(pos) == 3
+
+    cif_dummy = tmp_path / "test.cif"
+    cif_dummy.write_text("data_test\n", encoding="utf-8")
+    try:
+        import ase  # noqa: F401
+    except ImportError:
+        cif_res = vesta_bridge.render_structure_png(cif_dummy, tmp_path / "out_cif")
+        assert cif_res["status"] == "error" and cif_res["error_code"] == "CIF_REQUIRES_ASE"
+
+
+def test_switch_origin_sync_junction_and_ingest_error_json_contracts(tmp_path: Path):
+    invoke_ps1 = SCRIPTS_DIR / "invoke_local.ps1"
+
+    sw_res = subprocess.run(["pwsh", "-NoProfile", "-File", str(invoke_ps1), "switch-origin"], capture_output=True, text=True, encoding="utf-8", check=True)
+    sw_obj = json.loads(sw_res.stdout)
+    assert sw_obj["status"] == "ok" and "switch_commands" in sw_obj
+
+    sj_res = subprocess.run(["pwsh", "-NoProfile", "-File", str(invoke_ps1), "sync-junction", "-CheckOnly"], capture_output=True, text=True, encoding="utf-8", check=True)
+    sj_obj = json.loads(sj_res.stdout)
+    assert sj_obj["status"] == "ok" and sj_obj["ok"] is True
+
+    bad_ing = subprocess.run(["pwsh", "-NoProfile", "-File", str(invoke_ps1), "ingest-data", str(tmp_path / "missing_data.csv")], capture_output=True, text=True, encoding="utf-8")
+    assert bad_ing.returncode == 10
+    bad_ing_obj = json.loads(bad_ing.stdout)
+    assert bad_ing_obj["error_code"] == "DATA_FILE_NOT_FOUND"
+
+
+def test_grouped_bar_real_data_and_non_panel_color_lock(tmp_path: Path):
+    bar_csv = tmp_path / "models_rmse.csv"
+    bar_csv.write_text("Model,Force RMSE (meV/A)\nNEP4,148.0\nDPA-3,72.5\n", encoding="utf-8")
+    out_bar = tmp_path / "bar.json"
+    local_guard.init_preset("tpl_grouped_bar", out_bar, target="journal", data_path=bar_csv, color_lock=True)
+    cfg_bar = json.loads(out_bar.read_text(encoding="utf-8"))
+    bar_series = cfg_bar["panels"][0]["layers"][0]["series"]
+    assert [s["name"] for s in bar_series] == ["NEP4", "DPA-3"]
+    assert bar_series[0]["color"].upper() == "#D64045"
+    assert bar_series[1]["color"].upper() == "#008B8B"
+    assert cfg_bar["panels"][0]["y1_axis"]["limits"][1] > 160.0
+
+    # Reference line 'P90 ref' in tpl_mlip_error_cdf must NOT be hijacked by DFT 'ref' alias
+    cdf_cfg = chart_templates.build_template_config("tpl_mlip_error_cdf", target="journal", color_lock=True)
+    p90_ser = cdf_cfg["panels"][0]["layers"][0]["series"][0]
+    assert p90_ser["name"] == "P90 ref" and p90_ser["color"].upper() == "#555555"
+
+    # Non-panel templates (violin, forest_ci, dumbbell) must also honor --color-lock
+    v_cfg = chart_templates.build_template_config("tpl_violin_dist", target="journal", color_lock=True)
+    v_colors = {g["name"]: g["color"].upper() for g in v_cfg["groups"]}
+    assert v_colors["DPA-3"] == "#008B8B" and v_colors["NEP4"] == "#D64045"
+
+    d_cfg = chart_templates.build_template_config("tpl_dumbbell_delta", target="journal", color_lock=True)
+    assert d_cfg["after_color"].upper() == "#008B8B"  # DPA-3 + LES
+    assert d_cfg["before_color"].upper() == "#64748B"  # Short-range MLIP -> Control
+
+
+def test_vesta_bridge_blank_comment_and_negative_volume_scale(tmp_path: Path):
+    import numpy as np
+    import vesta_bridge
+
+    # Blank comment line 0 + negative volume scale (-125.0 A^3 -> eff_scale = 5.0) + Cartesian coords
+    poscar_vol = tmp_path / "CONTCAR"
+    poscar_vol.write_text(
+        "\n-125.0\n1.0 0.0 0.0\n0.0 1.0 0.0\n0.0 0.0 1.0\nHf O\n1 1\nCartesian\n0.0 0.0 0.0\n0.5 0.5 0.5\n",
+        encoding="utf-8",
+    )
+    cell, pos, syms = vesta_bridge._read_poscar_pure(poscar_vol)
+    assert syms == ["Hf", "O"]
+    assert abs(float(cell[0, 0]) - 5.0) < 1e-6
+    assert np.allclose(pos[1], [2.5, 2.5, 2.5]), f"Negative volume scale corrupted Cartesian coords: {pos[1]}"
+
+    out_png = tmp_path / "crystal_render.png"
+    vesta_bridge._render_ase_3d_fallback(poscar_vol, out_png, {"Hf": "#3B6EA5", "O": "#D94E4E"})
+    assert out_png.is_file() and out_png.stat().st_size > 5000
+
+    missing_res = vesta_bridge.render_structure_png(tmp_path / "no_such_POSCAR", tmp_path / "out_missing")
+    assert missing_res["status"] == "error" and missing_res["error_code"] == "STRUCTURE_NOT_FOUND"
+
+
+def test_mcp_dirty_csv_inspect_and_missing_file_fastfail(tmp_path: Path):
+    missing = mcp_server._dispatch_tool("origin_inspect", {"path": str(tmp_path / "nope.dat")})
+    assert missing["exit_code"] == 10
+    assert json.loads(missing["stdout"])["error_code"] == "FILE_NOT_FOUND"
+
+    # Headerless VTST neb.dat renamed to custom .dat filename
+    custom_neb = tmp_path / "ev02_climb.dat"
+    custom_neb.write_text("% VTST climb\n0 0.00 -512.40 0.00\n1 1.12 -511.25 0.03\n2 2.24 -512.30 0.00\n", encoding="utf-8")
+    insp = mcp_server._dispatch_tool("origin_inspect", {"path": str(custom_neb)})
+    assert insp["exit_code"] == 0
+    obj = json.loads(insp["stdout"])
+    assert obj["format"] == "vasp_neb"
+
+
+def test_repo_zero_bom_zero_hardcoded_user_and_progressive_disclosure():
+    assert not (REPO_ROOT / "templates").exists(), "Obsolete empty templates/ directory still exists"
+    assert (REPO_ROOT / "references" / "templates_and_themes.md").is_file()
+    assert (REPO_ROOT / "references" / "annotations_and_troubleshooting.md").is_file()
+
+    exts = {".py", ".ps1", ".md", ".json", ".yml", ".toml"}
+    skip_dirs = {".git", "__pycache__", ".pytest_cache"}
+    user_pat = "Users" + "\\" + "PC"
+    user_pat_posix = "Users" + "/" + "PC"
+    for p in REPO_ROOT.rglob("*"):
+        if not p.is_file() or p.suffix.lower() not in exts:
+            continue
+        if any(part in skip_dirs for part in p.parts):
+            continue
+        raw = p.read_bytes()
+        assert not raw.startswith(b"\xef\xbb\xbf"), f"UTF-8 BOM found in {p.relative_to(REPO_ROOT)}"
+        txt = raw.decode("utf-8", errors="replace")
+        assert user_pat not in txt and user_pat_posix not in txt, f"Hardcoded user path found in {p.relative_to(REPO_ROOT)}"
+
+
+def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_path: Path):
+    import style_advisor
+
+    # 1. Software & version self-consistency (v1.4.0 across pyproject, local_guard, themes, scenario_rules)
+    pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'version = "1.4.0"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.4.0"
+    hc = local_guard.health_check()
+    assert hc["version"] == "1.4.0" and hc["upstream_pipeline_ok"] is True
+
+    # 2. All 10 themes & 3 newly absorbed grand editorial themes route and pass WCAG contrast screening
+    themes = chart_templates.load_themes()
+    assert len(themes) == 10
+    for j_name, expected_th in (
+        ("joule", "cell_joule_editorial"),
+        ("nature_materials", "nature_materials_airy"),
+        ("science", "science_aaas_grand"),
+    ):
+        rec = style_advisor.recommend_style(journal=j_name, n_series=6)
+        assert rec["recommended_theme"] == expected_th
+        assert rec["palette_screen"]["bg_contrast_ok"] is True
+
+    # 3. Smart empty-corner legend placement: endothermic curve peaking on right auto-flips to interior_upper_left
+    rising_csv = tmp_path / "rising.csv"
+    rising_csv.write_text("Coord,DFT,DPA-3\n0.0,0.0,0.0\n0.25,0.2,0.22\n0.75,1.15,1.12\n1.0,1.35,1.32\n", encoding="utf-8")
+    cfg_rise = chart_templates.build_template_config("tpl_neb_barrier", target="journal", theme_name="cell_joule_editorial", data_path=rising_csv)
+    assert cfg_rise["panels"][0]["legend_style"] == "interior_upper_left"
+
+    # 4. Upgraded 4-edge + blank-render + aesthetic_score visual inspection & composite visual_qa
+    blank_png = tmp_path / "blank.png"
+    Image.new("RGB", (320, 240), (255, 255, 255)).save(blank_png)
+    b_aud = local_guard.audit_png_edge_clip(blank_png)
+    assert b_aud["status"] == "error" and any(e["code"] == "PNG_NEARLY_BLANK" for e in b_aud["blocking_errors"])
+
+    good_png = tmp_path / "good_panel.png"
+    im = Image.new("RGB", (420, 320), (255, 255, 255))
+    dr = ImageDraw.Draw(im)
+    dr.line([(65, 36), (65, 260)], fill=(38, 45, 56), width=2)
+    dr.line([(65, 260), (375, 260)], fill=(38, 45, 56), width=2)
+    dr.line([(70, 240), (200, 95), (365, 210)], fill=(200, 75, 49), width=4)
+    im.save(good_png)
+    g_aud = local_guard.audit_png_edge_clip(good_png)
+    assert g_aud["status"] == "ok"
+    assert g_aud["visual_quality"]["aesthetic_score"] >= 90.0
+    assert g_aud["visual_quality"]["canvas_occupancy_pct"] > 50.0
+
+    good_png2 = tmp_path / "good_panel2.png"
+    im.save(good_png2)
+    comp = compose_journal_figure.compose_journal_figure([good_png, good_png2], tmp_path / "comp_1x2.png", layout="1x2")
+    assert comp["status"] == "ok" and comp["visual_qa"]["ok"] is True and comp["visual_qa"]["max_row_spine_drift_px"] == 0
+

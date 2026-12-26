@@ -4,19 +4,19 @@ channels:
   - conda-forge
 dependencies:
   - python=3.11
-  - numpy<2
-  - pandas
-  - scipy
-  - matplotlib=3.11.2
+  - numpy>=1.26,<2
+  - pandas>=2.2
+  - scipy>=1.11
+  - matplotlib>=3.8
   - pip
   - pip:
       - originpro>=1.1.15
       - OriginExt>=1.2.6
-      - pywin32
-      - psutil
-      - pillow
-      - openpyxl
-      - python-pptx
-      - pymupdf
-      - olefile
-      - pytest
+      - pywin32>=306
+      - psutil>=5.9
+      - pillow>=10.0
+      - openpyxl>=3.1
+      - python-pptx>=1.0
+      - pymupdf>=1.24
+      - olefile>=0.46
+      - pytest>=8.0

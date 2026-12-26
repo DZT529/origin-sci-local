@@ -24,7 +24,7 @@ Decoupled local scientific plotting & publication-figure extension on top of `or
 - **Native Origin LabTalk Editorial Annotations (`highlight_bands` & `callouts`)**:
   - Supports vertical X bands (`x_min`/`x_max`, `x0`/`x1`, `range`) and horizontal Y bands (`y_min`/`y_max`, `axis: "y"`) with `back = 1`, coordinate-bound callouts (`attach = 2`), LabTalk injection sanitization, and atomic temporary-file WYSIWYG re-export.
 - **Data-Scenario Style & Palette Advisor (`recommend-style` / `audit-palette`)**:
-  - 9 built-in data scenarios + 7 curated zero-grid publication themes (`nature_editorial_open`, `dft_mlip_nature`, `nature_jewel_crisp`, `nature_hero_accent`, `crameri_batlow`, `aps_prl_serif`, `ieee_bw_safe`) with WCAG 2.1 contrast, OKLab grayscale, and Machado (2009) CVD auditing.
+  - 12 built-in data scenarios + 10 curated publication themes (`cell_joule_editorial`, `nature_materials_airy`, `science_aaas_grand`, `nature_editorial_open`, `dft_mlip_nature`, `nature_jewel_crisp`, `nature_hero_accent`, `crameri_batlow`, `aps_prl_serif`, `ieee_bw_safe`) with smart empty-corner legend auto-placement, 4-edge + occupancy/aesthetic-score visual QA, WCAG 2.1 contrast, OKLab grayscale, and Machado (2009) CVD auditing.
 - **5-Layer Anti-Hang & Zero-Leak Guard (`parallel_runner.py` & `mcp/server.py`)**:
   - Queueing cross-process COM mutex (`Global\SciOriginLocalAutomation`), single isolated COM slot with `--recycle-every 4`, fast-fail validation exit code (`10`) vs transient COM retry (`--max-retries 1`), two-factor `(PID, create_time)` reaping (never touches desktop `/dde` Origin or WPS), full engine+data SHA-256 `--resume`, and offline CI + live `self-test`.
 

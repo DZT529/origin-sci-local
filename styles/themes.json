@@ -1,13 +1,19 @@
 {
   "_meta": {
-    "description": "7 curated zero-grid publication plotting themes: Nature/NC/npj Open-L Editorial, DFT/MLIP Crisp, Jewel Categorical, Hero Accent, Crameri Batlow Sequential, APS/PRL Serif, and IEEE B&W Safe.",
+    "description": "10 curated publication plotting themes: DFT/MLIP Crisp, Nature/NC/npj Open-L, Cell/Joule Horizontal-Guide Editorial, Nature Materials Airy Soft, Science/AAAS Grand Crisp, Jewel Categorical, Hero Accent, Crameri Batlow Sequential, APS/PRL Serif, and IEEE B&W Safe.",
     "default": "dft_mlip_nature",
+    "version": "1.4.0",
     "groups": {
       "nature_editorial": [
         "nature_editorial_open",
+        "nature_materials_airy",
         "dft_mlip_nature",
         "nature_jewel_crisp",
         "nature_hero_accent"
+      ],
+      "flagship_grand": [
+        "cell_joule_editorial",
+        "science_aaas_grand"
       ],
       "sequential_sweep": [
         "crameri_batlow"
@@ -35,6 +41,34 @@
       "refined_profile": "nature_editorial_open",
       "style_architecture": "nature_editorial_open",
       "soft_ink": true
+    },
+    "cell_joule_editorial": {
+      "group": "flagship_grand",
+      "label": "Cell Press / Joule / Nature Energy Grand Editorial (Spacious Open-L #262D38 axes, ultra-light horizontal guide lines #E6EAF0, Bold titles + Regular ticks, warm Terracotta/Teal/Indigo palette)",
+      "style_preset": "style_arial_clean",
+      "palette": "cell_joule_warm",
+      "refined_profile": "cell_joule_editorial",
+      "style_architecture": "cell_joule_editorial",
+      "subtle_grid": false,
+      "soft_ink": true
+    },
+    "nature_materials_airy": {
+      "group": "nature_editorial",
+      "label": "Nature Materials / Adv. Mater. Airy Soft (Zero grid, spacious Open-L soft charcoal #1F242B, generous breathing room, calm mineral Slate/Coral/Sage-Teal palette ideal for multi-panel 183mm main figures)",
+      "style_preset": "style_arial_clean",
+      "palette": "nature_materials_soft",
+      "refined_profile": "nature_materials_airy",
+      "style_architecture": "nature_open_minimal",
+      "soft_ink": true
+    },
+    "science_aaas_grand": {
+      "group": "flagship_grand",
+      "label": "Science / Science Advances Grand Flagship (Zero grid, fine #181C22 4-sided architectural frame 0.95pt, inward major+minor ticks, bold 1.95pt curves, tempered Cobalt/Crimson/Emerald AAAS palette)",
+      "style_preset": "style_arial_clean",
+      "palette": "science_editorial",
+      "refined_profile": "science_aaas_grand",
+      "style_architecture": "science_crisp_box",
+      "soft_ink": false
     },
     "nature_jewel_crisp": {
       "group": "dft_mlip",

@@ -1,81 +1,87 @@
 ---
 name: origin-sci-local
-description: Local decoupled wrapper on top of origin-sci-pipeline (v9.6.0) with 7 curated Nature/Science/NC/npj/PRL/IEEE zero-grid themes, scientific data adapter (CSV/Excel/VASP NEB/LAMMPS), paper-wide entity color locking, native LabTalk highlight bands & callouts, 5-layer anti-hang Origin COM batch runner, isolated 4-tier paper workspace scaffolding (`init-workspace`), one-command journal composite (`plot-and-compose`) & PPT OLE assembler (`plot-and-embed`), and `self-test` regression suite.
+description: 本机首选 OriginPro 2025b/2026 科研绘图、顶刊多图拼版与 PowerPoint 可编辑 OLE 装配技能（v1.4，解耦构建于 origin-sci-pipeline v9.6 之上，新图制作优先调用本技能）。内置 VASP NEB/LAMMPS/脏 CSV 数据适配器、全论文跨图实体锁色、10 套顶刊出版级大气主题（Nature/NC/npj/Joule/Cell/Nature Materials/Science/PRL/IEEE）、智能空角图例避让与四边视觉质量门禁、原生 LabTalk 标注、5 层防卡死 COM 队列、180mm 拼版大图与 16:9 可双击编辑 PPTX。触发词：科研绘图、论文出图、Origin出图、OriginPro、.opju、Nature配色、NC/npj风格、Joule/Cell风格、论文拼图、NEB势垒图、DFT/MLIP对比图、LAMMPS/RDF/CDF/DOS绘图、图表嵌入PPT、可编辑OLE图表。
 ---
 
-# OriginSci Local Extension (`origin-sci-local`)
+# OriginSci Local (`origin-sci-local`) — 标准执行工作流
 
-## 目录与工程架构（单一事实源）
-- **开发主仓（Git 唯一物理源）**：`C:\Users\PC\.config\magpie\library\skills\origin-sci-local\`
-- **运行软链（Claude Code 镜像）**：`C:\Users\PC\.claude\skills\origin-sci-local\`（通过 Windows `Junction` 目录联接直指主仓，物理零拷贝；`doctor` 自动巡检软链健康，异常时跑 `sync-junction` 一键修复）
-- **环境与配置层**：`env\local_config.json`（可选覆盖默认 `D:\conda-envs\hfo2-plot\python.exe` 与锁等待毫秒数）、`env\environment.yml`、`schemas\figure_config.schema.json`（VS Code 自动补全）
-- **论文数据与引擎严格隔离**：日常绘图一律通过 `init-workspace <论文目录>` 在科研数据盘建立 `00_raw / 01_configs / 02_build / 03_release` 四层工作区，**严禁将具体课题数据写入本工具仓库**。
+> **统一入口（`<LOCAL>`）**：`$local = Join-Path $env:USERPROFILE '.claude\skills\origin-sci-local\scripts\invoke_local.ps1'`，一律通过 `pwsh -NoProfile -File $local <subcommand> ...` 调用（自动绑定 `hfo2-plot` Python 环境与 UTF-8 管道，**所有子命令 `stdout` 均输出单一合法 JSON**，进度日志仅输出至 `stderr`）。
 
-## 30 秒速查（标准作业流 SOP）
+## 1. 技能路由与职责交接边界
+
+- **优先使用本技能（`origin-sci-local`）**：用户给出原始数据（CSV/Excel/VASP `neb.dat`/LAMMPS `log.lammps`/`rdf.dat`）或需求，制作新科研图、全论文跨图锁色（`--color-lock`）、添加叙事高亮带/标注框、拼装 89/180/183 mm 期刊多面板大图（`plot-and-compose`）、生成单页/多页可双击编辑 Origin OLE 汇报片（`plot-and-embed`）、或 3D 晶体结构+Origin 混合主图（`build-hybrid`）。
+  - **免用户手写 JSON**：由当前 Agent 探查数据、选定主题与模板、生成并校验配置；不要让用户手工编写配置 JSON。
+- **转交上游 `origin-sci-pipeline`**：仅当用户提供现成 `.opju` 要求**原地局部 D1–D6 微调**（`inspect-project`/`plan-edit`/`apply-edit`）、提取外部 `.otpu/.oth` 模板样式（`extract-style`）、或执行 XPS/Raman 专用分峰工作流时调用上游。
+- **转交 `/academic-ppt` 或 `cell-ppt-local`**：需要含封面、目录、论证故事线与讲稿的完整答辩/汇报整稿时，先用本技能产出 `.opju` 或高清图作为证据素材，再交由 PPT 策划技能编排整稿。
+
+---
+
+## 2. 五步标准闭环流程（5-Step Closed Loop）
+
+### 第 1 步：工作区隔离与环境体检（不弹 Origin 窗口）
+严禁把具体论文/课题的数据、配置或产物写进技能仓库目录。首次在课题目录作图时先初始化四层隔离工作区：
 ```powershell
-$local = Join-Path $env:USERPROFILE '.claude\skills\origin-sci-local\scripts\invoke_local.ps1'
-
-# 0. 开新论文/组会：一键初始化四层隔离工作区（自动生成带 Schema 的 paper_colors.json 锁色表）
-pwsh -NoProfile -File $local init-workspace D:\Papers\2027_HfO2_MLIP\figures
-cd D:\Papers\2027_HfO2_MLIP\figures
-
-# 1. 环境体检与软链巡检（--quick 纯静态 1 秒不弹 Origin；--live 实机跑 2 图 + 180mm 拼版 + 零泄漏门禁）
-pwsh -NoProfile -File $local doctor
-pwsh -NoProfile -File $local self-test --quick
-
-# 2. 按数据场景自动选主题 / 审计色盲与灰度安全 / 预检脏 CSV、VASP NEB、LAMMPS 数据
-pwsh -NoProfile -File $local recommend-style --data-type truth_models --n-series 4 --journal nature --target journal
-pwsh -NoProfile -File $local audit-palette --palette nature_jewel_crisp --n-series 5
-pwsh -NoProfile -File $local ingest-data .\00_raw\neb.dat --metrics --convert-unit eV_to_meV
-
-# 3. 灌入真实数据 + 锁死全论文实体颜色（自动写入 $schema，DFT/DPA-3/MACE/NEP4 跨图永不串色）
-pwsh -NoProfile -File $local init-preset tpl_neb_barrier --target journal --theme nature_editorial_open --data .\00_raw\neb.dat --color-lock .\paper_colors.json --output-dir .\02_build\fig1a --out .\01_configs\fig1a.json
-pwsh -NoProfile -File $local init-preset tpl_mlip_error_cdf --target journal --theme nature_editorial_open --data .\00_raw\cdf.csv --color-lock .\paper_colors.json --output-dir .\02_build\fig1b --out .\01_configs\fig1b.json
-
-# 4. 配置门禁预检与大小写/字号自动修复
-pwsh -NoProfile -File $local validate .\01_configs\fig1a.json --target journal --fix
-pwsh -NoProfile -File $local validate .\01_configs\fig1b.json --target journal --fix
-
-# 5A. 论文投稿：一键出图 + 拼装 180mm 顶刊双栏组合大图（同步输出高清 PNG + 物理尺寸矢量 PDF）
-pwsh -NoProfile -File $local plot-and-compose .\01_configs\fig1a.json .\01_configs\fig1b.json --layout 1x2 --width-mm 180 --tag-style nature --target journal --out .\03_release\Fig1_Composite.png
-
-# 5B. 组会汇报：直接复用同一套 JSON，运行时无损编译 PPT 大字粗线版并嵌入 16:9 可双击编辑 Origin OLE
-pwsh -NoProfile -File $local plot-and-embed .\01_configs\fig1a.json .\01_configs\fig1b.json --mode release --target ppt --pptx .\03_release\slides.pptx --slide-mode grid_1x2 --deck-title "Results Overview" --auto-heal 0
+pwsh -NoProfile -File $local init-workspace <论文绘图目录>   # 生成 00_raw / 01_configs / 02_build / 03_release + paper_colors.json
+pwsh -NoProfile -File $local doctor                          # 检查 Origin COM 绑定、桌面/后台进程及 .claude Junction 软链健康
 ```
 
-## 六大端到端核心能力与健壮性门禁
-1. **科学数据直通适配器（`scripts\data_adapter.py` / `ingest-data`）**：
-   - 原生支持带 UTF-8 BOM、注释行（`#`/`%`/`//`）、空行、`NaN`/`inf` 的脏 CSV/TSV，Excel `.xlsx`，VASP NEB `neb.dat`/`spline.dat`，LAMMPS `log.lammps` 热力学表与 `rdf.dat`；内置 `eV_to_meV` 换算与 `MAE / RMSE / P90 / R²` 统计。
-2. **全论文跨图实体锁色（`--color-lock`）**：
-   - 读取 `styles\scenario_rules.json["entity_color_lock_defaults"]` 或工作区 `paper_colors.json`，按实体名锁定 `DFT/Exp`（纯黑 `#000000` 空心圆）、`DPA-3`（深青 `#008B8B`）、`MACE`（橄榄绿 `#6B9E1F`）、`NEP4`（珊瑚红 `#D64045`）、`CHGNet`（靛紫 `#5A21B5`）、`Control`（冷灰蓝 `#64748B`），缺系列绝不顺位串色。
-3. **顶刊叙事高亮带与标注框（`highlight_bands` & `callouts`）**：
-   - 在图 JSON 顶层或 `panels[0]` 中配置（带 `$schema` 自动补全与 `validate` 预检）：
-     - 纵向 X 高亮带：`{"x_min": 0.35, "x_max": 0.65, "color": "#DBEAFE", "transparency": 72, "label": "TS region"}`（亦兼容 `x0`/`x1` 或 `"range": [0.35, 0.65]`）
-     - 横向 Y 高亮带：`{"y_min": 0.0, "y_max": 30.0, "color": "#DCFCE7", "transparency": 75, "label": "Target zone"}`（或 `"axis": "y", "range": [0, 30]`）
-     - 坐标绑定标注框：`{"text": "\\g(D)E\\+(++) = 1.12 eV", "x": 0.52, "y": 1.32, "color": "#1F2937", "box": true}`
-   - `scripts\opju_polish.py` 对动态文本执行 LabTalk 安全转义，并在重导出时采用**临时文件校验 + `os.replace` 原子替换**，杜绝 0 字节残损图，确保 `.opju` 与 PNG/TIFF 100% 一致。
-4. **运行时 `--target journal|ppt` 无损自适应覆盖**：
-   - CLI 的 `--target` 拥有最高覆盖权：拿 `--target journal` 创建的 JSON 直接运行 `--target ppt`（如 `plot-and-embed`）时，`parallel_runner.py` 会在隔离临时区自动编译大字粗线 `presentation_4_3` 派生配置并将产物分流至 `*_ppt` 目录，**不篡改原 JSON、不覆盖论文 600 DPI 产物**。
-5. **五层多图防卡死、跨进程互斥与真·断点续跑（`parallel_runner.py` & `mcp\server.py`）**：
-   - 全局命名互斥锁 `Global\SciOriginLocalAutomation` 支持排队等待（默认 20s，可由 `env/local_config.json` 配置），防止 CLI 批处理与 MCP 常驻 Worker 并发撞车；
-   - 单隔离 COM 槽位每 **4 张图**干净回收重启（`--recycle-every 4`），结合 Win32 Job Object 与 `(PID, create_time)` 双因子认领回收，**绝不触碰**桌面交互式 Origin（`/dde`）及 WPS/PowerPoint；
-   - **分级退出码**：配置/物理门禁错误返回 `Exit 10`（立即快速失败，0 重试），仅对 COM 超时/管道断开等瞬态故障执行进程清理与 `--max-retries 1` 重试；
-   - `--resume` 同时校验 **有效配置 SHA-256 + 关联外部数据文件 SHA-256 + 引擎/主题规则库 SHA-256**，任何数据、主题或目标模式变动均自动精准重绘。
-6. **一键顶刊拼版与实机回归门禁（`plot-and-compose` & `self-test`）**：
-   - 支持 `1x2`/`1x3`/`2x2`/`2x3`/`3x2`/`hero_left_1x2`/`hero_top_1x2`/`hero_top_1x3`/`mosaic_2plus3` 9 种版式与 89/180/183 mm 物理栏宽；
-   - 每次修改 `scripts\` 或 `styles\` 后运行 `invoke_local.ps1 self-test --live`（约 35s），自动验收实机出图、标注生效、180 mm 拼版及 `-Embedding` 进程零残留。
+### 第 2 步：数据清洗探查与场景主题决策
+1. **探查与清洗原始数据**（自动兼容 UTF-8 BOM / GB18030 中文表头、`#` 注释、`NaN/inf`、VASP `neb.dat`、LAMMPS `log.lammps`/`rdf.dat`）：
+   ```powershell
+   pwsh -NoProfile -File $local ingest-data .\00_raw\neb.dat --metrics --convert-unit eV_to_meV
+   ```
+2. **按数据语义与期刊气质选定 10 套出版级主题**（拿不准时调 `recommend-style` + `audit-palette` 定量查 WCAG 对比度与色盲/灰度安全）：
+   - **Joule / Cell / Nature Energy 现代大气横线导引风** → `--theme cell_joule_editorial`（开阔 `#262D38` Open-L 轴 + 极淡 `#E6EAF0` 水平导引线 + 赤陶/深青/靛蓝暖调权威色板）
+   - **Nature Materials / 多面板 183mm 主图舒展矿物风** → `--theme nature_materials_airy`（柔炭黑 `#1F242B` Open-L 细轴 + 低饱和矿物色板，4~6 子图并排零视觉疲劳）
+   - **Science / Science Advances 旗舰精密四框风** → `--theme science_aaas_grand`（`0.95pt` 纤细深炭四边框衬托 `1.95pt` 粗实主曲线 + 内向主次刻度 + AAAS 典雅高对比色板）
+   - **NC / npj 现代开放 L 轴风** → `--theme nature_editorial_open`（隐藏上/右框线，`#222222` 细轴 + 外向刻度，轴标题粗体/刻度常规）
+   - **DFT/实验真值 + 多模型曲线** → `--theme dft_mlip_nature`（默认；四面黑框，`#000000` 空心圆标真值 + 粗实线画模型）
+   - **无序多组公平对比（3~6 组）** → `--theme nature_jewel_crisp`（**Origin 2025b 禁画裸 `COLUMN`**，改用 `tpl_box_jitter` / `tpl_dumbbell_delta` / `tpl_forest_ci`）
+   - **突出主角方法 vs 多基线** → `--theme nature_hero_accent` ｜ **连续温度/偏压扫描** → `--theme crameri_batlow`
+   - **物理/化学衬线顶刊（PRL/JACS）** → `--theme aps_prl_serif` ｜ **IEEE / 黑白打印** → `--theme ieee_bw_safe`
+   - 完整 24 个 `tpl_*` 模板的列映射约定与版式表见 [references/templates_and_themes.md](references/templates_and_themes.md)。
 
-## 7 套精选零网格出版级主题决策表
-| 数据场景 | 推荐主题 (`--theme`) | 推荐色板 (`--palette`) | 典型模板与规范 |
-| :--- | :--- | :--- | :--- |
-| **NC / npj 现代开放编辑风** | `nature_editorial_open` | `nature_editorial_print` | 开放 L 形细炭黑轴 `#222222`、短刻度朝外、轴标题 8pt 加粗 / 刻度 7pt 常规 |
-| **真值 + 多模型曲线**（DFT vs MLIP） | `dft_mlip_nature` *(默认)* | `dft_mlip_semantic` | `tpl_neb_barrier` / `tpl_line_band` / `tpl_md_rdf`；真值 `#000000` 空心圆 + 模型粗实线 |
-| **无序多类别公平对比**（3~6 组） | `nature_jewel_crisp` | `nature_jewel_crisp` | `tpl_box_jitter` / `tpl_dumbbell_delta` / `tpl_forest_ci` / `tpl_violin_dist` |
-| **主角高亮 + 基线/消融** | `nature_hero_accent` | `nature_mono_accent` | `tpl_mlip_error_cdf` / `tpl_dumbbell_delta`；主角朱红粗实线置顶，基线冷灰蓝虚线 |
-| **有序连续参数扫描**（温度/偏压/浓度） | `crameri_batlow` | `crameri_batlow` | `tpl_line_band` / `tpl_ridge_spectra` / `tpl_arrhenius_fit`；感知均匀、严禁 Jet/Rainbow |
-| **物理/化学传统衬线顶刊**（PRL/JACS） | `aps_prl_serif` | `aps_prl_classic` | `tpl_dft_dos` / `tpl_dft_defect_formation`；全图 Times New Roman + 四边框向内刻度 |
-| **黑白打印 / IEEE / 严苛色盲安全** | `ieee_bw_safe` | `ieee_bw_safe` | 亮度阶梯排序 + 强制不同线型与符号冗余编码 |
+### 第 3 步：生成锁色配置、注入标注并过门禁校验
+```powershell
+pwsh -NoProfile -File $local init-preset tpl_neb_barrier --target journal --theme nature_editorial_open `
+  --data .\00_raw\neb.dat --color-lock .\paper_colors.json --output-dir .\02_build\fig1a --out .\01_configs\fig1a.json
+```
+- **全论文跨图锁色（`--color-lock`）**：按实体名把 `DFT/Exp`（纯黑空心圆）、`DPA-3`（深青）、`MACE`（橄榄绿）、`NEP4`（珊瑚红）、`CHGNet`（靛紫）、`Control`（冷灰蓝）固定，某张子图缺某个模型也绝不顺位串色。
+- **叙事标注（可选）**：在生成的 `.json`（已自动带 `$schema`）中按需加入 `highlight_bands` 与 `callouts`，多图拼版子图建议设 `"hide_title": true`（把标题留给图注与 `(a)/(b)` 标签）。语法细节见 [references/annotations_and_troubleshooting.md](references/annotations_and_troubleshooting.md)。
+- **前置静态校验与自动修复**（拦截大小写拼写、字号下限、`log10` 非正值与非法标注）：
+  ```powershell
+  pwsh -NoProfile -File $local validate .\01_configs\fig1a.json .\01_configs\fig1b.json --target journal --fix
+  ```
 
-## Origin 2025b 强制避坑规则
-- **严禁直接画传统 `COLUMN` 柱状图**：上游 `origin-sci-pipeline` v9.6.0 在 Origin 2025b 上调 `COLUMN` 易触发 `OriginObject_GetTheme` COM 异常；分组对比一律优先选用 `tpl_box_jitter`、`tpl_dumbbell_delta` 或 `tpl_forest_ci`。
-- **窗口配额卫生**：`opju_polish.py` 自动清理 0 行空 `Book1` 与 0 曲线空图窗（单图仅占 2 窗口，兼容学习版 12 窗口上限）。
+### 第 4 步：单槽位防卡死出图、顶刊拼版或 PPT 可编辑嵌入（按交付物选一）
+- **A. 单图或批量防卡死出图（支持 `--resume` 全链路指纹增量续跑）**：
+  ```powershell
+  pwsh -NoProfile -File $local run-parallel .\01_configs\fig1a.json .\01_configs\fig1b.json --mode regression --target journal --recycle-every 4 --max-retries 1 --auto-heal 0 --resume
+  ```
+- **B. 论文投稿双栏/多面板组合大图（一步出图 + 0 像素轴线对齐拼版，同步产 PNG + 物理尺寸 PDF）**：
+  ```powershell
+  pwsh -NoProfile -File $local plot-and-compose .\01_configs\fig1a.json .\01_configs\fig1b.json --layout 1x2 --width-mm 180 --tag-style nature --target journal --out .\03_release\Fig1_Composite.png
+  ```
+- **C. 组会汇报 16:9 可双击编辑 Origin OLE PPTX（可直接传 `journal` 配置，`--target ppt` 运行时自动无损编译大字粗线版至 `*_ppt` 目录，不污染源 JSON 与论文 600 DPI 图）**：
+  ```powershell
+  pwsh -NoProfile -File $local plot-and-embed .\01_configs\fig1a.json .\01_configs\fig1b.json --mode release --target ppt --pptx .\03_release\slides.pptx --slide-mode grid_1x2 --deck-title "Results Overview" --auto-heal 0
+  ```
+- **D. 3D 晶体结构（`POSCAR`/`.vasp`/`.cif`）+ 可编辑 Origin OLE 混合主图**：
+  ```powershell
+  pwsh -NoProfile -File $local build-hybrid --inputs .\00_raw\POSCAR --manifest .\01_configs\run_manifest.json --slide-mode hero_left_1x2 --pptx .\03_release\Fig1_Hybrid.pptx
+  ```
+
+### 第 5 步：诚实交付与视觉核验门禁（Mandatory Delivery Gate）
+1. **硬指标全绿才准报交付**：确认返回 JSON 的 `status == "ok"`、`process_leak_audit.ok == true`（零 `-Embedding` 孤儿进程残留，且绝不触碰用户的 `/dde` 桌面 Origin 与 WPS），且目标 `.opju` / `.pdf` / `.png` / `.pptx` 文件存在且非空。
+2. **必须核验渲染预览**：
+   - 具备看图工具时，**必须实际打开查看** `02_build/.../_qa_previews/*_preview.jpg`、组合大图 `Fig1_Composite.png` 或 `Slide1_Preview.png`，检查图例遮挡、标注压线、边缘裁切与双轴配色。
+   - 纯文本会话无看图工具时，必须读取返回 JSON 中的 `visual_report.spatial_digest` 与 `post_audit` 结果，并在回复中诚实注明“已通过空间/PDF 量化门禁，未执行像素目视审阅”。
+3. **错误码自愈**：若遇 `Exit 10`（校验拦截）或视觉碰撞报错，**严禁原样盲目重试**；按 [references/annotations_and_troubleshooting.md](references/annotations_and_troubleshooting.md) 第 3 节应用 `config_patch_hint` 或 `validate --fix` 修正后重跑。
+
+---
+
+## 3. 工程回归自检（修改本技能代码或样式后必跑）
+```powershell
+pwsh -NoProfile -File $local self-test --quick   # 1 秒纯静态编译、Schema、主题路由、锁色与数据适配器自检
+pwsh -NoProfile -File $local self-test --live    # ~35 秒实机 Origin 2025b 双图 + 原生标注 + 180mm 拼版 + 进程零泄漏全链路验收
+```

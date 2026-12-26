@@ -32,10 +32,32 @@ if (Test-Path -LiteralPath $DefaultPy) {
     }
 }
 $Py = if ($env:SCIORIGIN_PYTHON -and (Test-Path -LiteralPath $env:SCIORIGIN_PYTHON)) { $env:SCIORIGIN_PYTHON } else { "python" }
+if (Test-Path -LiteralPath $Py) {
+    $PyHome = Split-Path -Parent (Resolve-Path -LiteralPath $Py).Path
+    $CondaBins = @(
+        $PyHome,
+        (Join-Path $PyHome "Library\bin"),
+        (Join-Path $PyHome "Library\mingw-w64\bin"),
+        (Join-Path $PyHome "Library\usr\bin"),
+        (Join-Path $PyHome "Scripts"),
+        (Join-Path $PyHome "DLLs")
+    ) | Where-Object { Test-Path -LiteralPath $_ }
+    if ($CondaBins.Count -gt 0) {
+        $env:PATH = ($CondaBins -join ";") + ";" + $env:PATH
+    }
+}
 $SkillsRoot      = Split-Path -Parent $LocalRoot
 $UpstreamPs1     = Join-Path $SkillsRoot "origin-sci-pipeline\scripts\invoke_sciorigin.ps1"
 if (-not (Test-Path -LiteralPath $UpstreamPs1)) {
-    $UpstreamPs1 = Join-Path $env:USERPROFILE ".claude\skills\origin-sci-pipeline\scripts\invoke_sciorigin.ps1"
+    foreach ($candRel in @(
+        ".config\magpie\library\skills\origin-sci-pipeline\scripts\invoke_sciorigin.ps1",
+        ".claude\skills\origin-sci-pipeline\scripts\invoke_sciorigin.ps1",
+        ".codex\skills\origin-sci-pipeline\scripts\invoke_sciorigin.ps1",
+        ".agents\skills\origin-sci-pipeline\scripts\invoke_sciorigin.ps1"
+    )) {
+        $candAbs = Join-Path $env:USERPROFILE $candRel
+        if (Test-Path -LiteralPath $candAbs) { $UpstreamPs1 = $candAbs; break }
+    }
 }
 $GuardPy    = Join-Path $LocalScriptsDir "local_guard.py"
 $ParallelPy = Join-Path $LocalScriptsDir "parallel_runner.py"
@@ -45,8 +67,27 @@ $ComposePy  = Join-Path $LocalRoot "postprocess\compose_journal_figure.py"
 $AdapterPy  = Join-Path $LocalScriptsDir "data_adapter.py"
 $SelfTestPy = Join-Path $LocalScriptsDir "self_test.py"
 
-if ($RawArgs.Count -eq 0) {
-    Write-Output "Usage: invoke_local.ps1 <doctor|sync-junction|init-workspace|switch-origin|recommend-style|audit-palette|ingest-data|self-test|init-preset|inspect|validate|run|run-batch|run-parallel|plot-and-compose|compose|plot-and-embed|embed-ppt|build-hybrid|audit-pdf> [args...]"
+if ($RawArgs.Count -eq 0 -or $RawArgs[0] -in @("help", "--help", "-h", "/?")) {
+    $helpObj = [ordered]@{
+        status      = "ok"
+        skill       = "origin-sci-local"
+        version     = "1.4.0"
+        python_exe  = $Py
+        commands    = [ordered]@{
+            workspace_and_health = @("init-workspace <dir>", "doctor [--live]", "sync-junction [-CheckOnly] [-AllAgents]", "switch-origin", "self-test [--quick|--live]")
+            data_and_style       = @("ingest-data <file> [--metrics] [--convert-unit eV_to_meV|meV_to_eV|A_to_nm|nm_to_A]", "recommend-style [--data-type ...] [--journal ...]", "audit-palette --palette <name>", "inspect <file>")
+            scaffold_and_guard   = @("init-preset <tpl_id|--list> --target journal|ppt --theme <theme> [--data <file>] [--color-lock] --out <cfg.json>", "validate <cfg.json...> [--target journal|ppt] [--fix]")
+            plot_and_deliver     = @("run <cfg.json>", "run-parallel <cfg.json...> [--resume] [--recycle-every 4]", "plot-and-compose <cfg.json...> --layout 1x2 --width-mm 180 --out <composite.png>", "compose --panels <img...> --layout ... --out-png ...", "plot-and-embed <cfg.json...> --target ppt --pptx <slides.pptx> --slide-mode grid_1x2", "embed-ppt --opju <file...> --pptx <out.pptx>", "build-hybrid --inputs <POSCAR/.opju...> --pptx <out.pptx>", "audit-pdf <file.pdf>")
+        }
+        exit_codes  = [ordered]@{
+            "0"   = "Success"
+            "2"   = "Execution / audit failure"
+            "10"  = "Deterministic config / schema / missing-file validation error (do NOT blind-retry; fix input)"
+            "12"  = "Python / environment missing"
+            "124" = "Hard timeout"
+        }
+    }
+    Write-Output ($helpObj | ConvertTo-Json -Depth 5)
     exit 0
 }
 
@@ -179,22 +220,42 @@ if ($SubCmd -eq "embed-ppt") {
 }
 
 if ($SubCmd -eq "switch-origin") {
-    Write-Output "=== CURRENT INSTALLED ORIGINS & COM BINDING ==="
-    & $Py -B $GuardPy health
-    Write-Output ""
-    Write-Output "To switch Windows COM server between Origin 2025 and Origin 2026, run ONE of these in an Administrator PowerShell:"
-    Write-Output '  # Switch COM to Origin 2026 (v10.3.5):'
-    Write-Output '  Start-Process -Verb RunAs -FilePath "D:\origin\Origin64.exe" -ArgumentList "/regserver"'
-    Write-Output '  # Switch COM to Origin 2025b (v10.2.5):'
-    Write-Output '  Start-Process -Verb RunAs -FilePath "D:\origin2025\Origin64.exe" -ArgumentList "/regserver"'
+    $locRaw = & $Py -B $GuardPy health
+    $healthObj = $null
+    try { $healthObj = ($locRaw -join "`n") | ConvertFrom-Json } catch { $healthObj = ($locRaw -join "`n") }
+    $swObj = [ordered]@{
+        status          = "ok"
+        workflow        = "switch-origin"
+        health          = $healthObj
+        note            = "Run ONE of switch_commands in an elevated (Administrator) PowerShell to rebind Windows Origin COM server."
+        switch_commands = [ordered]@{
+            origin_2026  = 'Start-Process -Verb RunAs -FilePath "D:\origin\Origin64.exe" -ArgumentList "/regserver"'
+            origin_2025b = 'Start-Process -Verb RunAs -FilePath "D:\origin2025\Origin64.exe" -ArgumentList "/regserver"'
+        }
+    }
+    Write-Output ($swObj | ConvertTo-Json -Depth 10)
     exit 0
 }
 
-if ($SubCmd -eq "doctor" -and $PassThrough -notcontains "--live") {
-    & pwsh -NoProfile -File $UpstreamPs1 doctor @PassArray
-    $ec = $LASTEXITCODE
-    Write-Output "=== LOCAL HEALTH & JUNCTION CHECK ==="
-    & $Py -B $GuardPy health
+if ($SubCmd -eq "doctor") {
+    if ($PassThrough -contains "--live") {
+        $upRaw = & $Py -B $BootstrapPy doctor @PassArray
+    } else {
+        $upRaw = & pwsh -NoProfile -File $UpstreamPs1 doctor @PassArray
+    }
+    $ec     = $LASTEXITCODE
+    $locRaw = & $Py -B $GuardPy health
+    try {
+        $upObj  = ($upRaw -join "`n") | ConvertFrom-Json -AsHashtable
+        $locObj = ($locRaw -join "`n") | ConvertFrom-Json -AsHashtable
+        if (-not $upObj.ContainsKey("status")) {
+            $upObj["status"] = $(if ($ec -eq 0) { "ok" } else { "error" })
+        }
+        $upObj["local_extension"] = $locObj
+        Write-Output ($upObj | ConvertTo-Json -Depth 10)
+    } catch {
+        Write-Output ([ordered]@{ status = $(if ($ec -eq 0) { "ok" } else { "error" }); upstream_raw = ($upRaw -join "`n"); local_extension = (($locRaw -join "`n") | ConvertFrom-Json) } | ConvertTo-Json -Depth 10)
+    }
     exit $ec
 }
 
@@ -254,8 +315,10 @@ if ($UseParallel) {
         }
         $runOutput = & $Py -B $ParallelPy @pArgs
         $ExitCode = $LASTEXITCODE
-        Write-Output $runOutput
-        if ($ExitCode -ne 0) { exit $ExitCode }
+        if ($ExitCode -ne 0) {
+            Write-Output ($runOutput -join "`n")
+            exit $ExitCode
+        }
         $run = ($runOutput -join "`n") | ConvertFrom-Json
         $imgArr = @(foreach ($item in $run.items) {
             $chosen = ""
@@ -280,14 +343,32 @@ if ($UseParallel) {
             }
             if (-not $chosen) {
                 [Console]::Error.WriteLine("No exported PNG/TIF found for $($item.config)")
+                Write-Output ([ordered]@{ status = "error"; error_code = "MISSING_EXPORTED_RASTER"; config = $item.config; batch_run = $run } | ConvertTo-Json -Depth 10)
                 exit 2
             }
             $chosen
         })
-        Write-Output "=== COMPOSING JOURNAL FIGURE ($ComposeLayout, ${ComposeWidthMm}mm) ==="
+        if (-not $QuietMode) {
+            [Console]::Error.WriteLine("[plot-and-compose] Composing journal figure ($ComposeLayout, ${ComposeWidthMm}mm)...")
+        }
         $ComposePdf = [System.IO.Path]::ChangeExtension($ComposeOut, ".pdf")
-        & $Py -B $ComposePy --panels @imgArr --layout $ComposeLayout --width-mm $ComposeWidthMm --tag-style $ComposeTag --out-png $ComposeOut --out-pdf $ComposePdf
-        exit $LASTEXITCODE
+        $compOutput = & $Py -B $ComposePy --panels @imgArr --layout $ComposeLayout --width-mm $ComposeWidthMm --tag-style $ComposeTag --out-png $ComposeOut --out-pdf $ComposePdf
+        $CompExit = $LASTEXITCODE
+        try {
+            $compObj = ($compOutput -join "`n") | ConvertFrom-Json
+            $merged  = [ordered]@{
+                status    = $(if ($CompExit -eq 0) { "ok" } else { "error" })
+                workflow  = "plot-and-compose"
+                out_png   = $compObj.out_png
+                out_pdf   = $compObj.out_pdf
+                composite = $compObj
+                batch_run = $run
+            }
+            Write-Output ($merged | ConvertTo-Json -Depth 12)
+        } catch {
+            Write-Output ($compOutput -join "`n")
+        }
+        exit $CompExit
     }
     if ($SubCmd -ne "plot-and-embed" -or -not $PptxTarget) {
         & $Py -B $ParallelPy @pArgs
@@ -295,61 +376,107 @@ if ($UseParallel) {
     }
     $runOutput = & $Py -B $ParallelPy @pArgs
     $ExitCode = $LASTEXITCODE
-    Write-Output $runOutput
-    if ($ExitCode -ne 0) { exit $ExitCode }
+    if ($ExitCode -ne 0) {
+        Write-Output ($runOutput -join "`n")
+        exit $ExitCode
+    }
 
     $run = ($runOutput -join "`n") | ConvertFrom-Json
-    Write-Output "=== EMBEDDING INTO PPTX ==="
-    if ($run.manifest_path -and (Test-Path -LiteralPath $run.manifest_path -PathType Leaf)) {
-        & $Py -B $EmbedPptPy --manifest $run.manifest_path --pptx $PptxTarget --slide-mode $SlideMode --deck-title $DeckTitle --batch-size $BatchSize
-        exit $LASTEXITCODE
+    if (-not $QuietMode) {
+        [Console]::Error.WriteLine("[plot-and-embed] Embedding OPJU graphs into PPTX ($PptxTarget)...")
     }
-    $opjuArr = @(foreach ($item in $run.items) {
-        if (-not $item.result.opju -or -not (Test-Path -LiteralPath $item.result.opju -PathType Leaf)) {
-            [Console]::Error.WriteLine("No OPJU produced for $($item.config)")
-            exit 2
+    if ($run.manifest_path -and (Test-Path -LiteralPath $run.manifest_path -PathType Leaf)) {
+        $embOutput = & $Py -B $EmbedPptPy --manifest $run.manifest_path --pptx $PptxTarget --slide-mode $SlideMode --deck-title $DeckTitle --batch-size $BatchSize
+        $EmbExit = $LASTEXITCODE
+    } else {
+        $opjuArr = @(foreach ($item in $run.items) {
+            if (-not $item.result.opju -or -not (Test-Path -LiteralPath $item.result.opju -PathType Leaf)) {
+                [Console]::Error.WriteLine("No OPJU produced for $($item.config)")
+                Write-Output ([ordered]@{ status = "error"; error_code = "MISSING_EXPORTED_OPJU"; config = $item.config; batch_run = $run } | ConvertTo-Json -Depth 10)
+                exit 2
+            }
+            $item.result.opju
+        })
+        $embOutput = & $Py -B $EmbedPptPy --opju @opjuArr --pptx $PptxTarget --slide-mode $SlideMode --deck-title $DeckTitle --batch-size $BatchSize
+        $EmbExit = $LASTEXITCODE
+    }
+    try {
+        $embObj = ($embOutput -join "`n") | ConvertFrom-Json
+        $merged = [ordered]@{
+            status    = $(if ($EmbExit -eq 0) { "ok" } else { "error" })
+            workflow  = "plot-and-embed"
+            pptx      = $PptxTarget
+            embed_ppt = $embObj
+            batch_run = $run
         }
-        $item.result.opju
-    })
-    & $Py -B $EmbedPptPy --opju @opjuArr --pptx $PptxTarget --slide-mode $SlideMode --deck-title $DeckTitle --batch-size $BatchSize
-    exit $LASTEXITCODE
+        Write-Output ($merged | ConvertTo-Json -Depth 12)
+    } catch {
+        Write-Output ($embOutput -join "`n")
+    }
+    exit $EmbExit
 }
 
 $EffectiveSub = if ($SubCmd -eq "plot-and-embed") { "run-batch" } else { $SubCmd }
 
 # Pre-flight local guard for single-session validate / run / run-batch / plot-and-embed
+$LocalGuardReports = New-Object System.Collections.Generic.List[object]
 if ((-not $SkipLocalGuard) -and ($SubCmd -in @("validate", "run", "run-batch", "plot-and-embed"))) {
     foreach ($cfg in $ConfigList) {
         $gArgs = @("validate", $cfg, "--target", $TargetMode)
         if ($AutoFix) { $gArgs += "--fix" }
         $guardOut = & $Py -B $GuardPy @gArgs
-        if ($LASTEXITCODE -ne 0) {
-            Write-Output $guardOut
-            exit $LASTEXITCODE
+        $gExit = $LASTEXITCODE
+        if ($gExit -ne 0) {
+            Write-Output ($guardOut -join "`n")
+            exit 10
         }
-        if ($AutoFix) {
-            Write-Output $guardOut
-        }
+        try { $LocalGuardReports.Add((($guardOut -join "`n") | ConvertFrom-Json)) } catch {}
     }
 }
 
 $RunStartedEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-if ($SubCmd -eq "validate" -and $ConfigList.Count -gt 1) {
+if ($SubCmd -eq "validate" -and $ConfigList.Count -ge 1) {
     $ExitCode = 0
     $NonCfgFlags = @($PassArray | Where-Object { $ConfigList -notcontains $_ })
-    foreach ($cfg in $ConfigList) {
-        & $Py -B $BootstrapPy validate $cfg @NonCfgFlags
-        if ($LASTEXITCODE -ne 0) { $ExitCode = $LASTEXITCODE; break }
+    $UpValItems = New-Object System.Collections.Generic.List[object]
+    for ($vi = 0; $vi -lt $ConfigList.Count; $vi++) {
+        $cfg = $ConfigList[$vi]
+        $uOut = & $Py -B $BootstrapPy validate $cfg @NonCfgFlags
+        $uEc  = $LASTEXITCODE
+        if ($uEc -ne 0 -and $ExitCode -eq 0) { $ExitCode = $uEc }
+        $uParsed = $null; try { $uParsed = ($uOut -join "`n") | ConvertFrom-Json } catch { $uParsed = ($uOut -join "`n") }
+        $lgItem  = $(if ($vi -lt $LocalGuardReports.Count) { $LocalGuardReports[$vi]  } else { $null })
+        $UpValItems.Add([ordered]@{ config = $cfg; ok = ($uEc -eq 0); local_guard = $lgItem; upstream_validate = $uParsed })
     }
-} else {
-    & $Py -B $BootstrapPy $EffectiveSub @PassArray
-    $ExitCode = $LASTEXITCODE
+    if ($ConfigList.Count -eq 1 -and (-not $AutoFix)) {
+        $single = $UpValItems[0]
+        Write-Output ([ordered]@{ status = $(if ($ExitCode -eq 0) { "ok" } else { "error" }); config = $single.config; local_guard = $single.local_guard; upstream = $single.upstream_validate } | ConvertTo-Json -Depth 10)
+    } else {
+        Write-Output ([ordered]@{ status = $(if ($ExitCode -eq 0) { "ok" } else { "error" }); validated_count = $UpValItems.Count; items = $UpValItems } | ConvertTo-Json -Depth 10)
+    }
+    exit $ExitCode
 }
 
+$bootOut = & $Py -B $BootstrapPy $EffectiveSub @PassArray
+$ExitCode = $LASTEXITCODE
+
 if ($ExitCode -eq 0 -and (-not $NoPostAudit) -and ($SubCmd -in @("run", "run-batch", "plot-and-embed")) -and $ConfigList.Count -gt 0) {
-    Write-Output "=== LOCAL POST-EXPORT AUDIT ==="
-    & $Py -B $GuardPy post-audit @ConfigList --run-started-epoch $RunStartedEpoch
-    if ($LASTEXITCODE -ne 0) { $ExitCode = $LASTEXITCODE }
+    if (-not $QuietMode) {
+        [Console]::Error.WriteLine("[post-audit] Running local post-export audit...")
+    }
+    $paOut = & $Py -B $GuardPy post-audit @ConfigList --run-started-epoch $RunStartedEpoch
+    $paEc  = $LASTEXITCODE
+    if ($paEc -ne 0) { $ExitCode = $paEc }
+    try {
+        $bObj  = ($bootOut -join "`n") | ConvertFrom-Json -AsHashtable
+        $paObj = ($paOut -join "`n") | ConvertFrom-Json -AsHashtable
+        $bObj["local_post_audit"] = $paObj
+        Write-Output ($bObj | ConvertTo-Json -Depth 12)
+    } catch {
+        Write-Output ($bootOut -join "`n")
+    }
+} else {
+    Write-Output ($bootOut -join "`n")
 }
 
 exit $ExitCode
