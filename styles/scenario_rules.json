@@ -10,14 +10,36 @@
       "when_to_use": "1 条实验或 DFT 基准真值 + 2~5 条机器学习势/仿真模型曲线，如 NEB 势垒、RDF g(r)、DOS、学习曲线。",
       "recommended_theme": "dft_mlip_nature",
       "recommended_palette": "dft_mlip_semantic",
-      "fallback_palettes": ["nature_jewel_crisp", "okabe_ito", "paul_tol_bright"],
-      "recommended_templates": ["tpl_neb_barrier", "tpl_line_band", "tpl_md_rdf", "tpl_mlip_learning_curve", "tpl_dft_dos"],
+      "fallback_palettes": [
+        "nature_jewel_crisp",
+        "okabe_ito",
+        "paul_tol_bright"
+      ],
+      "recommended_templates": [
+        "tpl_neb_barrier",
+        "tpl_line_band",
+        "tpl_md_rdf",
+        "tpl_mlip_learning_curve",
+        "tpl_dft_dos"
+      ],
       "max_recommended_series": 5,
       "encoding_rules": {
         "truth_series": "固定纯黑 #000000 + 空心大圆圈 ○（不参与彩色竞争，视觉锚点清晰）",
         "model_series": "高饱和粗实线（期刊 1.6~2.0 pt，PPT/组合图 3.0~3.5 pt）+ 差异化实心标记",
-        "redundant_markers": ["circle_open (Truth)", "square_solid", "triangle_solid", "diamond_solid", "star_solid"],
-        "redundant_lines": ["none/solid (Truth)", "solid", "solid", "dash", "dot"]
+        "redundant_markers": [
+          "circle_open (Truth)",
+          "square_solid",
+          "triangle_solid",
+          "diamond_solid",
+          "star_solid"
+        ],
+        "redundant_lines": [
+          "none/solid (Truth)",
+          "solid",
+          "solid",
+          "dash",
+          "dot"
+        ]
       },
       "anti_patterns": [
         "不要把真值画成彩色细线，否则会和模型曲线打架",
@@ -30,13 +52,40 @@
       "when_to_use": "3~6 个无先后顺序的独立模型、材料体系或实验组横向对比（盒须+散点、哑铃差值、森林图、小提琴图）。",
       "recommended_theme": "nature_jewel_crisp",
       "recommended_palette": "nature_jewel_crisp",
-      "fallback_palettes": ["okabe_ito", "paul_tol_bright", "paul_tol_muted", "nature_npg", "science_aaas", "ggsci_jama"],
-      "recommended_templates": ["tpl_box_jitter", "tpl_dumbbell_delta", "tpl_forest_ci", "tpl_violin_dist", "tpl_energy_pathway"],
+      "fallback_palettes": [
+        "okabe_ito",
+        "paul_tol_bright",
+        "paul_tol_muted",
+        "nature_npg",
+        "science_aaas",
+        "ggsci_jama"
+      ],
+      "recommended_templates": [
+        "tpl_box_jitter",
+        "tpl_dumbbell_delta",
+        "tpl_forest_ci",
+        "tpl_violin_dist",
+        "tpl_energy_pathway"
+      ],
       "max_recommended_series": 6,
       "encoding_rules": {
         "salience": "各分类色相明度与饱和度均衡，避免某一组无故刺眼；超过 6 组时必须拆分子图或改为高亮+灰底",
-        "redundant_markers": ["circle_solid", "square_solid", "triangle_solid", "diamond_solid", "triangle_down", "star_solid"],
-        "redundant_lines": ["solid", "solid", "dash", "dot", "dash_dot", "short_dash"]
+        "redundant_markers": [
+          "circle_solid",
+          "square_solid",
+          "triangle_solid",
+          "diamond_solid",
+          "triangle_down",
+          "star_solid"
+        ],
+        "redundant_lines": [
+          "solid",
+          "solid",
+          "dash",
+          "dot",
+          "dash_dot",
+          "short_dash"
+        ]
       },
       "anti_patterns": [
         "不要用连续渐变色（如 viridis/batlow）表示无序分类，否则会误导读者以为存在大小顺序",
@@ -50,8 +99,15 @@
       "when_to_use": "强调“我们的方法/最优策略”显著优于 2~5 个基线或消融版本，如误差 CDF、收敛曲线、前后改进哑铃图。",
       "recommended_theme": "nature_hero_accent",
       "recommended_palette": "nature_mono_accent",
-      "fallback_palettes": ["ggsci_jco", "semi_iedm_vlsi_bench"],
-      "recommended_templates": ["tpl_mlip_error_cdf", "tpl_dumbbell_delta", "tpl_line_band", "tpl_mlip_learning_curve"],
+      "fallback_palettes": [
+        "ggsci_jco"
+      ],
+      "recommended_templates": [
+        "tpl_mlip_error_cdf",
+        "tpl_dumbbell_delta",
+        "tpl_line_band",
+        "tpl_mlip_learning_curve"
+      ],
       "max_recommended_series": 6,
       "encoding_rules": {
         "hero_series": "高饱和朱红 #D94E34（或钴蓝）+ 最粗实线 + 实心大符号，置于最顶层",
@@ -69,8 +125,16 @@
       "when_to_use": "曲线或色阶对应单一有序物理量（如 300→1200 K 温度、V_gs 偏压、掺杂浓度、氧空位浓度梯度）。",
       "recommended_theme": "crameri_batlow",
       "recommended_palette": "crameri_batlow",
-      "fallback_palettes": ["sweep_green_teal", "device_family_green"],
-      "recommended_templates": ["tpl_line_band", "tpl_ridge_spectra", "tpl_arrhenius_fit", "tpl_dft_defect_formation"],
+      "fallback_palettes": [
+        "sweep_green_teal",
+        "device_family_green"
+      ],
+      "recommended_templates": [
+        "tpl_line_band",
+        "tpl_ridge_spectra",
+        "tpl_arrhenius_fit",
+        "tpl_dft_defect_formation"
+      ],
       "max_recommended_series": 7,
       "encoding_rules": {
         "lightness_monotonicity": "严格按亮度由浅到深（或冷到暖）单调递进，黑白打印下仍保持清晰顺序",
@@ -87,8 +151,14 @@
       "when_to_use": "存在明确零点或中性基准的双向数据：ML−DFT 符号误差热图、ΔE 差值、相关系数 [-1, +1]、自旋上下差。",
       "recommended_theme": "nature_jewel_crisp",
       "recommended_palette": "crameri_vik",
-      "fallback_palettes": ["nature_materials_soft"],
-      "recommended_templates": ["tpl_heatmap", "tpl_dumbbell_delta", "tpl_forest_ci"],
+      "fallback_palettes": [
+        "nature_materials_soft"
+      ],
+      "recommended_templates": [
+        "tpl_heatmap",
+        "tpl_dumbbell_delta",
+        "tpl_forest_ci"
+      ],
       "max_recommended_series": 2,
       "encoding_rules": {
         "zero_center": "零点/中心值必须锚定在纯白或极浅中性色，正负两翼使用对称亮度衰减的蓝-红（Vik/RdBu）",
@@ -106,8 +176,13 @@
       "when_to_use": "同一横轴下需要同时展示两个不同量纲或量级的耦合观测量。",
       "recommended_theme": "dft_mlip_nature",
       "recommended_palette": "ted_crimson_violet",
-      "fallback_palettes": ["nelec_olive_teal", "okabe_ito"],
-      "recommended_templates": ["tpl_dual_y"],
+      "fallback_palettes": [
+        "nelec_olive_teal",
+        "okabe_ito"
+      ],
+      "recommended_templates": [
+        "tpl_dual_y"
+      ],
       "max_recommended_series": 2,
       "encoding_rules": {
         "axis_color_binding": "左 Y 轴曲线、刻度、轴标题统一用色 1（如绯红 #B22234 或深青 #008B8B），右 Y 轴统一用色 2（如靛紫 #5A21B5 或橄榄绿 #6B9E1F）",
@@ -124,8 +199,17 @@
       "when_to_use": "IEEE Transactions / IEDM / 学位论文黑白打印，或审稿要求严苛的色盲/灰度双安全图表。",
       "recommended_theme": "ieee_bw_safe",
       "recommended_palette": "ieee_bw_safe",
-      "fallback_palettes": ["okabe_ito", "crameri_batlow", "paul_tol_bright"],
-      "recommended_templates": ["tpl_line_band", "tpl_parity_scatter", "tpl_mlip_learning_curve", "tpl_arrhenius_fit"],
+      "fallback_palettes": [
+        "okabe_ito",
+        "crameri_batlow",
+        "paul_tol_bright"
+      ],
+      "recommended_templates": [
+        "tpl_line_band",
+        "tpl_parity_scatter",
+        "tpl_mlip_learning_curve",
+        "tpl_arrhenius_fit"
+      ],
       "max_recommended_series": 5,
       "encoding_rules": {
         "luminance_order": "颜色按灰度亮度阶梯排列（黑 #111111 -> 深蓝 #0072B2 -> 朱橙 #D55E00 -> 翠绿 #009E73 -> 中灰 #7F7F7F）",
@@ -142,8 +226,17 @@
       "when_to_use": "投稿 Physical Review Letters/B、JACS、Angewandte Chemie 等偏爱全衬线体 + 严谨四边框风格。",
       "recommended_theme": "aps_prl_serif",
       "recommended_palette": "aps_prl_classic",
-      "fallback_palettes": ["nature_jewel_crisp", "acs_classic", "okabe_ito"],
-      "recommended_templates": ["tpl_dft_dos", "tpl_dft_defect_formation", "tpl_neb_barrier", "tpl_arrhenius_fit"],
+      "fallback_palettes": [
+        "nature_jewel_crisp",
+        "acs_classic",
+        "okabe_ito"
+      ],
+      "recommended_templates": [
+        "tpl_dft_dos",
+        "tpl_dft_defect_formation",
+        "tpl_neb_barrier",
+        "tpl_arrhenius_fit"
+      ],
       "max_recommended_series": 5,
       "encoding_rules": {
         "typography": "全图统一 Times New Roman 衬线体，物理变量斜体、单位正体、四面纯黑封闭框 + 向内主次刻度",
@@ -160,8 +253,18 @@
       "when_to_use": "投稿 Nature Communications、npj Computational Materials 等 Nature Portfolio 期刊，追求透气开放 L 轴、常规体刻度与克制印刷色板。",
       "recommended_theme": "nature_editorial_open",
       "recommended_palette": "nature_editorial_print",
-      "fallback_palettes": ["nature_materials_soft", "okabe_ito", "paul_tol_muted"],
-      "recommended_templates": ["tpl_neb_barrier", "tpl_mlip_error_cdf", "tpl_line_band", "tpl_parity_scatter", "tpl_box_jitter"],
+      "fallback_palettes": [
+        "nature_materials_soft",
+        "okabe_ito",
+        "paul_tol_muted"
+      ],
+      "recommended_templates": [
+        "tpl_neb_barrier",
+        "tpl_mlip_error_cdf",
+        "tpl_line_band",
+        "tpl_parity_scatter",
+        "tpl_box_jitter"
+      ],
       "max_recommended_series": 5,
       "encoding_rules": {
         "axes_hierarchy": "隐藏上/右框线（Open-L），左/底轴用细炭黑 #222222 + 向外短刻度；轴标题加粗，刻度数字与无框图例保持常规体 Regular",
@@ -174,22 +277,121 @@
     }
   },
   "journal_layout_specs": {
-    "nature": {"single_mm": 89.0, "double_mm": 183.0, "tag_style": "nature", "font": "Arial", "min_pt": 5.0, "max_pt": 7.0, "panel_tag_pt": 8.0, "dpi": 300},
-    "nc": {"single_mm": 88.0, "double_mm": 180.0, "tag_style": "nature", "font": "Arial", "min_pt": 5.0, "max_pt": 7.0, "panel_tag_pt": 8.0, "dpi": 300},
-    "npj": {"single_mm": 88.0, "double_mm": 180.0, "tag_style": "nature", "font": "Arial", "min_pt": 5.0, "max_pt": 7.0, "panel_tag_pt": 8.0, "dpi": 300},
-    "science": {"single_mm": 55.0, "double_mm": 184.0, "tag_style": "science", "font": "Arial", "min_pt": 7.0, "dpi": 300},
-    "cell": {"single_mm": 85.0, "double_mm": 174.0, "tag_style": "science", "font": "Arial", "min_pt": 7.0, "dpi": 300},
-    "acs": {"single_mm": 82.55, "double_mm": 178.0, "tag_style": "paren", "font": "Arial", "min_pt": 7.0, "dpi": 600},
-    "wiley": {"single_mm": 85.0, "double_mm": 178.0, "tag_style": "nature", "font": "Arial", "min_pt": 8.0, "dpi": 600},
-    "aps": {"single_mm": 86.0, "double_mm": 178.0, "tag_style": "paren", "font": "Times New Roman", "min_pt": 7.0, "dpi": 600},
-    "ieee": {"single_mm": 88.9, "double_mm": 181.0, "tag_style": "paren", "font": "Arial", "min_pt": 7.0, "dpi": 600}
+    "nature": {
+      "single_mm": 89.0,
+      "double_mm": 183.0,
+      "tag_style": "nature",
+      "font": "Arial",
+      "min_pt": 5.0,
+      "max_pt": 7.0,
+      "panel_tag_pt": 8.0,
+      "dpi": 300
+    },
+    "nc": {
+      "single_mm": 88.0,
+      "double_mm": 180.0,
+      "tag_style": "nature",
+      "font": "Arial",
+      "min_pt": 5.0,
+      "max_pt": 7.0,
+      "panel_tag_pt": 8.0,
+      "dpi": 300
+    },
+    "npj": {
+      "single_mm": 88.0,
+      "double_mm": 180.0,
+      "tag_style": "nature",
+      "font": "Arial",
+      "min_pt": 5.0,
+      "max_pt": 7.0,
+      "panel_tag_pt": 8.0,
+      "dpi": 300
+    },
+    "science": {
+      "single_mm": 55.0,
+      "double_mm": 184.0,
+      "tag_style": "science",
+      "font": "Arial",
+      "min_pt": 7.0,
+      "dpi": 300
+    },
+    "cell": {
+      "single_mm": 85.0,
+      "double_mm": 174.0,
+      "tag_style": "science",
+      "font": "Arial",
+      "min_pt": 7.0,
+      "dpi": 300
+    },
+    "acs": {
+      "single_mm": 82.55,
+      "double_mm": 178.0,
+      "tag_style": "paren",
+      "font": "Arial",
+      "min_pt": 7.0,
+      "dpi": 600
+    },
+    "wiley": {
+      "single_mm": 85.0,
+      "double_mm": 178.0,
+      "tag_style": "nature",
+      "font": "Arial",
+      "min_pt": 8.0,
+      "dpi": 600
+    },
+    "aps": {
+      "single_mm": 86.0,
+      "double_mm": 178.0,
+      "tag_style": "paren",
+      "font": "Times New Roman",
+      "min_pt": 7.0,
+      "dpi": 600
+    },
+    "ieee": {
+      "single_mm": 88.9,
+      "double_mm": 181.0,
+      "tag_style": "paren",
+      "font": "Arial",
+      "min_pt": 7.0,
+      "dpi": 600
+    }
   },
   "entity_color_lock_defaults": {
-    "DFT": {"color": "#000000", "marker": "circle_open", "line": "none", "role": "truth"},
-    "Exp": {"color": "#000000", "marker": "circle_open", "line": "none", "role": "truth"},
-    "DPA-3": {"color": "#008B8B", "marker": "square_solid", "line": "solid", "role": "model"},
-    "MACE": {"color": "#6B9E1F", "marker": "triangle_solid", "line": "solid", "role": "model"},
-    "NEP4": {"color": "#D64045", "marker": "diamond_solid", "line": "solid", "role": "model"},
-    "Control": {"color": "#64748B", "marker": "circle_solid", "line": "dash", "role": "control"}
+    "DFT": {
+      "color": "#000000",
+      "marker": "circle_open",
+      "line": "none",
+      "role": "truth"
+    },
+    "Exp": {
+      "color": "#000000",
+      "marker": "circle_open",
+      "line": "none",
+      "role": "truth"
+    },
+    "DPA-3": {
+      "color": "#008B8B",
+      "marker": "square_solid",
+      "line": "solid",
+      "role": "model"
+    },
+    "MACE": {
+      "color": "#6B9E1F",
+      "marker": "triangle_solid",
+      "line": "solid",
+      "role": "model"
+    },
+    "NEP4": {
+      "color": "#D64045",
+      "marker": "diamond_solid",
+      "line": "solid",
+      "role": "model"
+    },
+    "Control": {
+      "color": "#64748B",
+      "marker": "circle_solid",
+      "line": "dash",
+      "role": "control"
+    }
   }
 }

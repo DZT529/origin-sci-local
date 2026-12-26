@@ -1,11 +1,21 @@
 {
   "_meta": {
-    "description": "Curated zero-grid, high-contrast publication plotting themes (pure white background, crisp black closed box, inward ticks, open-circle truth + thick solid model curves).",
+    "description": "7 curated zero-grid publication plotting themes: Nature/NC/npj Open-L Editorial, DFT/MLIP Crisp, Jewel Categorical, Hero Accent, Crameri Batlow Sequential, APS/PRL Serif, and IEEE B&W Safe.",
     "default": "dft_mlip_nature",
     "groups": {
-      "dft_mlip": ["dft_mlip_nature", "nature_editorial_open", "nature_jewel_crisp", "nature_hero_accent", "okabe_ito_cvd"],
-      "sequential_sweep": ["sweep_green_teal", "crameri_batlow"],
-      "journal_specialty": ["aps_prl_serif", "semi_iedm_vlsi_bench", "ieee_bw_safe"]
+      "nature_editorial": [
+        "nature_editorial_open",
+        "dft_mlip_nature",
+        "nature_jewel_crisp",
+        "nature_hero_accent"
+      ],
+      "sequential_sweep": [
+        "crameri_batlow"
+      ],
+      "journal_specialty": [
+        "aps_prl_serif",
+        "ieee_bw_safe"
+      ]
     }
   },
   "themes": {
@@ -38,23 +48,14 @@
       "group": "dft_mlip",
       "label": "Hero Accent Focus (Zero grid, pure-black closed box, inward ticks, bold Vermilion hero curve vs restrained slate baselines for ablation/highlight)",
       "style_preset": "style_arial_clean",
-      "palette": ["#000000", "#D94E34", "#64748B", "#94A3B8", "#1F6F9F", "#E69F00"],
-      "refined_profile": "device_crisp",
-      "soft_ink": false
-    },
-    "okabe_ito_cvd": {
-      "group": "dft_mlip",
-      "label": "Nature Methods Okabe-Ito Universal CVD-Safe (Zero grid, pure-black closed box, bold Arial, Bang Wong / Okabe-Ito colorblind-safe categorical palette)",
-      "style_preset": "style_arial_clean",
-      "palette": "okabe_ito",
-      "refined_profile": "device_crisp",
-      "soft_ink": false
-    },
-    "sweep_green_teal": {
-      "group": "sequential_sweep",
-      "label": "Green-Teal Parameter Sweep (Zero grid, pure-black closed box, inward ticks, smooth Cream-Lime -> Mint -> Teal -> Forest gradient for family sweeps)",
-      "style_preset": "style_arial_clean",
-      "palette": "sweep_green_teal",
+      "palette": [
+        "#000000",
+        "#D94E34",
+        "#64748B",
+        "#94A3B8",
+        "#1F6F9F",
+        "#E69F00"
+      ],
       "refined_profile": "device_crisp",
       "soft_ink": false
     },
@@ -73,15 +74,6 @@
       "palette": "nature_jewel_crisp",
       "refined_profile": "aps_physics_box",
       "style_architecture": "aps_prl_serif",
-      "soft_ink": false
-    },
-    "semi_iedm_vlsi_bench": {
-      "group": "journal_specialty",
-      "label": "IEEE IEDM / VLSI Device Benchmark (Zero grid, crisp pure-black closed box, inward major/minor ticks, bold Arial, Navy & Crimson highlight)",
-      "style_preset": "style_arial_clean",
-      "palette": ["#000000", "#1B3B6F", "#C82829", "#008B8B", "#D97706", "#6B7280"],
-      "refined_profile": "device_crisp",
-      "style_architecture": "semi_iedm_vlsi_bench",
       "soft_ink": false
     },
     "ieee_bw_safe": {

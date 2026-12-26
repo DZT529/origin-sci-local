@@ -69,10 +69,10 @@ pwsh -NoProfile -File $local plot-and-embed .\fig1.json .\fig2.json .\fig3.json 
 ## 精选零网格高对比出版级主题库与数据场景配色决策（`styles\themes.json` & `styles\scenario_rules.json`）
 - **全局默认主题：`dft_mlip_nature`**（未传 `--theme` 时所有模板统一套用，确保同页 PPT / 多面板风格完全一致；传入不存在的 `--theme` 返回 `UNKNOWN_THEME`）。
 - **统一视觉规范**：100% 纯白底 **零背景网格**、纯黑封闭四边框 + 向内刻度、粗体 Arial、无框图例、**黑色大空心圆 `○` 标 DFT/实验真值 + 3.0~3.5 pt（PPT/组合图）/ 1.6 pt（期刊）平滑粗实线画模型曲线**。
-- **10 套精选零网格主题（含 NC / npj 开放极简风）**：
-  - **DFT / MLIP 与无序分类核心（5 套）**：`dft_mlip_nature`（默认）、`nature_editorial_open`（NC / npj 顶刊开放 L 形细炭黑轴 `#222222` + 向外短刻度 + 常规体刻度 + 印刷低饱和色板 `nature_editorial_print`，`--journal nc|npj` 自动推荐）、`nature_jewel_crisp`（高饱和钴蓝/朱红/翠绿/琥珀）、`nature_hero_accent`（朱红主角高亮 + 灰蓝基线）、`okabe_ito_cvd`（*Nature Methods* 推荐通用色盲安全色板）。
-  - **连续/多曲线扫描（2 套）**：`sweep_green_teal`（绿-青顺滑渐变）、`crameri_batlow`（Fabio Crameri 感知均匀、色盲与黑白打印双安全）。
-  - **专项顶刊与黑白安全（3 套）**：`aps_prl_serif`（无网格全 Times New Roman 衬线体）、`semi_iedm_vlsi_bench`（IEEE IEDM/VLSI 深蓝/绯红高对比）、`ieee_bw_safe`（亮度阶梯排序 + 强制线型/符号冗余编码）。
+- **7 套精选高颜值出版级主题（已精简冗余与早期偏旧主题）**：
+  - **Nature / NC / npj 核心（4 套）**：`nature_editorial_open`（NC / npj 顶刊开放 L 形细炭黑轴 `#222222` + 常规体刻度 + 印刷低饱和色板）、`dft_mlip_nature`（默认封闭黑框 + 空心圆真值 + 深青/橄榄/珊瑚红）、`nature_jewel_crisp`（宝石色无序多类别对比）、`nature_hero_accent`（朱红主角高亮 + 冷灰蓝基线）。
+  - **连续参数扫描（1 套）**：`crameri_batlow`（Fabio Crameri 感知均匀、色盲与黑白打印双安全）。
+  - **专项顶刊与黑白安全（2 套）**：`aps_prl_serif`（无网格全 Times New Roman 衬线体）、`ieee_bw_safe`（亮度阶梯排序 + 强制线型/符号冗余编码）。
 - **不同数据场景 → 主题与配色速查决策表**（吸收 *Nature Methods* Okabe-Ito、Fabio Crameri *Scientific Colour Maps*、`SciencePlots` Paul Tol、`ggsci` 与 `scientific-ppt-illustration` 语义色板纪律）：
   | 数据场景 | 推荐主题 (`--theme`) | 推荐色板 (`--palette`) | 推荐图型与编码铁律 | 避坑红线 |
   | :--- | :--- | :--- | :--- | :--- |

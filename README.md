@@ -15,7 +15,7 @@ Decoupled local scientific plotting & publication-figure extension on top of `or
 - **Data-Scenario Style & Palette Advisor (`recommend-style` / `audit-palette`)**:
   - 9 built-in data scenarios (`truth_vs_models`, `categorical_benchmark`, `hero_vs_baselines`, `sequential_sweep`, `diverging_signed`, `dual_y_coupled`, `grayscale_print`, `physics_serif`, `nc_npj_editorial`) synthesized from *Nature Methods* (Okabe-Ito), Fabio Crameri *Scientific Colour Maps*, `SciencePlots` (Paul Tol), `ggsci`, and semantic entity-locking rules.
   - Pure-Python quantitative palette screener checking WCAG 2.1 contrast vs white, OKLab grayscale lightness delta, and Machado (2009) protanopia/deuteranopia separation.
-- **10 Curated Zero-Grid Publication Themes (`styles/themes.json`)**:
+- **7 Curated Zero-Grid Publication Themes (`styles/themes.json`)**:
   - Pure-white canvas, zero background gridlines, 4-sided pure-black closed box, inward ticks, bold Arial/Times typography, frameless legends, and `#000000` open-circle truth + thick solid model curves.
 - **9 Nature / Science Multi-Panel Composite Layouts (`postprocess/compose_journal_figure.py`)**:
   - `1x2`, `1x3`, `2x2`, `2x3`, `3x2`, `hero_left_1x2`, `hero_top_1x2`, `hero_top_1x3`, `mosaic_2plus3` at 183 mm / 89 mm 300 DPI (PNG + physical-size PDF) with automatic black-frame top/bottom axis alignment and `--tag-style nature|science|paren`.
