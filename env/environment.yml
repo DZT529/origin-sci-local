@@ -1,0 +1,22 @@
+name: hfo2-plot
+channels:
+  - defaults
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy<2
+  - pandas
+  - scipy
+  - matplotlib=3.11.2
+  - pip
+  - pip:
+      - originpro>=1.1.15
+      - OriginExt>=1.2.6
+      - pywin32
+      - psutil
+      - pillow
+      - openpyxl
+      - python-pptx
+      - pymupdf
+      - olefile
+      - pytest

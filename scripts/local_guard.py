@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -24,6 +25,30 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 LOCAL_ROOT = Path(__file__).resolve().parent.parent
 RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
+LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
+SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
+
+
+def load_local_env_config() -> Dict[str, Any]:
+    if LOCAL_CONFIG_PATH.is_file():
+        try:
+            return json.loads(LOCAL_CONFIG_PATH.read_text(encoding="utf-8-sig"))
+        except Exception:
+            return {}
+    return {}
+
+
+def resolve_python_exe() -> str:
+    env_py = os.environ.get("SCIORIGIN_PYTHON", "").strip()
+    if env_py and Path(env_py).is_file():
+        return env_py
+    cfg_py = str(load_local_env_config().get("python_exe") or "").strip()
+    if cfg_py and Path(cfg_py).is_file():
+        return cfg_py
+    default_py = r"D:\conda-envs\hfo2-plot\python.exe"
+    if Path(default_py).is_file():
+        return default_py
+    return sys.executable or "python"
 
 UPSTREAM_WIDTH_MM: Dict[str, float] = {
     "nature_single_89mm": 89.0,
@@ -37,10 +62,11 @@ UPSTREAM_WIDTH_MM: Dict[str, float] = {
 }
 
 SKIP_STRING_KEYS = {
-    "output_dir", "input_file", "file", "style_preset", "style_architecture",
-    "theme", "palette", "journal_spec",
+    "$schema", "output_dir", "input_file", "data", "data_path", "data_file", "csv_path",
+    "file", "style_preset", "style_architecture", "color_lock", "color_lock_file", "color_lock_applied",
+    "theme", "palette", "journal_spec", "canvas_aspect",
     "mode", "panel_id", "table_key", "formats", "crop", "compression",
-    "color", "marker_style", "line_style", "legend_style", "mark",
+    "color", "marker_style", "line_style", "legend_style", "mark", "axis",
 }
 
 
@@ -308,6 +334,32 @@ def validate_config(
                 "message": f"{p_id} CDF values [{min(ys_all):.1f}, {max(ys_all):.1f}] exceed [0, 100]%.",
             })
 
+    # Validate highlight_bands and callouts structure before Origin COM starts
+    all_bands = list(cfg.get("highlight_bands") or [])
+    all_callouts = list(cfg.get("callouts") or [])
+    for panel in panels:
+        if isinstance(panel, dict):
+            all_bands.extend(panel.get("highlight_bands") or [])
+            all_callouts.extend(panel.get("callouts") or [])
+    for bi, hb in enumerate(all_bands):
+        if not isinstance(hb, dict):
+            blocking.append({"code": "LOCAL_INVALID_HIGHLIGHT_BAND", "message": f"highlight_bands[{bi}] must be an object."})
+            continue
+        has_x = ("x_min" in hb and "x_max" in hb) or ("x0" in hb and "x1" in hb)
+        has_y = ("y_min" in hb and "y_max" in hb) or ("y0" in hb and "y1" in hb)
+        has_rng = isinstance(hb.get("range"), (list, tuple)) and len(hb.get("range")) == 2
+        if not (has_x or has_y or has_rng):
+            blocking.append({
+                "code": "LOCAL_INVALID_HIGHLIGHT_BAND",
+                "message": f"highlight_bands[{bi}] requires x_min/x_max, x0/x1, y_min/y_max, or range:[min, max].",
+            })
+    for ci, co in enumerate(all_callouts):
+        if not isinstance(co, dict) or not str(co.get("text") or "").strip() or "x" not in co or "y" not in co:
+            blocking.append({
+                "code": "LOCAL_INVALID_CALLOUT",
+                "message": f"callouts[{ci}] requires non-empty 'text' and numeric 'x', 'y' coordinates.",
+            })
+
     return {
         "status": "ok" if not blocking else "error",
         "config": str(config_path),
@@ -317,6 +369,79 @@ def validate_config(
         "blocking_errors": blocking,
         "warnings": warnings,
     }
+
+
+def adapt_config_for_target(
+    cfg: Dict[str, Any],
+    target: str,
+    source_config_path: Optional[Path] = None,
+) -> Tuple[Dict[str, Any], bool]:
+    """Compile an in-memory target-adapted config when a journal JSON is run with --target ppt (or vice versa), without mutating the source JSON."""
+    if target not in ("journal", "ppt") or not isinstance(cfg, dict):
+        return cfg, False
+    cur_spec = str(cfg.get("journal_spec") or "").strip()
+    is_currently_ppt = (cur_spec == "presentation_4_3")
+    if (target == "ppt" and is_currently_ppt) or (target == "journal" and not is_currently_ppt and bool(cur_spec)):
+        return cfg, False
+
+    if str(LOCAL_ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
+    import chart_templates  # type: ignore
+
+    adapted = copy.deepcopy(cfg)
+    theme_meta = chart_templates.resolve_theme_meta(theme_name=str(adapted.get("theme") or "").strip() or None)
+    prof_name = str(theme_meta.get("refined_profile") or "device_crisp")
+    adapted["style_overrides"] = chart_templates._refined_profile_overrides(prof_name, target)
+
+    if target == "ppt":
+        adapted["journal_spec"] = "presentation_4_3"
+        exp = adapted.setdefault("export", {})
+        if isinstance(exp, dict):
+            fmts = [str(f).lower() for f in (exp.get("formats") or ["png"])]
+            if "png" not in fmts:
+                fmts.insert(0, "png")
+            exp["formats"] = fmts
+            exp["dpi"] = 300
+            exp["build_opju"] = True
+    else:
+        is_multi = int(adapted.get("ncols") or 1) > 1 or int(adapted.get("nrows") or 1) > 1
+        adapted["journal_spec"] = "nature_double_183mm" if is_multi else "nature_single_89mm"
+        exp = adapted.setdefault("export", {})
+        if isinstance(exp, dict):
+            exp["formats"] = ["pdf", "tif", "png"]
+            exp["dpi"] = 600
+            exp["crop"] = "page"
+            exp["build_opju"] = True
+
+    adapted = chart_templates._enforce_visual_weight_floor(adapted, target)
+
+    if source_config_path is not None:
+        base_dir = source_config_path.resolve().parent
+        raw_out = str(adapted.get("output_dir") or f"./out_{source_config_path.stem}")
+        out_p = Path(raw_out)
+        if not out_p.is_absolute():
+            out_p = (base_dir / out_p).resolve()
+        suffix = f"_{target}"
+        if not out_p.name.endswith(suffix):
+            out_p = out_p.with_name(f"{out_p.name}{suffix}")
+        adapted["output_dir"] = str(out_p)
+
+        def _absolutize_paths(node: Any) -> None:
+            if isinstance(node, dict):
+                for k, v in list(node.items()):
+                    if k in ("data", "data_path", "data_file", "input_file", "csv_path", "file", "color_lock_file") and isinstance(v, str) and v.strip():
+                        cand = Path(v.strip())
+                        if not cand.is_absolute() and (base_dir / cand).exists():
+                            node[k] = str((base_dir / cand).resolve())
+                    else:
+                        _absolutize_paths(v)
+            elif isinstance(node, list):
+                for item in node:
+                    _absolutize_paths(item)
+
+        _absolutize_paths(adapted)
+
+    return adapted, True
 
 
 def init_preset(
@@ -495,6 +620,7 @@ def init_preset(
         ])
 
     cfg: Dict[str, Any] = {
+        "$schema": SCHEMA_PATH_POSIX,
         "mode": "chart_grammar",
         "title": title or f"Figure_{default_title}",
         "output_dir": f"./out_{preset_name}",
@@ -822,19 +948,26 @@ class OriginStartError(RuntimeError):
 
 
 @contextmanager
-def origin_automation_slot():
+def origin_automation_slot(wait_ms: Optional[int] = None):
     import win32event
     from pywintypes import error as Win32Error
 
-    # A Windows mutex spans both skill copies and all per-worker TEMP directories.
+    if wait_ms is None:
+        env_wait = os.environ.get("SCIORIGIN_LOCK_WAIT_MS", "").strip()
+        if env_wait.isdigit():
+            wait_ms = int(env_wait)
+        else:
+            wait_ms = int(load_local_env_config().get("com_lock_wait_ms", 20000))
+
+    # A Windows mutex spans both skill copies, CLI parallel_runner, and MCP persistent worker.
     try:
         mutex = win32event.CreateMutex(None, False, r"Global\SciOriginLocalAutomation")
     except Win32Error as exc:
         raise OriginStartError("ORIGIN_GATE_UNAVAILABLE", f"Cannot open the shared Origin automation lock: {exc}") from exc
     try:
-        wait = win32event.WaitForSingleObject(mutex, 0)
+        wait = win32event.WaitForSingleObject(mutex, max(0, int(wait_ms)))
         if wait == win32event.WAIT_TIMEOUT:
-            raise OriginStartError("ORIGIN_AUTOMATION_BUSY", "Another OriginSci Local worker holds the automation slot.",
+            raise OriginStartError("ORIGIN_AUTOMATION_BUSY", f"Another OriginSci Local worker held the automation slot beyond {wait_ms}ms.",
                                    **list_origin_processes())
         if wait not in (win32event.WAIT_OBJECT_0, win32event.WAIT_ABANDONED):
             raise OriginStartError("ORIGIN_GATE_UNAVAILABLE", f"Cannot acquire the shared Origin automation lock ({wait}).")
@@ -1103,7 +1236,7 @@ def preflight_check() -> Dict[str, Any]:
         "status": "ok" if ok else "error",
         "error_code": None if ok else "PREFLIGHT_MISSING_DEPS",
         "python_exe": sys.executable,
-        "recommended_python": r"D:\conda-envs\hfo2-plot\python.exe",
+        "recommended_python": resolve_python_exe(),
         "missing": missing,
         "processes": procs,
     }
@@ -1181,12 +1314,30 @@ foreach ($root in @('D:\', 'C:\Program Files\OriginLab', 'C:\Program Files (x86)
         return []
 
 
+def _check_directory_junction(link_dir: Path, expected_target: Path) -> Tuple[bool, bool]:
+    if not link_dir.exists():
+        return False, False
+    try:
+        attrs = os.lstat(str(link_dir)).st_file_attributes
+        is_reparse = bool(attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        resolved_same = (Path(os.path.realpath(str(link_dir))).resolve() == expected_target.resolve())
+        return is_reparse, (is_reparse and resolved_same)
+    except Exception:
+        return False, False
+
+
 def health_check() -> Dict[str, Any]:
     procs = list_origin_processes()
     insts = discover_installed_origins()
-    magpie_dir = Path(r"C:\Users\PC\.config\magpie\library\skills\origin-sci-local")
-    claude_dir = Path(r"C:\Users\PC\.claude\skills\origin-sci-local")
+    magpie_dir = LOCAL_ROOT.resolve()
+    claude_dir = Path(os.path.expanduser("~")) / ".claude" / "skills" / "origin-sci-local"
+    is_junction, junction_ok = _check_directory_junction(claude_dir, magpie_dir)
     notes: List[str] = []
+    if claude_dir.exists() and not junction_ok:
+        notes.append(
+            f"{claude_dir} is a separate directory copy rather than a Junction to {magpie_dir}. "
+            "Run `invoke_local.ps1 sync-junction` to unify them and prevent file drift."
+        )
     if len(insts) > 1:
         active_list = [i["exe"] for i in insts if i.get("is_active_com")]
         notes.append(
@@ -1202,10 +1353,13 @@ def health_check() -> Dict[str, Any]:
         notes.append(f"Detected {len(procs['embedding_pids'])} active/lingering -Embedding COM Origin process(es).")
     return {
         "status": "ok",
+        "python_exe": resolve_python_exe(),
         "installed_origins": insts,
         "origin_processes": procs,
         "magpie_local_exists": magpie_dir.is_dir(),
         "claude_local_exists": claude_dir.is_dir(),
+        "claude_is_junction": is_junction,
+        "claude_junction_target_ok": junction_ok,
         "notes": notes,
     }
 

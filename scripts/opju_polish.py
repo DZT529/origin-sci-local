@@ -28,6 +28,13 @@ except Exception:
         return str(text or "")
 
 
+def _sanitize_lt_str(text: str) -> str:
+    """Sanitize dynamic text for LabTalk string literals while preserving Origin Rich Text escapes (\b, \i, \g, \+, \-)."""
+    s = str(text or "").replace("\x00", "")
+    s = s.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+    return s.replace('"', "'").strip()
+
+
 def _norm_key(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
 
@@ -957,36 +964,78 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                     for bi, hb in enumerate(h_bands, start=1):
                         if not isinstance(hb, dict):
                             continue
-                        if "x_min" not in hb or "x_max" not in hb:
-                            continue
+                        axis_kind = str(hb.get("axis") or "").strip().lower()
+                        rng = hb.get("range") if isinstance(hb.get("range"), (list, tuple)) and len(hb.get("range")) == 2 else None
+                        is_y_band = False
+                        b_lo: Optional[float] = None
+                        b_hi: Optional[float] = None
                         try:
-                            x1 = float(hb["x_min"])
-                            x2 = float(hb["x_max"])
+                            if "x_min" in hb and "x_max" in hb:
+                                b_lo, b_hi = float(hb["x_min"]), float(hb["x_max"])
+                            elif "x0" in hb and "x1" in hb:
+                                b_lo, b_hi = float(hb["x0"]), float(hb["x1"])
+                            elif "y_min" in hb and "y_max" in hb:
+                                b_lo, b_hi = float(hb["y_min"]), float(hb["y_max"])
+                                is_y_band = True
+                            elif "y0" in hb and "y1" in hb:
+                                b_lo, b_hi = float(hb["y0"]), float(hb["y1"])
+                                is_y_band = True
+                            elif rng is not None:
+                                b_lo, b_hi = float(rng[0]), float(rng[1])
+                                is_y_band = (axis_kind == "y")
+                        except Exception:
+                            continue
+                        if b_lo is None or b_hi is None:
+                            continue
+                        v1, v2 = (b_lo, b_hi) if b_lo <= b_hi else (b_hi, b_lo)
+                        try:
                             r, g, b = _hex_to_rgb_ann(str(hb.get("color") or "#DBEAFE"), (219, 234, 254))
-                            transp = int(hb.get("transparency", 72))
+                            if "transparency" in hb:
+                                transp = max(0, min(100, int(hb["transparency"])))
+                            elif "alpha" in hb:
+                                transp = max(0, min(100, int(round((1.0 - float(hb["alpha"])) * 100.0))))
+                            else:
+                                transp = 72
                             obj_n = f"HBand{bi}"
+                            if is_y_band:
+                                draw_cmd = (
+                                    f'double _xlo = layer.x.from; double _xhi = layer.x.to; '
+                                    f'draw -n {obj_n} -r _xlo {v1} _xhi {v2}; '
+                                )
+                            else:
+                                draw_cmd = (
+                                    f'double _ylo = layer.y.from; double _yhi = layer.y.to; '
+                                    f'draw -n {obj_n} -r {v1} _ylo {v2} _yhi; '
+                                )
                             gl_ann.lt_exec(
-                                f'double _ylo = layer.y.from; double _yhi = layer.y.to; '
-                                f'draw -n {obj_n} -r {x1} _ylo {x2} _yhi; '
-                                f'{obj_n}.attach = 2; '
-                                f'{obj_n}.border = 0; '
-                                f'{obj_n}.color = color({r},{g},{b}); '
-                                f'{obj_n}.transparency = {transp}; '
-                                f'{obj_n}.back = 1;'
+                                draw_cmd
+                                + f'{obj_n}.attach = 2; '
+                                + f'{obj_n}.border = 0; '
+                                + f'{obj_n}.color = color({r},{g},{b}); '
+                                + f'{obj_n}.transparency = {transp}; '
+                                + f'{obj_n}.back = 1;'
                             )
-                            lbl = str(hb.get("label") or "").strip()
-                            if lbl:
-                                lbl_esc = lbl.replace('"', "'")
+                            lbl_esc = _sanitize_lt_str(hb.get("label") or "")
+                            if lbl_esc:
                                 yfrac = float(hb.get("label_y_frac", 0.93))
                                 fsz = float(hb.get("fsize", 14.0 if is_ppt_ann else 6.5))
                                 ln_obj = f"HBandLbl{bi}"
+                                if is_y_band:
+                                    pos_cmd = (
+                                        f'double _xm = layer.x.from + (layer.x.to - layer.x.from) * {yfrac}; '
+                                        f'double _yl = ({v1} + {v2}) / 2.0; '
+                                    )
+                                else:
+                                    pos_cmd = (
+                                        f'double _xm = ({v1} + {v2}) / 2.0; '
+                                        f'double _yl = layer.y.from + (layer.y.to - layer.y.from) * {yfrac}; '
+                                    )
                                 gl_ann.lt_exec(
-                                    f'double _xm = ({x1} + {x2}) / 2.0; '
-                                    f'double _yl = layer.y.from + (layer.y.to - layer.y.from) * {yfrac}; '
-                                    f'label -s -n {ln_obj} "{lbl_esc}"; '
-                                    f'{ln_obj}.attach = 2; {ln_obj}.x = _xm; {ln_obj}.y = _yl; '
-                                    f'{ln_obj}.font = font("Arial"); {ln_obj}.fsize = {fsz}; '
-                                    f'{ln_obj}.color = color(55,65,81); {ln_obj}.background = 0; {ln_obj}.frame = 0;'
+                                    pos_cmd
+                                    + f'label -s -n {ln_obj} "{lbl_esc}"; '
+                                    + f'{ln_obj}.attach = 2; {ln_obj}.x = _xm; {ln_obj}.y = _yl; '
+                                    + f'{ln_obj}.font = font("Arial"); {ln_obj}.fsize = {fsz}; '
+                                    + f'{ln_obj}.color = color(55,65,81); {ln_obj}.background = 0; {ln_obj}.frame = 0;'
                                 )
                             bands_applied += 1
                             legend_polished = True
@@ -996,16 +1045,15 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                     for ci, co in enumerate(c_outs, start=1):
                         if not isinstance(co, dict):
                             continue
-                        txt_c = str(co.get("text") or "").strip()
-                        if not txt_c or "x" not in co or "y" not in co:
+                        txt_esc = _sanitize_lt_str(co.get("text") or "")
+                        if not txt_esc or "x" not in co or "y" not in co:
                             continue
                         try:
                             cx = float(co["x"])
                             cy = float(co["y"])
                             r, g, b = _hex_to_rgb_ann(str(co.get("color") or "#1F2937"), (31, 41, 55))
-                            fsz = float(co.get("fsize", 15.0 if is_ppt_ann else 6.5))
+                            fsz = float(co.get("fsize", co.get("font_size", 15.0 if is_ppt_ann else 6.5)))
                             use_box = bool(co.get("box", True))
-                            txt_esc = txt_c.replace('"', "'")
                             co_obj = f"Callout{ci}"
                             bg_cmd = f'{co_obj}.background = 1; {co_obj}.frame = 1;' if use_box else f'{co_obj}.background = 0; {co_obj}.frame = 0;'
                             gl_ann.lt_exec(
@@ -1069,6 +1117,9 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                             if "_panel_" not in f.stem:
                                 candidates.append(f)
                     for raster_p in candidates:
+                        if raster_p.stem.endswith(".tmp"):
+                            continue
+                        tmp_raster = raster_p.with_name(f"{raster_p.stem}.tmp{raster_p.suffix}")
                         try:
                             ext_l = raster_p.suffix.lower()
                             fmt = "png" if ext_l == ".png" else "tif"
@@ -1085,23 +1136,36 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 pass
                             is_wide_canvas = str(meta.get("canvas_aspect") or "standard").strip().lower() == "wide_2x1"
                             export_w = int(round(orig_w * 2.15)) if is_wide_canvas else int(orig_w)
-                            gp_primary.save_fig(str(raster_p), type=fmt, width=export_w)
-                            # Preserve original DPI, exact page width px, and LZW compression for journal TIFFs
+                            gp_primary.save_fig(str(tmp_raster), type=fmt, width=export_w)
+                            if not tmp_raster.is_file() or tmp_raster.stat().st_size <= 256:
+                                tmp_raster.unlink(missing_ok=True)
+                                continue
+                            # Preserve original DPI, exact page width px, and LZW compression before atomic replace
                             try:
                                 from PIL import Image  # type: ignore
-                                with Image.open(raster_p) as nim:
+                                with Image.open(tmp_raster) as nim:
                                     im = nim.convert("RGB")
+                                if im.size[0] < 16 or im.size[1] < 16:
+                                    tmp_raster.unlink(missing_ok=True)
+                                    continue
                                 if (not is_wide_canvas) and orig_w > 0 and orig_h > 0 and abs(im.size[0] - orig_w) > 2:
                                     im = im.resize((orig_w, orig_h), Image.Resampling.LANCZOS)
                                 if fmt == "tif":
-                                    im.save(raster_p, compression="tiff_lzw", dpi=orig_dpi)
+                                    im.save(tmp_raster, compression="tiff_lzw", dpi=orig_dpi)
                                 else:
-                                    im.save(raster_p, dpi=orig_dpi)
+                                    im.save(tmp_raster, dpi=orig_dpi)
                             except Exception:
                                 pass
-                            reexported_files.append(str(raster_p))
+                            if tmp_raster.is_file() and tmp_raster.stat().st_size > 256:
+                                os.replace(str(tmp_raster), str(raster_p))
+                                reexported_files.append(str(raster_p))
                         except Exception:
                             pass
+                        finally:
+                            try:
+                                tmp_raster.unlink(missing_ok=True)
+                            except Exception:
+                                pass
                     prev_dir = target_dir / "_qa_previews"
                     if reexported_files and prev_dir.is_dir():
                         try:

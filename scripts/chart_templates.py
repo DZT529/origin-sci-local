@@ -73,7 +73,7 @@ REFINED_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
             "plots": {"curve_lw_pt": 3.4, "marker_size_pt": 10.5},
         },
         "journal": {
-            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 7.5, "tick_label_pt": 6.5, "legend_pt": 6.5, "callout_pt": 6.5},
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.0, "tick_label_pt": 7.0, "legend_pt": 7.0, "callout_pt": 6.5},
             "axes": {"frame": "open_l", "box_lw_pt": 0.9, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
             "legend": {"box": False},
             "plots": {"curve_lw_pt": 1.6, "marker_size_pt": 5.5},
@@ -2183,8 +2183,18 @@ def _enforce_visual_weight_floor(cfg: Dict[str, Any], target: str) -> Dict[str, 
     return cfg
 
 
+SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
+
+
 def build_template_config(*args: Any, **kwargs: Any) -> Dict[str, Any]:
     cfg = _build_template_config_raw(*args, **kwargs)
     target = str(kwargs.get("target") or (args[1] if len(args) > 1 else "journal"))
-    return _enforce_visual_weight_floor(cfg, target)
+    cfg = _enforce_visual_weight_floor(cfg, target)
+    if isinstance(cfg, dict):
+        req_theme = str(kwargs.get("theme_name") or "").strip()
+        if req_theme and "theme" not in cfg:
+            cfg["theme"] = req_theme
+        if "$schema" not in cfg:
+            cfg = {"$schema": SCHEMA_PATH_POSIX, **cfg}
+    return cfg
 

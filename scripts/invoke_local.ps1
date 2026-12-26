@@ -5,22 +5,33 @@
 # - Uses one shared Origin automation slot, with per-task timeouts and owned PID reaping
 # - Automatically runs post-export .opju + PDF audit after run/run-batch/run-parallel
 # - Supports one-shot `plot-and-embed` (validate -> run/run-parallel -> post-audit -> embed-ppt)
+Set-StrictMode -Version Latest
 $RawArgs = @($args | ForEach-Object { [string]$_ })
 $ErrorActionPreference = "Stop"
+[Console]::InputEncoding  = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 $env:PYTHONDONTWRITEBYTECODE = "1"
 
-$DefaultPy = "D:\conda-envs\hfo2-plot\python.exe"
+$LocalScriptsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$LocalRoot       = Split-Path -Parent $LocalScriptsDir
+$LocalCfgFile    = Join-Path $LocalRoot "env\local_config.json"
+$ConfiguredPy    = ""
+if (Test-Path -LiteralPath $LocalCfgFile) {
+    try {
+        $cfgObj = Get-Content -LiteralPath $LocalCfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($cfgObj.python_exe) { $ConfiguredPy = [string]$cfgObj.python_exe }
+    } catch {}
+}
+
+$DefaultPy = if ($ConfiguredPy -and (Test-Path -LiteralPath $ConfiguredPy)) { $ConfiguredPy } else { "D:\conda-envs\hfo2-plot\python.exe" }
 if (Test-Path -LiteralPath $DefaultPy) {
     if (-not $env:SCIORIGIN_PYTHON -or -not (Test-Path -LiteralPath $env:SCIORIGIN_PYTHON)) {
         $env:SCIORIGIN_PYTHON = $DefaultPy
     }
 }
-$Py = if ($env:SCIORIGIN_PYTHON) { $env:SCIORIGIN_PYTHON } else { "python" }
-
-$LocalScriptsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LocalRoot       = Split-Path -Parent $LocalScriptsDir
+$Py = if ($env:SCIORIGIN_PYTHON -and (Test-Path -LiteralPath $env:SCIORIGIN_PYTHON)) { $env:SCIORIGIN_PYTHON } else { "python" }
 $SkillsRoot      = Split-Path -Parent $LocalRoot
 $UpstreamPs1     = Join-Path $SkillsRoot "origin-sci-pipeline\scripts\invoke_sciorigin.ps1"
 if (-not (Test-Path -LiteralPath $UpstreamPs1)) {
@@ -35,7 +46,7 @@ $AdapterPy  = Join-Path $LocalScriptsDir "data_adapter.py"
 $SelfTestPy = Join-Path $LocalScriptsDir "self_test.py"
 
 if ($RawArgs.Count -eq 0) {
-    Write-Output "Usage: invoke_local.ps1 <doctor|switch-origin|recommend-style|audit-palette|ingest-data|self-test|init-preset|inspect|validate|run|run-batch|run-parallel|plot-and-embed|plot-and-compose|audit-pdf|embed-ppt> [args...]"
+    Write-Output "Usage: invoke_local.ps1 <doctor|sync-junction|init-workspace|switch-origin|recommend-style|audit-palette|ingest-data|self-test|init-preset|inspect|validate|run|run-batch|run-parallel|plot-and-embed|plot-and-compose|audit-pdf|embed-ppt> [args...]"
     exit 0
 }
 
@@ -95,6 +106,16 @@ for ($i = 0; $i -lt $Rest.Count; $i++) {
 }
 
 $PassArray = @($PassThrough.ToArray())
+
+if ($SubCmd -eq "sync-junction") {
+    & pwsh -NoProfile -File (Join-Path $LocalScriptsDir "sync_junction.ps1") @PassArray
+    exit $LASTEXITCODE
+}
+
+if ($SubCmd -eq "init-workspace") {
+    & pwsh -NoProfile -File (Join-Path $LocalScriptsDir "init_workspace.ps1") @PassArray
+    exit $LASTEXITCODE
+}
 
 if ($SubCmd -eq "recommend-style") {
     & $Py -B $GuardPy recommend-style @PassArray
@@ -161,7 +182,7 @@ if ($SubCmd -eq "switch-origin") {
 if ($SubCmd -eq "doctor" -and $PassThrough -notcontains "--live") {
     & pwsh -NoProfile -File $UpstreamPs1 doctor @PassArray
     $ec = $LASTEXITCODE
-    Write-Output "=== LOCAL HEALTH ==="
+    Write-Output "=== LOCAL HEALTH & JUNCTION CHECK ==="
     & $Py -B $GuardPy health
     exit $ec
 }

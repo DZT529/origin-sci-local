@@ -1,0 +1,7 @@
+{
+  "python_exe": "D:\\conda-envs\\hfo2-plot\\python.exe",
+  "com_lock_wait_ms": 20000,
+  "default_timeout_s": 120,
+  "recycle_every": 4,
+  "max_retries": 1
+}

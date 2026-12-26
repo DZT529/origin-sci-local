@@ -45,7 +45,11 @@ def run_quick_checks() -> dict:
     themes_data = json.loads((LOCAL_ROOT / "styles" / "themes.json").read_text(encoding="utf-8-sig"))
     themes = themes_data["themes"]
     sr_data = json.loads((LOCAL_ROOT / "styles" / "scenario_rules.json").read_text(encoding="utf-8-sig"))
-    for jf in sorted((LOCAL_ROOT / "styles").glob("*.json")) + sorted((LOCAL_ROOT / "presets").glob("*.json")):
+    for jf in (
+        sorted((LOCAL_ROOT / "styles").glob("*.json"))
+        + sorted((LOCAL_ROOT / "presets").glob("*.json"))
+        + sorted((LOCAL_ROOT / "schemas").glob("*.json"))
+    ):
         json.loads(jf.read_text(encoding="utf-8-sig"))
     for sc_k in sr_data["scenarios"]:
         rec = style_advisor.recommend_style(scenario=sc_k)
@@ -82,7 +86,13 @@ def run_quick_checks() -> dict:
         ser_map = {s["name"]: s["color"].upper() for s in cfg["panels"][0]["layers"][0]["series"]}
         assert ser_map["DFT"] == "#000000", f"DFT color drifted: {ser_map}"
         assert ser_map["NEP4"] == "#D64045", f"NEP4 color drifted when MACE omitted: {ser_map}"
-        report["checks"]["color_lock"] = {"ok": True, "series_colors": ser_map}
+        j_cfg_p = tmp_dir / "journal_ed.json"
+        j_cfg_p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        val_j = local_guard.validate_config(j_cfg_p, target="journal")
+        assert val_j["status"] == "ok", f"nature_editorial_open journal validation failed: {val_j}"
+        ppt_adapted, changed = local_guard.adapt_config_for_target(cfg, "ppt", source_config_path=j_cfg_p)
+        assert changed is True and ppt_adapted["journal_spec"] == "presentation_4_3"
+        report["checks"]["color_lock"] = {"ok": True, "series_colors": ser_map, "journal_and_ppt_overlay_valid": True}
 
         # 4. Data adapter tests: VASP neb.dat & LAMMPS log.lammps
         neb_p = tmp_dir / "neb.dat"
@@ -172,6 +182,10 @@ def run_live_check() -> dict:
         assert res["status"] == "ok", f"Live batch failed: {res}"
         assert len(pngs) == 2, f"Expected 2 PNGs, got {pngs}"
         assert res["process_leak_audit"]["ok"], f"Process leak detected: {res['process_leak_audit']}"
+        for item in res["items"]:
+            ann = (item.get("polish_summary") or {}).get("annotations_applied") or {}
+            assert ann.get("highlight_bands", 0) >= 1, f"highlight_bands silently skipped in live run: {item}"
+            assert ann.get("callouts", 0) >= 1, f"callouts silently skipped in live run: {item}"
 
         comp_out = tmp_dir / "composite_1x2.png"
         comp_pdf = tmp_dir / "composite_1x2.pdf"

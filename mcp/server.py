@@ -33,10 +33,10 @@ INVOKE_LOCAL_PS1 = SCRIPTS_DIR / "invoke_local.ps1"
 GUARD_PY = SCRIPTS_DIR / "local_guard.py"
 BOOTSTRAP_PY = SCRIPTS_DIR / "worker_bootstrap.py"
 EMBED_PPT_PY = LOCAL_ROOT / "postprocess" / "embed_ppt.py"
-DEFAULT_PY = os.environ.get("SCIORIGIN_PYTHON", r"D:\conda-envs\hfo2-plot\python.exe")
-
 sys.path.insert(0, str(SCRIPTS_DIR))
 import local_guard  # noqa: E402
+
+DEFAULT_PY = local_guard.resolve_python_exe()
 
 
 class PersistentOriginWorker:
@@ -84,17 +84,17 @@ class PersistentOriginWorker:
             env=env,
         )
 
+    def _owned_claim(self) -> Optional[Dict[str, Any]]:
+        if self._pid_file is None:
+            return None
+        return local_guard.read_pid_claim(self._pid_file)
+
     def _owned_pids(self) -> set[int]:
-        if self._pid_file is None or not self._pid_file.is_file():
-            return set()
-        try:
-            pid_txt = self._pid_file.read_text(encoding="utf-8").strip()
-            return {int(pid_txt)} if pid_txt.isdigit() else set()
-        except Exception:
-            return set()
+        claim = self._owned_claim()
+        return {int(claim["pid"])} if (claim and claim.get("pid")) else set()
 
     def _kill_and_clean(self) -> None:
-        owned_pids = self._owned_pids()
+        claim = self._owned_claim()
         if self._proc is not None:
             try:
                 self._proc.kill()
@@ -102,9 +102,16 @@ class PersistentOriginWorker:
             except Exception:
                 pass
             self._proc = None
+        if claim and claim.get("pid"):
+            local_guard.reap_claimed_pid(
+                int(claim["pid"]),
+                expected_create_time=claim.get("create_time"),
+                grace_s=0.5,
+            )
         current_emb = set(local_guard.list_embedding_origin_pids())
-        orphan_emb = (current_emb - self._before_pids) | owned_pids
-        local_guard.cleanup_new_embedding_pids(self._before_pids, owned_pids=orphan_emb)
+        orphan_emb = current_emb - self._before_pids
+        if orphan_emb:
+            local_guard.cleanup_new_embedding_pids(self._before_pids, owned_pids=orphan_emb)
 
     def call(self, args: List[str], timeout_s: int = 300) -> Dict[str, Any]:
         with self._lock:
@@ -186,6 +193,7 @@ class PersistentOriginWorker:
     def shutdown(self) -> Dict[str, Any]:
         cleanup_res: Dict[str, Any] = {}
         with self._lock:
+            claim = self._owned_claim()
             if self._proc is not None and self._proc.poll() is None:
                 try:
                     if self._proc.stdin:
@@ -194,12 +202,12 @@ class PersistentOriginWorker:
                     self._proc.wait(timeout=8)
                 except Exception:
                     self._kill_and_clean()
-            owned_pids = self._owned_pids()
             self._proc = None
-            # Only inspect the PID explicitly claimed by this worker.
-            if self._before_pids is not None and owned_pids:
-                cleanup_res = local_guard.cleanup_new_embedding_pids(
-                    self._before_pids, grace_s=2.0, owned_pids=owned_pids
+            if claim and claim.get("pid"):
+                cleanup_res = local_guard.reap_claimed_pid(
+                    int(claim["pid"]),
+                    expected_create_time=claim.get("create_time"),
+                    grace_s=1.5,
                 )
             if self._temp_dir is not None:
                 shutil.rmtree(self._temp_dir, ignore_errors=True)
@@ -253,7 +261,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "auto_heal": {"type": "integer", "default": 0},
                 "auto_audit": {"type": "boolean", "default": True},
                 "embed_pptx": {"type": "string", "description": "Optional .pptx path to embed generated .opju graphs as editable OLE objects."},
-                "slide_mode": {"type": "string", "enum": ["one_per_slide", "grid_2x2", "hero_left_1x2", "hero_top_2x1", "both"], "default": "one_per_slide"},
+                "slide_mode": {"type": "string", "enum": ["one_per_slide", "grid_1x2", "grid_2x2", "hero_left_1x2", "hero_top_2x1", "both"], "default": "one_per_slide"},
                 "workers": {"type": "integer", "default": 1, "description": "Requested workers. The local Origin automation limit is one."},
                 "timeout_s": {"type": "integer", "default": 300},
                 "keep_alive": {"type": "boolean", "default": False, "description": "Keep background Origin COM worker warm after plotting (default false: exit immediately with 0 residual PIDs)."},
@@ -286,7 +294,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "opju_path": {"type": "string"},
                 "pptx_path": {"type": "string"},
                 "graphs": {"type": "array", "items": {"type": "string"}, "default": []},
-                "slide_mode": {"type": "string", "enum": ["one_per_slide", "grid_2x2", "hero_left_1x2", "hero_top_2x1", "both"], "default": "one_per_slide"},
+                "slide_mode": {"type": "string", "enum": ["one_per_slide", "grid_1x2", "grid_2x2", "hero_left_1x2", "hero_top_2x1", "both"], "default": "one_per_slide"},
                 "dry_run": {"type": "boolean", "default": False},
             },
             "required": ["opju_path", "pptx_path"],

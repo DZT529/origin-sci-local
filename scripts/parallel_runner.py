@@ -31,12 +31,21 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 BOOTSTRAP_PY = SCRIPT_DIR / "worker_bootstrap.py"
-DEFAULT_PY = os.environ.get("SCIORIGIN_PYTHON", r"D:\conda-envs\hfo2-plot\python.exe")
+POLISH_PY = SCRIPT_DIR / "opju_polish.py"
+STYLES_DIR = SCRIPT_DIR.parent / "styles"
 
 sys.path.insert(0, str(SCRIPT_DIR))
 import local_guard  # noqa: E402
 
-DATA_PATH_KEYS = {"data_file", "input_file", "csv_path", "file", "style_preset"}
+DEFAULT_PY = local_guard.resolve_python_exe()
+EXIT_OK = 0
+EXIT_VALIDATION_ERR = 10
+EXIT_COM_TRANSIENT = 20
+
+DATA_PATH_KEYS = {
+    "data", "data_path", "data_file", "input_file", "csv_path",
+    "file", "style_preset", "color_lock", "color_lock_file",
+}
 
 
 class _Win32JobObject:
@@ -131,6 +140,21 @@ def _sha256_file(path: Path) -> str:
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _compute_engine_sha256(target: str = "auto") -> str:
+    digest = hashlib.sha256()
+    digest.update(f"target={target}\n".encode("utf-8"))
+    for ep in (
+        BOOTSTRAP_PY,
+        POLISH_PY,
+        STYLES_DIR / "themes.json",
+        STYLES_DIR / "palettes.json",
+        STYLES_DIR / "local_rules.json",
+    ):
+        if ep.is_file():
+            digest.update(f"{ep.name}:{_sha256_file(ep)}\n".encode("utf-8"))
     return digest.hexdigest()
 
 
@@ -587,25 +611,52 @@ def run_parallel(
     resolved = [p.resolve() for p in config_paths]
     eff_no_post_audit = no_post_audit or (mode == "fast")
 
-    # 1. Pre-flight local guard on all configs before launching any Origin instance
-    if not skip_local_guard:
-        guard_failures = []
-        for cp in resolved:
-            g = local_guard.validate_config(cp, target=target, fix=fix)
-            if g["status"] != "ok":
-                guard_failures.append(g)
-        if guard_failures:
-            return {
-                "status": "error",
-                "error_code": "LOCAL_GUARD_FAILED",
-                "failures": guard_failures,
-            }
+    # 0. Compile seamless runtime target overlays when e.g. a journal JSON is executed with --target ppt
+    runtime_temp_dir = Path(tempfile.mkdtemp(prefix="sciorigin_target_adapt_"))
+    exec_path_by_orig: Dict[str, Path] = {}
+    orig_by_exec_path: Dict[str, Path] = {}
+    try:
+        for idx_c, cp in enumerate(resolved):
+            exec_cp = cp
+            if target in ("journal", "ppt") and cp.is_file():
+                try:
+                    raw_cfg = json.loads(cp.read_text(encoding="utf-8"))
+                    adapted_cfg, was_adapted = local_guard.adapt_config_for_target(raw_cfg, target, source_config_path=cp)
+                    if was_adapted:
+                        exec_cp = (runtime_temp_dir / f"{idx_c:02d}_{target}_{cp.name}").resolve()
+                        exec_cp.write_text(json.dumps(adapted_cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                except Exception:
+                    exec_cp = cp
+            exec_path_by_orig[str(cp)] = exec_cp
+            orig_by_exec_path[str(exec_cp)] = cp
 
-    bootstrap_sha256 = _sha256_file(BOOTSTRAP_PY) if BOOTSTRAP_PY.is_file() else ""
+        # 1. Pre-flight local guard on all effective configs before launching any Origin instance
+        if not skip_local_guard:
+            guard_failures = []
+            for cp in resolved:
+                eff_cp = exec_path_by_orig[str(cp)]
+                g = local_guard.validate_config(eff_cp, target=target, fix=(fix and eff_cp == cp))
+                if g["status"] != "ok":
+                    g["config"] = str(cp)
+                    guard_failures.append(g)
+            if guard_failures:
+                shutil.rmtree(runtime_temp_dir, ignore_errors=True)
+                return {
+                    "status": "error",
+                    "error_code": "LOCAL_GUARD_FAILED",
+                    "exit_code": EXIT_VALIDATION_ERR,
+                    "failures": guard_failures,
+                }
+    except Exception:
+        shutil.rmtree(runtime_temp_dir, ignore_errors=True)
+        raise
+
+    bootstrap_sha256 = _compute_engine_sha256(target)
     hashes_by_config: Dict[str, Dict[str, str]] = {}
     for cp in resolved:
+        eff_cp = exec_path_by_orig[str(cp)]
         hashes_by_config[str(cp)] = {
-            "config_sha256": _sha256_file(cp) if cp.is_file() else "",
+            "config_sha256": _sha256_file(eff_cp) if eff_cp.is_file() else "",
             "data_sha256": _compute_data_sha256(cp),
             "bootstrap_sha256": bootstrap_sha256,
         }
@@ -678,8 +729,9 @@ def run_parallel(
                     if not quiet:
                         sys.stderr.write(f"[origin-batch {idx}/{total_n}] START {cp.name} (attempt={attempts}, timeout={timeout_s}s)\n")
                         sys.stderr.flush()
+                    eff_cp = exec_path_by_orig.get(key, cp)
                     res = slot.run_task(
-                        ["run", str(cp), "--auto-heal", str(auto_heal)],
+                        ["run", str(eff_cp), "--auto-heal", str(auto_heal)],
                         timeout_s=timeout_s,
                         progress_label=f"{idx}/{total_n} {cp.name}",
                         quiet=quiet,
@@ -699,7 +751,7 @@ def run_parallel(
                 if str((res.get("result") or {}).get("error_code", "")).startswith("ORIGIN_"):
                     startup_failure = res
                 else:
-                    attempted.append(cp)
+                    attempted.append(exec_path_by_orig.get(key, cp))
                 if not quiet:
                     st = "OK" if res.get("ok") else f"FAIL({res.get('error_code', 'ERR')})"
                     sys.stderr.write(f"[origin-batch {idx}/{total_n}] {st} {cp.name} ({res.get('elapsed_s')}s, attempts={attempts}, pid={res.get('origin_pid')})\n")
@@ -713,10 +765,17 @@ def run_parallel(
 
     all_ok = all(r.get("ok") for r in ordered_results)
     post_audit_res = None
-    if not eff_no_post_audit and attempted:
-        post_audit_res = local_guard.post_audit_configs(attempted, run_started_epoch=started_epoch)
-        if post_audit_res.get("status") != "ok":
-            all_ok = False
+    try:
+        if not eff_no_post_audit and attempted:
+            post_audit_res = local_guard.post_audit_configs(attempted, run_started_epoch=started_epoch)
+            for item in (post_audit_res.get("items") or []):
+                mapped_orig = orig_by_exec_path.get(str(Path(item["config"]).resolve()))
+                if mapped_orig is not None:
+                    item["config"] = str(mapped_orig)
+            if post_audit_res.get("status") != "ok":
+                all_ok = False
+    finally:
+        shutil.rmtree(runtime_temp_dir, ignore_errors=True)
 
     all_seen_pids = sorted(slot.seen_pids)
     force_reaped_total = sorted(set(slot.reaped_pids))
@@ -825,7 +884,11 @@ def main() -> int:
         quiet=args.quiet,
     )
     print(json.dumps(res, ensure_ascii=False, indent=2))
-    return 0 if res["status"] == "ok" else 2
+    if res["status"] == "ok":
+        return EXIT_OK
+    if res.get("error_code") == "LOCAL_GUARD_FAILED":
+        return EXIT_VALIDATION_ERR
+    return 2
 
 
 if __name__ == "__main__":
