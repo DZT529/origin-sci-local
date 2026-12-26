@@ -42,10 +42,12 @@ import local_guard  # noqa: E402
 class PersistentOriginWorker:
     """Manages a single lazy-started isolated `worker_bootstrap.py` subprocess to reuse one warm Origin COM session."""
 
-    def __init__(self, idle_s: int = 180) -> None:
+    def __init__(self, idle_s: int = 180, recycle_every: int = 4) -> None:
         self.idle_s = idle_s
+        self.recycle_every = max(0, int(recycle_every))
         self._proc: Optional[subprocess.Popen[str]] = None
         self._req_id = 0
+        self._calls_since_recycle = 0
         self._lock = threading.Lock()
         self._before_pids: set[int] = set()
         self._temp_dir: Optional[Path] = None
@@ -100,10 +102,21 @@ class PersistentOriginWorker:
             except Exception:
                 pass
             self._proc = None
-        local_guard.cleanup_new_embedding_pids(self._before_pids, owned_pids=owned_pids)
+        current_emb = set(local_guard.list_embedding_origin_pids())
+        orphan_emb = (current_emb - self._before_pids) | owned_pids
+        local_guard.cleanup_new_embedding_pids(self._before_pids, owned_pids=orphan_emb)
 
     def call(self, args: List[str], timeout_s: int = 300) -> Dict[str, Any]:
         with self._lock:
+            if self._proc is not None and self.recycle_every > 0 and self._calls_since_recycle >= self.recycle_every:
+                try:
+                    if self._proc.poll() is None and self._proc.stdin:
+                        self._proc.stdin.write('{"op":"shutdown"}\n')
+                        self._proc.stdin.flush()
+                        self._proc.wait(timeout=8)
+                except Exception:
+                    pass
+                self._kill_and_clean()
             if self._proc is None or self._proc.poll() is not None:
                 self._start()
             assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
@@ -161,6 +174,7 @@ class PersistentOriginWorker:
                 if isinstance(out_obj, dict) and polish_summary is not None:
                     out_obj = dict(out_obj)
                     out_obj["polish_summary"] = polish_summary
+                self._calls_since_recycle += 1
                 return {
                     "exit_code": int(payload.get("cli_exit_code", 0)),
                     "stdout": json.dumps(out_obj, ensure_ascii=False, indent=2),
@@ -193,7 +207,7 @@ class PersistentOriginWorker:
         return cleanup_res
 
 
-WORKER = PersistentOriginWorker(idle_s=60)
+WORKER = PersistentOriginWorker(idle_s=60, recycle_every=4)
 
 TOOLS: List[Dict[str, Any]] = [
     {

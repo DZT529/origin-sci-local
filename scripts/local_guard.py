@@ -333,6 +333,7 @@ def init_preset(
     x_col: Optional[str] = None,
     y_cols: Optional[List[str]] = None,
     aspect: str = "standard",
+    color_lock: Any = False,
 ) -> Dict[str, Any]:
     presets = _load_json(PRESETS_PATH)
 
@@ -372,6 +373,7 @@ def init_preset(
             sheet=sheet,
             x_col=x_col,
             y_cols=y_cols,
+            color_lock=color_lock,
         )
         if aspect and aspect != "standard":
             cfg["canvas_aspect"] = aspect
@@ -1232,6 +1234,7 @@ def main() -> int:
     p_init.add_argument("--x-col", default=None)
     p_init.add_argument("--y-cols", nargs="+", default=None)
     p_init.add_argument("--output-dir", default=None)
+    p_init.add_argument("--color-lock", nargs="?", const="default", default=None, help="Lock entity colors across figures (built-in default or path to JSON map)")
     p_init.add_argument("--list", action="store_true", dest="list_all")
 
     p_pdf = sub.add_parser("audit-pdf")
@@ -1315,6 +1318,7 @@ def main() -> int:
             x_col=args.x_col,
             y_cols=args.y_cols,
             aspect=getattr(args, "aspect", "standard"),
+            color_lock=getattr(args, "color_lock", None),
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["status"] == "ok" else 2

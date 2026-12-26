@@ -358,40 +358,82 @@
   },
   "entity_color_lock_defaults": {
     "DFT": {
+      "aliases": [
+        "dft",
+        "aimd",
+        "vasp",
+        "pbe",
+        "hse06",
+        "truth",
+        "ref",
+        "reference"
+      ],
       "color": "#000000",
-      "marker": "circle_open",
-      "line": "none",
-      "role": "truth"
+      "marker_style": "circle_open",
+      "line_style": "none"
     },
     "Exp": {
+      "aliases": [
+        "exp",
+        "exp.",
+        "experiment",
+        "experimental"
+      ],
       "color": "#000000",
-      "marker": "circle_open",
-      "line": "none",
-      "role": "truth"
+      "marker_style": "circle_open",
+      "line_style": "none"
     },
     "DPA-3": {
+      "aliases": [
+        "dpa-3",
+        "dpa3",
+        "dpa-3+les",
+        "dpa-3 + les"
+      ],
       "color": "#008B8B",
-      "marker": "square_solid",
-      "line": "solid",
-      "role": "model"
+      "marker_style": "circle_solid",
+      "line_style": "solid"
     },
     "MACE": {
+      "aliases": [
+        "mace",
+        "mace+qeq",
+        "mace+qeq-spd",
+        "mace + qeq-spd"
+      ],
       "color": "#6B9E1F",
-      "marker": "triangle_solid",
-      "line": "solid",
-      "role": "model"
+      "marker_style": "square_solid",
+      "line_style": "dash"
     },
     "NEP4": {
+      "aliases": [
+        "nep4",
+        "nep-4",
+        "nep"
+      ],
       "color": "#D64045",
-      "marker": "diamond_solid",
-      "line": "solid",
-      "role": "model"
+      "marker_style": "triangle_solid",
+      "line_style": "dot"
+    },
+    "CHGNet": {
+      "aliases": [
+        "chgnet",
+        "m3gnet"
+      ],
+      "color": "#5A21B5",
+      "marker_style": "diamond_solid",
+      "line_style": "dash_dot"
     },
     "Control": {
+      "aliases": [
+        "control",
+        "baseline",
+        "classical",
+        "short-range"
+      ],
       "color": "#64748B",
-      "marker": "circle_solid",
-      "line": "dash",
-      "role": "control"
+      "marker_style": "diamond_open",
+      "line_style": "dash"
     }
   }
 }

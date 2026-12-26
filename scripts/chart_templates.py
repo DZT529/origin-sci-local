@@ -297,6 +297,15 @@ def load_table_from_file(data_path: Path, sheet: Optional[str] = None) -> Tuple[
     p = Path(data_path)
     if not p.is_file():
         raise FileNotFoundError(f"Data file not found: {p}")
+    try:
+        import data_adapter  # type: ignore
+        res = data_adapter.ingest_table(p, sheet=sheet)
+        headers = list(res.get("headers") or [])
+        rows = list(res.get("rows") or [])
+        if headers and rows:
+            return headers, rows
+    except Exception:
+        pass
     ext = p.suffix.lower()
     if ext in (".xlsx", ".xlsm"):
         import openpyxl  # type: ignore
@@ -819,6 +828,7 @@ def _build_template_config_raw(
     sheet: Optional[str] = None,
     x_col: Optional[str] = None,
     y_cols: Optional[List[str]] = None,
+    color_lock: Any = False,
 ) -> Dict[str, Any]:
     if template_name not in TEMPLATE_CATALOG:
         raise KeyError(template_name)
@@ -865,6 +875,8 @@ def _build_template_config_raw(
     if data_path is not None:
         headers, rows = load_table_from_file(data_path, sheet=sheet)
         cfg = _apply_real_data(cfg, template_name, headers, rows, pal, x_col=x_col, y_cols=y_cols)
+    if color_lock:
+        cfg = apply_entity_color_lock(cfg, color_lock)
     return cfg
 
 
@@ -2053,6 +2065,84 @@ def _build_skeleton_config(
         ],
         "export": exp,
     }
+
+
+def load_entity_color_lock(color_lock: Any) -> Dict[str, Dict[str, Any]]:
+    """Load paper-wide entity->color/marker/line mapping from scenario_rules.json or a custom JSON file."""
+    if not color_lock:
+        return {}
+    if isinstance(color_lock, dict):
+        return dict(color_lock)
+    if isinstance(color_lock, (str, Path)) and str(color_lock).strip().lower() not in ("1", "true", "default", "auto"):
+        cp = Path(str(color_lock))
+        if cp.is_file():
+            raw_obj = json.loads(cp.read_text(encoding="utf-8-sig"))
+            if isinstance(raw_obj, dict):
+                if "entities" in raw_obj and isinstance(raw_obj["entities"], dict):
+                    return raw_obj["entities"]
+                return raw_obj
+    rules_p = LOCAL_ROOT / "styles" / "scenario_rules.json"
+    if rules_p.is_file():
+        data = json.loads(rules_p.read_text(encoding="utf-8-sig"))
+        ent = data.get("entity_color_lock_defaults")
+        if isinstance(ent, dict):
+            return ent
+    return {}
+
+
+def _match_locked_entity(series_name: str, lock_map: Dict[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    sn = str(series_name or "").strip().lower()
+    if not sn:
+        return None
+    # Pass 1: exact canonical key or exact alias match
+    for canon, spec in lock_map.items():
+        if not isinstance(spec, dict):
+            spec = {"color": str(spec)}
+        aliases = [str(canon).lower()] + [str(a).lower() for a in (spec.get("aliases") or [])]
+        if sn in aliases:
+            return spec
+    # Pass 2: token / substring match (longest alias first to avoid short prefix collisions)
+    best: Tuple[int, Optional[Dict[str, Any]]] = (0, None)
+    for canon, spec in lock_map.items():
+        if not isinstance(spec, dict):
+            spec = {"color": str(spec)}
+        aliases = [str(canon).lower()] + [str(a).lower() for a in (spec.get("aliases") or [])]
+        for al in aliases:
+            if len(al) >= 3 and al in sn and len(al) > best[0]:
+                best = (len(al), spec)
+    return best[1]
+
+
+def apply_entity_color_lock(cfg: Dict[str, Any], color_lock: Any) -> Dict[str, Any]:
+    """Lock series colors (and optional markers/lines) by entity name across Fig 1-SI."""
+    lock_map = load_entity_color_lock(color_lock)
+    if not lock_map or not isinstance(cfg, dict):
+        return cfg
+    locked_hits: Dict[str, str] = {}
+    for panel in (cfg.get("panels") or []):
+        if not isinstance(panel, dict):
+            continue
+        for lyr in (panel.get("layers") or []):
+            if not isinstance(lyr, dict):
+                continue
+            for ser in (lyr.get("series") or []):
+                if not isinstance(ser, dict):
+                    continue
+                nm = str(ser.get("name") or "")
+                spec = _match_locked_entity(nm, lock_map)
+                if not spec:
+                    continue
+                if spec.get("color"):
+                    ser["color"] = str(spec["color"])
+                    locked_hits[nm] = str(spec["color"])
+                if spec.get("marker_style") and str(ser.get("marker_style") or "").lower() != "none":
+                    ser["marker_style"] = str(spec["marker_style"])
+                if spec.get("line_style") and str(ser.get("line_style") or "").lower() != "none" and str(spec["line_style"]).lower() != "none":
+                    ser["line_style"] = str(spec["line_style"])
+    if locked_hits:
+        cfg["color_lock_applied"] = locked_hits
+    return cfg
+
 
 def _enforce_visual_weight_floor(cfg: Dict[str, Any], target: str) -> Dict[str, Any]:
     """Enforce harmonized curve line width and symbol size floors across all chart_grammar templates."""

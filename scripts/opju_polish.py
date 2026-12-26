@@ -114,6 +114,8 @@ def _extract_project_meta(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "semi_legend_lines": list(cfg.get("semi_legend_lines") or []),
         "semi_legend_pos": str(cfg.get("semi_legend_pos") or "").strip(),
         "axis_inc": dict(cfg.get("axis_inc") or {}),
+        "highlight_bands": list(cfg.get("highlight_bands") or (panels[0].get("highlight_bands") if isinstance(panels, list) and panels and isinstance(panels[0], dict) else []) or []),
+        "callouts": list(cfg.get("callouts") or (panels[0].get("callouts") if isinstance(panels, list) and panels and isinstance(panels[0], dict) else []) or []),
         "panels": panel_list,
         "panel_by_key": panel_by_key,
         "default_panel": first_panel,
@@ -931,6 +933,94 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 pass
                 except Exception:
                     pass
+        # 2d. Editorial storytelling annotations: native LabTalk highlight_bands & callouts
+        bands_applied = 0
+        callouts_applied = 0
+        h_bands = list(meta.get("highlight_bands") or [])
+        c_outs = list(meta.get("callouts") or [])
+        if (h_bands or c_outs) and graph_names:
+            try:
+                gp_ann = op.find_graph(graph_names[0])
+                if gp_ann is not None and len(gp_ann) >= 1:
+                    gl_ann = gp_ann[0]
+                    gl_ann.activate()
+                    is_ppt_ann = ("presentation" in str(meta.get("journal_spec") or "").lower())
+                    def _hex_to_rgb_ann(hx: str, default_rgb: Tuple[int, int, int]) -> Tuple[int, int, int]:
+                        s = str(hx or "").strip().lstrip("#")
+                        if len(s) == 6:
+                            try:
+                                return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+                            except Exception:
+                                pass
+                        return default_rgb
+
+                    for bi, hb in enumerate(h_bands, start=1):
+                        if not isinstance(hb, dict):
+                            continue
+                        if "x_min" not in hb or "x_max" not in hb:
+                            continue
+                        try:
+                            x1 = float(hb["x_min"])
+                            x2 = float(hb["x_max"])
+                            r, g, b = _hex_to_rgb_ann(str(hb.get("color") or "#DBEAFE"), (219, 234, 254))
+                            transp = int(hb.get("transparency", 72))
+                            obj_n = f"HBand{bi}"
+                            gl_ann.lt_exec(
+                                f'double _ylo = layer.y.from; double _yhi = layer.y.to; '
+                                f'draw -n {obj_n} -r {x1} _ylo {x2} _yhi; '
+                                f'{obj_n}.attach = 2; '
+                                f'{obj_n}.border = 0; '
+                                f'{obj_n}.color = color({r},{g},{b}); '
+                                f'{obj_n}.transparency = {transp}; '
+                                f'{obj_n}.back = 1;'
+                            )
+                            lbl = str(hb.get("label") or "").strip()
+                            if lbl:
+                                lbl_esc = lbl.replace('"', "'")
+                                yfrac = float(hb.get("label_y_frac", 0.93))
+                                fsz = float(hb.get("fsize", 14.0 if is_ppt_ann else 6.5))
+                                ln_obj = f"HBandLbl{bi}"
+                                gl_ann.lt_exec(
+                                    f'double _xm = ({x1} + {x2}) / 2.0; '
+                                    f'double _yl = layer.y.from + (layer.y.to - layer.y.from) * {yfrac}; '
+                                    f'label -s -n {ln_obj} "{lbl_esc}"; '
+                                    f'{ln_obj}.attach = 2; {ln_obj}.x = _xm; {ln_obj}.y = _yl; '
+                                    f'{ln_obj}.font = font("Arial"); {ln_obj}.fsize = {fsz}; '
+                                    f'{ln_obj}.color = color(55,65,81); {ln_obj}.background = 0; {ln_obj}.frame = 0;'
+                                )
+                            bands_applied += 1
+                            legend_polished = True
+                        except Exception:
+                            pass
+
+                    for ci, co in enumerate(c_outs, start=1):
+                        if not isinstance(co, dict):
+                            continue
+                        txt_c = str(co.get("text") or "").strip()
+                        if not txt_c or "x" not in co or "y" not in co:
+                            continue
+                        try:
+                            cx = float(co["x"])
+                            cy = float(co["y"])
+                            r, g, b = _hex_to_rgb_ann(str(co.get("color") or "#1F2937"), (31, 41, 55))
+                            fsz = float(co.get("fsize", 15.0 if is_ppt_ann else 6.5))
+                            use_box = bool(co.get("box", True))
+                            txt_esc = txt_c.replace('"', "'")
+                            co_obj = f"Callout{ci}"
+                            bg_cmd = f'{co_obj}.background = 1; {co_obj}.frame = 1;' if use_box else f'{co_obj}.background = 0; {co_obj}.frame = 0;'
+                            gl_ann.lt_exec(
+                                f'label -s -n {co_obj} "{txt_esc}"; '
+                                f'{co_obj}.attach = 2; {co_obj}.x = {cx}; {co_obj}.y = {cy}; '
+                                f'{co_obj}.font = font("Arial"); {co_obj}.fsize = {fsz}; '
+                                f'{co_obj}.color = color({r},{g},{b}); {bg_cmd}'
+                            )
+                            callouts_applied += 1
+                            legend_polished = True
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
         # 3. Unhide & tile data workbooks + graphs so opening .opju shows BOTH
         primary_graph = graph_names[0] if graph_names else ""
         for nm in non_empty_books + graph_names:
@@ -1047,6 +1137,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
             "updated_column_labels": updated_cols,
             "style_architecture": arch_applied,
             "reexported_files": reexported_files,
+            "annotations_applied": {"highlight_bands": bands_applied, "callouts": callouts_applied},
             "total_windows": total_windows,
             "learning_edition_safe_12win": total_windows <= 12,
         }

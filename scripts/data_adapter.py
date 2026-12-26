@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Scientific data adapter for origin-sci-local (VASP NEB, LAMMPS log/RDF, dirty CSV/TSV, Excel).
+
+Pure Python stdlib (with optional openpyxl/pandas for .xlsx):
+- Auto-detects format: dirty CSV/TSV (BOM, comments, blank lines, NaN/inf), VASP neb.dat/spline.dat,
+  LAMMPS log.lammps thermo tables, LAMMPS ave/time rdf.dat, and Excel .xlsx.
+- Supports optional unit conversion (e.g., eV_to_meV) and error metric computation (MAE, RMSE, P90, R2).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import re
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def _to_float_clean(val: Any) -> Optional[float]:
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s or s.lower() in {"nan", "+nan", "-nan", "inf", "+inf", "-inf", "none", "null", "na", "n/a", "--"}:
+        return None
+    try:
+        v = float(s)
+        return v if math.isfinite(v) else None
+    except ValueError:
+        return None
+
+
+def compute_error_metrics(y_true: List[float], y_pred: List[float]) -> Dict[str, float]:
+    n = min(len(y_true), len(y_pred))
+    pairs = [(float(a), float(b)) for a, b in zip(y_true[:n], y_pred[:n]) if math.isfinite(a) and math.isfinite(b)]
+    if not pairs:
+        return {}
+    m = len(pairs)
+    errs = [abs(b - a) for a, b in pairs]
+    mae = sum(errs) / m
+    rmse = math.sqrt(sum((b - a) ** 2 for a, b in pairs) / m)
+    errs_s = sorted(errs)
+    p90 = errs_s[min(m - 1, max(0, int(math.ceil(0.90 * m)) - 1))]
+    mean_t = sum(a for a, _ in pairs) / m
+    ss_tot = sum((a - mean_t) ** 2 for a, _ in pairs)
+    ss_res = sum((b - a) ** 2 for a, b in pairs)
+    r2 = (1.0 - ss_res / ss_tot) if ss_tot > 1e-18 else 1.0
+    return {
+        "n": float(m),
+        "mae": round(mae, 6),
+        "rmse": round(rmse, 6),
+        "p90": round(p90, 6),
+        "r2": round(r2, 6),
+    }
+
+
+def _detect_format(path: Path, text_head: str) -> str:
+    ext = path.suffix.lower()
+    name = path.name.lower()
+    if ext in {".xlsx", ".xls"}:
+        return "xlsx"
+    if "lammps" in name or "LAMMPS (" in text_head or ("Per MPI rank memory" in text_head and "Step" in text_head):
+        return "lammps_log"
+    if "rdf" in name or ("# Time-averaged data for fix" in text_head and "c_" in text_head):
+        return "lammps_rdf"
+    if name in {"neb.dat", "spline.dat"} or name.endswith("_neb.dat"):
+        return "vasp_neb"
+    return "csv"
+
+
+def _parse_lammps_log(lines: List[str]) -> Tuple[List[str], List[List[str]]]:
+    best_headers: List[str] = []
+    best_rows: List[List[str]] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        toks = lines[i].strip().split()
+        if len(toks) >= 2 and toks[0] == "Step" and all(re.match(r"^[A-Za-z_][A-Za-z0-9_\[\]\-]*$", t) for t in toks):
+            headers = toks
+            rows: List[List[str]] = []
+            i += 1
+            while i < n:
+                ln = lines[i].strip()
+                if not ln or ln.startswith("Loop time") or ln.startswith("WARNING"):
+                    break
+                parts = ln.split()
+                if len(parts) != len(headers):
+                    break
+                if any(_to_float_clean(p) is None for p in parts):
+                    break
+                rows.append(parts)
+                i += 1
+            if len(rows) > len(best_rows):
+                best_headers, best_rows = headers, rows
+        i += 1
+    return best_headers, best_rows
+
+
+def _parse_lammps_rdf(lines: List[str]) -> Tuple[List[str], List[List[str]]]:
+    """Read the final frame of a LAMMPS fix ave/time RDF file (index r g(r) coord ...)."""
+    blocks: List[List[List[str]]] = []
+    cur: List[List[str]] = []
+    for raw in lines:
+        ln = raw.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        parts = ln.split()
+        # Header line of a block has 2 integers: timestep n_bins
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            if cur:
+                blocks.append(cur)
+                cur = []
+            continue
+        if len(parts) >= 3 and _to_float_clean(parts[1]) is not None and _to_float_clean(parts[2]) is not None:
+            cur.append(parts)
+    if cur:
+        blocks.append(cur)
+    if not blocks:
+        return [], []
+    last = blocks[-1]
+    ncols = len(last[0])
+    # Columns in LAMMPS RDF: Row, r, g(r)_1, coord_1, ...
+    headers = ["r (A)"]
+    rows: List[List[str]] = []
+    g_indices = list(range(2, ncols, 2))
+    for gi, _ in enumerate(g_indices, 1):
+        headers.append("g(r)" if len(g_indices) == 1 else f"g_{gi}(r)")
+    for parts in last:
+        row = [parts[1]] + [parts[idx] for idx in g_indices if idx < len(parts)]
+        rows.append(row)
+    return headers, rows
+
+
+def _parse_vasp_neb(lines: List[str]) -> Tuple[List[str], List[List[str]]]:
+    """Parse VASP VTST neb.dat / spline.dat: col1=idx, col2=dist, col3=energy(rel or abs)."""
+    data_pts: List[List[float]] = []
+    for raw in lines:
+        ln = raw.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        parts = ln.split()
+        vals = [_to_float_clean(p) for p in parts]
+        if len(vals) >= 2 and all(v is not None for v in vals[: min(3, len(vals))]):
+            data_pts.append([float(v) for v in vals if v is not None])
+    if not data_pts:
+        return [], []
+    # VTST neb.dat has >=3 cols: image_idx, distance, energy, [force]
+    if len(data_pts[0]) >= 3:
+        xs = [p[1] for p in data_pts]
+        ys = [p[2] for p in data_pts]
+    else:
+        xs = [p[0] for p in data_pts]
+        ys = [p[1] for p in data_pts]
+    x_span = (max(xs) - min(xs)) if len(xs) > 1 else 1.0
+    x_min = min(xs)
+    e0 = ys[0]
+    norm_xs = [round((x - x_min) / x_span, 6) if x_span > 1e-12 else 0.0 for x in xs]
+    rel_ys = [round(y - e0, 6) for y in ys]
+    return ["Reaction coordinate (norm.)", "Relative energy (eV)"], [[str(x), str(y)] for x, y in zip(norm_xs, rel_ys)]
+
+
+def _parse_dirty_csv(lines: List[str]) -> Tuple[List[str], List[List[str]]]:
+    clean_lines = [ln for ln in lines if ln.strip() and not ln.lstrip().startswith(("#", "//"))]
+    if not clean_lines:
+        return [], []
+    sample = clean_lines[0]
+    if "," in sample:
+        reader = list(csv.reader(clean_lines))
+    elif "\t" in sample:
+        reader = list(csv.reader(clean_lines, delimiter="\t"))
+    else:
+        reader = [ln.strip().split() for ln in clean_lines]
+    if not reader:
+        return [], []
+    # Check if first row is header (contains non-numeric token)
+    first = [c.strip() for c in reader[0]]
+    has_header = any(_to_float_clean(c) is None for c in first if c)
+    if has_header:
+        headers = first
+        raw_rows = reader[1:]
+    else:
+        headers = [f"Col{i+1}" for i in range(len(first))]
+        raw_rows = reader
+    rows: List[List[str]] = []
+    for r in raw_rows:
+        if not any(str(c).strip() for c in r):
+            continue
+        cleaned = []
+        for idx in range(len(headers)):
+            cell = r[idx].strip() if idx < len(r) else ""
+            if cell.lower() in {"nan", "+nan", "-nan", "inf", "+inf", "-inf", "na", "n/a", "null", "none"}:
+                cell = ""
+            cleaned.append(cell)
+        # Skip rows where all data columns are empty
+        if any(cleaned):
+            rows.append(cleaned)
+    return headers, rows
+
+
+def _parse_xlsx(path: Path, sheet: Optional[str] = None) -> Tuple[List[str], List[List[str]]]:
+    import openpyxl  # type: ignore
+    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    ws = wb[sheet] if (sheet and sheet in wb.sheetnames) else wb.active
+    raw_rows = list(ws.iter_rows(values_only=True))
+    wb.close()
+    if not raw_rows:
+        return [], []
+    headers = [str(c).strip() if c is not None else f"Col{i+1}" for i, c in enumerate(raw_rows[0])]
+    rows: List[List[str]] = []
+    for r in raw_rows[1:]:
+        if not any(c is not None and str(c).strip() for c in r):
+            continue
+        cleaned = []
+        for idx in range(len(headers)):
+            c = r[idx] if idx < len(r) else None
+            if c is None:
+                cleaned.append("")
+            elif isinstance(c, float) and (not math.isfinite(c)):
+                cleaned.append("")
+            else:
+                cleaned.append(str(c).strip())
+        if any(cleaned):
+            rows.append(cleaned)
+    return headers, rows
+
+
+def ingest_table(
+    path: Path,
+    *,
+    sheet: Optional[str] = None,
+    format_hint: str = "auto",
+    unit_convert: Optional[str] = None,
+) -> Dict[str, Any]:
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Data file not found: {path}")
+
+    if format_hint == "auto":
+        head = "" if path.suffix.lower() in {".xlsx", ".xls"} else path.read_text(encoding="utf-8-sig", errors="replace")[:4096]
+        fmt = _detect_format(path, head)
+    else:
+        fmt = format_hint.strip().lower()
+
+    if fmt == "xlsx":
+        headers, rows = _parse_xlsx(path, sheet=sheet)
+    else:
+        lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        if fmt == "lammps_log":
+            headers, rows = _parse_lammps_log(lines)
+        elif fmt == "lammps_rdf":
+            headers, rows = _parse_lammps_rdf(lines)
+        elif fmt == "vasp_neb":
+            headers, rows = _parse_vasp_neb(lines)
+        else:
+            headers, rows = _parse_dirty_csv(lines)
+
+    converted = False
+    if unit_convert == "eV_to_meV" and len(headers) >= 2:
+        new_headers = [headers[0]] + [
+            re.sub(r"\beV\b", "meV", h) for h in headers[1:]
+        ]
+        new_rows: List[List[str]] = []
+        for r in rows:
+            nr = [r[0]]
+            for cell in r[1:]:
+                fv = _to_float_clean(cell)
+                nr.append(f"{fv * 1000.0:.6g}" if fv is not None else cell)
+            new_rows.append(nr)
+        headers, rows = new_headers, new_rows
+        converted = True
+
+    return {
+        "status": "ok",
+        "source": str(path.resolve()),
+        "format": fmt,
+        "unit_converted": unit_convert if converted else None,
+        "n_cols": len(headers),
+        "n_rows": len(rows),
+        "headers": headers,
+        "rows": rows,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Clean and normalize scientific data (CSV/Excel/VASP NEB/LAMMPS log & RDF).")
+    parser.add_argument("input", type=Path)
+    parser.add_argument("--out", type=Path, default=None, help="Optional clean CSV output path")
+    parser.add_argument("--format", default="auto", choices=["auto", "csv", "xlsx", "vasp_neb", "lammps_log", "lammps_rdf"])
+    parser.add_argument("--sheet", default=None)
+    parser.add_argument("--unit-convert", default=None, choices=[None, "eV_to_meV"])
+    parser.add_argument("--metrics-cols", nargs=2, default=None, metavar=("TRUE_COL", "PRED_COL"))
+    args = parser.parse_args()
+
+    res = ingest_table(args.input, sheet=args.sheet, format_hint=args.format, unit_convert=args.unit_convert)
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        with args.out.open("w", encoding="utf-8", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(res["headers"])
+            w.writerows(res["rows"])
+        res["out_csv"] = str(args.out.resolve())
+
+    if args.metrics_cols:
+        tc, pc = args.metrics_cols
+        hdr = res["headers"]
+        if tc in hdr and pc in hdr:
+            ti, pi = hdr.index(tc), hdr.index(pc)
+            yt, yp = [], []
+            for r in res["rows"]:
+                a, b = _to_float_clean(r[ti]), _to_float_clean(r[pi])
+                if a is not None and b is not None:
+                    yt.append(a); yp.append(b)
+            res["metrics"] = compute_error_metrics(yt, yp)
+
+    summary = {k: v for k, v in res.items() if k != "rows"}
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

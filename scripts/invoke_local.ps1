@@ -30,9 +30,12 @@ $GuardPy    = Join-Path $LocalScriptsDir "local_guard.py"
 $ParallelPy = Join-Path $LocalScriptsDir "parallel_runner.py"
 $BootstrapPy = Join-Path $LocalScriptsDir "worker_bootstrap.py"
 $EmbedPptPy = Join-Path $LocalRoot "postprocess\embed_ppt.py"
+$ComposePy  = Join-Path $LocalRoot "postprocess\compose_journal_figure.py"
+$AdapterPy  = Join-Path $LocalScriptsDir "data_adapter.py"
+$SelfTestPy = Join-Path $LocalScriptsDir "self_test.py"
 
 if ($RawArgs.Count -eq 0) {
-    Write-Output "Usage: invoke_local.ps1 <doctor|switch-origin|recommend-style|audit-palette|init-preset|inspect|validate|run|run-batch|run-parallel|plot-and-embed|audit-pdf|embed-ppt> [args...]"
+    Write-Output "Usage: invoke_local.ps1 <doctor|switch-origin|recommend-style|audit-palette|ingest-data|self-test|init-preset|inspect|validate|run|run-batch|run-parallel|plot-and-embed|plot-and-compose|audit-pdf|embed-ppt> [args...]"
     exit 0
 }
 
@@ -53,6 +56,13 @@ $PptxTarget     = ""
 $SlideMode      = "one_per_slide"
 $DeckTitle      = "OriginSci Figure Overview"
 $BatchSize      = 2
+$RecycleEvery   = 4
+$MaxRetries     = 1
+$QuietMode      = $false
+$ComposeOut     = ""
+$ComposeLayout  = "1x2"
+$ComposeWidthMm = 180
+$ComposeTag     = "nature"
 $PassThrough    = New-Object System.Collections.Generic.List[string]
 
 $Rest = @($Rest)
@@ -74,6 +84,13 @@ for ($i = 0; $i -lt $Rest.Count; $i++) {
     if ($SubCmd -eq "plot-and-embed" -and $tok -eq "--slide-mode" -and ($i + 1) -lt $Rest.Count) { $SlideMode = $Rest[$i + 1]; $i++; continue }
     if ($SubCmd -eq "plot-and-embed" -and $tok -eq "--deck-title" -and ($i + 1) -lt $Rest.Count) { $DeckTitle = $Rest[$i + 1]; $i++; continue }
     if ($SubCmd -eq "plot-and-embed" -and $tok -eq "--batch-size" -and ($i + 1) -lt $Rest.Count) { $BatchSize = [int]$Rest[$i + 1]; $i++; continue }
+    if ($tok -eq "--recycle-every" -and ($i + 1) -lt $Rest.Count) { $RecycleEvery = [int]$Rest[$i + 1]; $i++; continue }
+    if ($tok -eq "--max-retries" -and ($i + 1) -lt $Rest.Count) { $MaxRetries = [int]$Rest[$i + 1]; $i++; continue }
+    if ($tok -eq "--quiet") { $QuietMode = $true; continue }
+    if ($SubCmd -eq "plot-and-compose" -and $tok -eq "--out" -and ($i + 1) -lt $Rest.Count) { $ComposeOut = $Rest[$i + 1]; $i++; continue }
+    if ($SubCmd -eq "plot-and-compose" -and $tok -eq "--layout" -and ($i + 1) -lt $Rest.Count) { $ComposeLayout = $Rest[$i + 1]; $i++; continue }
+    if ($SubCmd -eq "plot-and-compose" -and $tok -eq "--width-mm" -and ($i + 1) -lt $Rest.Count) { $ComposeWidthMm = [double]$Rest[$i + 1]; $i++; continue }
+    if ($SubCmd -eq "plot-and-compose" -and $tok -eq "--tag-style" -and ($i + 1) -lt $Rest.Count) { $ComposeTag = $Rest[$i + 1]; $i++; continue }
     $PassThrough.Add($tok)
 }
 
@@ -99,7 +116,17 @@ if ($SubCmd -eq "audit-pdf") {
     exit $LASTEXITCODE
 }
 
-if ($SubCmd -in @("run", "run-batch", "run-parallel", "plot-and-embed", "embed-ppt")) {
+if ($SubCmd -eq "ingest-data") {
+    & $Py -B $AdapterPy @PassArray
+    exit $LASTEXITCODE
+}
+
+if ($SubCmd -eq "self-test") {
+    & $Py -B $SelfTestPy @PassArray
+    exit $LASTEXITCODE
+}
+
+if ($SubCmd -in @("run", "run-batch", "run-parallel", "plot-and-embed", "plot-and-compose", "embed-ppt")) {
     $preflightOut = & $Py -B $GuardPy preflight
     if ($LASTEXITCODE -ne 0) {
         if ($Py -ne $DefaultPy -and (Test-Path -LiteralPath $DefaultPy)) {
@@ -164,7 +191,7 @@ $ConfigList = @(Get-TargetConfigs $PassThrough)
 
 # Batch commands reuse one isolated worker unless --skip-origin is passed.
 $SkipOrigin = ($PassThrough -contains "--skip-origin")
-$UseIsolatedRun = ($SubCmd -in @("run", "run-batch", "plot-and-embed")) -and (-not $SkipOrigin) -and ($ConfigList.Count -gt 0)
+$UseIsolatedRun = ($SubCmd -in @("run", "run-batch", "plot-and-embed", "plot-and-compose")) -and (-not $SkipOrigin) -and ($ConfigList.Count -gt 0)
 $UseParallel = ($SubCmd -eq "run-parallel") -or $UseIsolatedRun
 if ($SubCmd -eq "plot-and-embed" -and $PptxTarget -and -not $UseIsolatedRun) {
     Write-Output '{"status":"error","error_code":"NATIVE_PLOT_REQUIRED","error":"plot-and-embed requires valid configs and native OPJU output from this run."}'
@@ -172,11 +199,48 @@ if ($SubCmd -eq "plot-and-embed" -and $PptxTarget -and -not $UseIsolatedRun) {
 }
 if ($UseParallel) {
     $effW = if ($SubCmd -eq "run") { 1 } else { $Workers }
-    $pArgs = @($ConfigList) + @("--workers", "$effW", "--timeout-s", "$TaskTimeoutS", "--auto-heal", "$AutoHeal", "--target", "$TargetMode", "--mode", "$RunMode")
+    $pArgs = @($ConfigList) + @("--workers", "$effW", "--timeout-s", "$TaskTimeoutS", "--auto-heal", "$AutoHeal", "--target", "$TargetMode", "--mode", "$RunMode", "--recycle-every", "$RecycleEvery", "--max-retries", "$MaxRetries")
     if ($ResumeRun) { $pArgs += "--resume" }
     if ($AutoFix) { $pArgs += "--fix" }
     if ($SkipLocalGuard) { $pArgs += "--skip-local-guard" }
     if ($NoPostAudit) { $pArgs += "--no-post-audit" }
+    if ($QuietMode) { $pArgs += "--quiet" }
+    if ($SubCmd -eq "plot-and-compose") {
+        if (-not $ComposeOut) {
+            Write-Output '{"status":"error","error_code":"MISSING_COMPOSE_OUT","error":"plot-and-compose requires --out <path.png>."}'
+            exit 2
+        }
+        $runOutput = & $Py -B $ParallelPy @pArgs
+        $ExitCode = $LASTEXITCODE
+        Write-Output $runOutput
+        if ($ExitCode -ne 0) { exit $ExitCode }
+        $run = ($runOutput -join "`n") | ConvertFrom-Json
+        $imgArr = @(foreach ($item in $run.items) {
+            $chosen = ""
+            if ($item.result -and $item.result.exports) {
+                foreach ($ex in $item.result.exports) {
+                    if ([string]$ex -match '\.(png|tif|tiff)$' -and (Test-Path -LiteralPath $ex -PathType Leaf)) {
+                        $chosen = [string]$ex
+                        break
+                    }
+                }
+            }
+            if (-not $chosen -and $item.result -and $item.result.opju) {
+                $od = Split-Path -Parent $item.result.opju
+                $cand = Get-ChildItem -LiteralPath $od -Filter "*.png" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*_panel_*" } | Select-Object -First 1
+                if ($cand) { $chosen = $cand.FullName }
+            }
+            if (-not $chosen) {
+                [Console]::Error.WriteLine("No exported PNG/TIF found for $($item.config)")
+                exit 2
+            }
+            $chosen
+        })
+        Write-Output "=== COMPOSING JOURNAL FIGURE ($ComposeLayout, ${ComposeWidthMm}mm) ==="
+        $ComposePdf = [System.IO.Path]::ChangeExtension($ComposeOut, ".pdf")
+        & $Py -B $ComposePy --panels @imgArr --layout $ComposeLayout --width-mm $ComposeWidthMm --tag-style $ComposeTag --out-png $ComposeOut --out-pdf $ComposePdf
+        exit $LASTEXITCODE
+    }
     if ($SubCmd -ne "plot-and-embed" -or -not $PptxTarget) {
         & $Py -B $ParallelPy @pArgs
         exit $LASTEXITCODE
