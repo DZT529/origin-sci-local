@@ -334,10 +334,11 @@ def _write_run_manifest(
 class IsolatedOriginSlot:
     """One isolated Python `worker_bootstrap.py` process owning one dedicated `Origin64.exe` instance."""
 
-    def __init__(self, slot_id: int, python_exe: str, idle_s: int = 120) -> None:
+    def __init__(self, slot_id: int, python_exe: str, idle_s: int = 120, whitelist_embedding: Optional[Set[int]] = None) -> None:
         self.slot_id = slot_id
         self.python_exe = python_exe
         self.idle_s = idle_s
+        self.whitelist_embedding: Set[int] = set(whitelist_embedding or ())
         self.nonce = uuid.uuid4().hex[:12]
         self.temp_dir = Path(tempfile.mkdtemp(prefix=f"sciorigin_slot_{slot_id}_"))
         self.pid_file = self.temp_dir / "origin_owner.pid"
@@ -397,7 +398,7 @@ class IsolatedOriginSlot:
             return pid
         return None
 
-    def run_task(self, args: List[str], timeout_s: int = 120) -> Dict[str, Any]:
+    def run_task(self, args: List[str], timeout_s: int = 120, progress_label: str = "", heartbeat_s: float = 20.0, quiet: bool = False) -> Dict[str, Any]:
         if self.proc is None or self.proc.poll() is not None:
             self.start()
         assert self.proc is not None and self.proc.stdin is not None and self.proc.stdout is not None
@@ -438,8 +439,14 @@ class IsolatedOriginSlot:
         reader_t.start()
 
         deadline = t0 + timeout_s
+        next_hb = t0 + max(5.0, heartbeat_s)
         while reader_t.is_alive() and time.monotonic() < deadline:
-            self._record_current_pid()
+            cur_pid = self._record_current_pid()
+            now = time.monotonic()
+            if (not quiet) and progress_label and now >= next_hb:
+                sys.stderr.write(f"[origin-batch] ... running {progress_label} ({now - t0:.0f}s/{timeout_s}s, origin_pid={cur_pid})\n")
+                sys.stderr.flush()
+                next_hb = now + max(5.0, heartbeat_s)
             reader_t.join(timeout=0.25)
 
         origin_pid = self._record_current_pid()
@@ -540,6 +547,16 @@ class IsolatedOriginSlot:
                 self.clean_exited_pids.append(pid)
             elif reap_res.get("status") == "reaped":
                 self.reaped_pids.append(pid)
+        # Orphan guard on forced stop: reap any newly spawned -Embedding PID not in pre-run whitelist
+        if force:
+            try:
+                cur_emb = set(local_guard.list_automation_processes().get("origin_embedding_pids") or [])
+                for orphan_pid in sorted(cur_emb - self.whitelist_embedding - set(self.reaped_pids)):
+                    rr = local_guard.reap_claimed_pid(orphan_pid, expected_create_time=None, grace_s=0.3)
+                    if rr.get("status") == "reaped":
+                        self.reaped_pids.append(orphan_pid)
+            except Exception:
+                pass
 
     def cleanup(self, *, log_stderr: bool = False) -> None:
         self.stop(force=False)
@@ -561,6 +578,9 @@ def run_parallel(
     resume: bool = False,
     manifest_out: Optional[Path] = None,
     python_exe: str = DEFAULT_PY,
+    recycle_every: int = 4,
+    max_retries: int = 1,
+    quiet: bool = False,
 ) -> Dict[str, Any]:
     t_all = time.monotonic()
     started_epoch = time.time()
@@ -612,15 +632,26 @@ def run_parallel(
     before_embedding = set(before_procs["origin_embedding_pids"])
     before_ppt = set(before_procs["ppt_pids"])
 
-    slot = IsolatedOriginSlot(slot_id=0, python_exe=python_exe)
+    if workers > 1 and not quiet:
+        sys.stderr.write(f"[origin-batch] Note: Origin 2025b COM auto-serialized to 1 isolated slot (recycle_every={recycle_every}, max_retries={max_retries}) to prevent COM deadlocks.\n")
+        sys.stderr.flush()
+    slot = IsolatedOriginSlot(slot_id=0, python_exe=python_exe, whitelist_embedding=before_embedding)
     ordered_results: List[Dict[str, Any]] = []
     attempted: List[Path] = []
     startup_failure = None
+    executed_since_recycle = 0
+    recycles_done = 0
+    retries_done = 0
+    total_n = len(resolved)
+    transient_codes = {"TASK_TIMEOUT", "WORKER_EOF", "WORKER_PIPE_ERROR"}
     try:
-        for cp in resolved:
+        for idx, cp in enumerate(resolved, 1):
             key = str(cp)
             if key in resumed_items:
                 prev = resumed_items[key]
+                if not quiet:
+                    sys.stderr.write(f"[origin-batch {idx}/{total_n}] RESUME {cp.name} (cached PASS)\n")
+                    sys.stderr.flush()
                 ordered_results.append({
                     "ok": True,
                     "resumed": True,
@@ -631,14 +662,49 @@ def run_parallel(
                     "result": prev.get("run_result") or {},
                 })
                 continue
+            if recycle_every > 0 and executed_since_recycle >= recycle_every and startup_failure is None:
+                if not quiet:
+                    sys.stderr.write(f"[origin-batch] Recycling isolated Origin slot after {executed_since_recycle} tasks...\n")
+                    sys.stderr.flush()
+                slot.stop(force=False)
+                time.sleep(0.4)
+                executed_since_recycle = 0
+                recycles_done += 1
             res = startup_failure
+            attempts = 0
             if res is None:
-                res = slot.run_task(["run", str(cp), "--auto-heal", str(auto_heal)], timeout_s=timeout_s)
+                while True:
+                    attempts += 1
+                    if not quiet:
+                        sys.stderr.write(f"[origin-batch {idx}/{total_n}] START {cp.name} (attempt={attempts}, timeout={timeout_s}s)\n")
+                        sys.stderr.flush()
+                    res = slot.run_task(
+                        ["run", str(cp), "--auto-heal", str(auto_heal)],
+                        timeout_s=timeout_s,
+                        progress_label=f"{idx}/{total_n} {cp.name}",
+                        quiet=quiet,
+                    )
+                    err_code = str(res.get("error_code") or (res.get("result") or {}).get("error_code") or "")
+                    if (not res.get("ok")) and err_code in transient_codes and attempts <= max_retries:
+                        retries_done += 1
+                        if not quiet:
+                            sys.stderr.write(f"[origin-batch {idx}/{total_n}] RETRY {cp.name} after {err_code} (reaping & restarting slot)...\n")
+                            sys.stderr.flush()
+                        slot.stop(force=True)
+                        time.sleep(0.8)
+                        executed_since_recycle = 0
+                        continue
+                    break
+                executed_since_recycle += 1
                 if str((res.get("result") or {}).get("error_code", "")).startswith("ORIGIN_"):
                     startup_failure = res
                 else:
                     attempted.append(cp)
-            ordered_results.append({**res, "resumed": False, "config": key})
+                if not quiet:
+                    st = "OK" if res.get("ok") else f"FAIL({res.get('error_code', 'ERR')})"
+                    sys.stderr.write(f"[origin-batch {idx}/{total_n}] {st} {cp.name} ({res.get('elapsed_s')}s, attempts={attempts}, pid={res.get('origin_pid')})\n")
+                    sys.stderr.flush()
+            ordered_results.append({**res, "resumed": False, "attempts": attempts, "config": key})
     finally:
         if to_execute:
             slot.cleanup(log_stderr=len(ordered_results) != len(resolved) or any(not r.get("ok") for r in ordered_results))
@@ -705,6 +771,8 @@ def run_parallel(
         "task_count": len(resolved),
         "total_elapsed_s": round(elapsed_s, 2),
         "unique_origin_pids_used": len(all_seen_pids),
+        "recycles_done": recycles_done,
+        "retries_done": retries_done,
         **origin_lifecycle,
         "origin_pids_reaped": force_reaped_total,
         "process_leak_audit": process_leak_audit,
@@ -728,6 +796,9 @@ def main() -> int:
     parser.add_argument("--fix", action="store_true")
     parser.add_argument("--skip-local-guard", action="store_true")
     parser.add_argument("--no-post-audit", action="store_true")
+    parser.add_argument("--recycle-every", type=int, default=4, help="Cleanly recycle isolated Origin slot every N tasks (0 disables).")
+    parser.add_argument("--max-retries", type=int, default=1, help="Auto-retry count on transient TASK_TIMEOUT/WORKER_EOF.")
+    parser.add_argument("--quiet", action="store_true", help="Suppress stderr progress/heartbeat lines.")
     args = parser.parse_args()
 
     cfgs: List[Path] = list(args.configs)
@@ -749,6 +820,9 @@ def main() -> int:
         mode=args.mode,
         resume=args.resume,
         manifest_out=args.manifest_out,
+        recycle_every=args.recycle_every,
+        max_retries=args.max_retries,
+        quiet=args.quiet,
     )
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0 if res["status"] == "ok" else 2

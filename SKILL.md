@@ -62,15 +62,15 @@ pwsh -NoProfile -File $local plot-and-embed .\fig1.json .\fig2.json .\fig3.json 
 - **`.opju` 空图窗清理、无框图例与剪贴板防抖**：`scripts\opju_polish.py` 保存 `.opju` 前结合 `plot_list()` 与 `DataPlots.Count` 自动关闭 0 曲线空图窗（杜绝空白 `Graph2` 误嵌进 PPT），统一执行 `Legend.background = 0; Legend.frame = 0;` 无框图例与多曲线左 Y 轴标题回写；`postprocess\embed_ppt.py` 选图窗按 `(plot_count, layer_count)` 排序、拒绝 0 曲线空图，并内置 Windows 剪贴板重试与非 HGLOBAL 格式异常隔离。
 - **PPT 排布与跨子图一致性门禁**：`embed_ppt.py` 与 `build_journal_figure.py` 支持 **`grid_1x3`**（16:9 三栏等宽紧凑横排，适合 3 张等权子图）、`grid_2x2`、`grid_1x2`、`hero_left_1x2`、`hero_top_2x1` 与 `one_per_slide`；所有布局均按实际 OLE 图框顶边贴齐子图标题（自动渲染 `E_F`、`E_VBM`、`HfO2`、`V_O^2+`、`g(r)` 等原生上下标/斜体）。同一页 PPT 必须统一使用**单一绘图主题**（推荐 `dft_mlip_nature` 无衬线体），拼版结束自动运行 `consistency_audit`，检测同页混用主题（`MIXED_SLIDE_THEME`）或 OLE 缩放倍率差超 15%（`MIXED_OLE_SCALE_FACTOR`）并发出告警。
 ## Origin 自动化实例、进程防泄漏与 `.opju` 工程完整性
-- **四层进程防泄漏与隔离**：出图、MCP 和 PPT OLE 提取共享 Windows 自动化槽位（`Global\SciOriginLocalAutomation`），COM 启动额外受跨进程互斥锁 `Global\OriginSciLocal_COM_Init` 保护；`parallel_runner.py` 用 Win32 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）绑定 worker 子进程树；认领新增 `-Embedding` 进程时写入 `(PID, create_time, nonce)` 双因子记录，超时与收尾仅回收已验证的归属 PID，绝不触碰桌面交互 Origin（`/dde`）；回归与拼版结束均执行 `Origin64.exe -Embedding` / `POWERPNT.exe` / `wpp.exe` 零残留门禁。
+- **五层多图批处理防卡死与进程防泄漏**：`parallel_runner.py` 针对多图并发自动串行化至单隔离 COM 槽位，默认每 4 张图自动干净回收重启一次（`--recycle-every 4`）、遇到偶发超时/管道异常自动强杀新产生孤儿 `-Embedding` 并重试 1 次（`--max-retries 1`）、实时向 `stderr` 输出逐图进度与心跳日志（杜绝假死）；同时结合出图、MCP 和 PPT OLE 提取共享 Windows 自动化槽位（`Global\SciOriginLocalAutomation`），COM 启动额外受跨进程互斥锁 `Global\OriginSciLocal_COM_Init` 保护；`parallel_runner.py` 用 Win32 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）绑定 worker 子进程树；认领新增 `-Embedding` 进程时写入 `(PID, create_time, nonce)` 双因子记录，超时与收尾仅回收已验证的归属 PID，绝不触碰桌面交互 Origin（`/dde`）；回归与拼版结束均执行 `Origin64.exe -Embedding` / `POWERPNT.exe` / `wpp.exe` 零残留门禁。
 - **双版本 Origin（2025 / 2026）与窗口上限**：Windows COM（`Origin.Application`）同一时刻只绑定一个注册版本。运行 `switch-origin` 可立即查看本机已安装的 Origin 2025/2026 路径与当前 COM 绑定，并给出管理员一键切换命令（`/regserver`），方便在学习版（12 窗口上限）与完整版之间切换。
 - **`.opju` 数据表与标题自动补全**（`scripts\opju_polish.py`）：在 `op.save()` 前自动清理空默认 `Book1`（单图仅占 2 个窗口：1 个数据工作簿 + 1 个图窗，兼容学习版 12 窗口上限）；为数据表自动补全 X/Y 分离的 `Units` 与 `Comments`；在图顶居中补加原生 `GraphTitle`（按页面百分比坐标精确定位，通过 `rendered_audit` 100/100 校验）；并执行 `win -s T` 平铺，双击打开 `.opju` 时同时看到数据表和图。
 
 ## 精选零网格高对比出版级主题库与数据场景配色决策（`styles\themes.json` & `styles\scenario_rules.json`）
 - **全局默认主题：`dft_mlip_nature`**（未传 `--theme` 时所有模板统一套用，确保同页 PPT / 多面板风格完全一致；传入不存在的 `--theme` 返回 `UNKNOWN_THEME`）。
 - **统一视觉规范**：100% 纯白底 **零背景网格**、纯黑封闭四边框 + 向内刻度、粗体 Arial、无框图例、**黑色大空心圆 `○` 标 DFT/实验真值 + 3.0~3.5 pt（PPT/组合图）/ 1.6 pt（期刊）平滑粗实线画模型曲线**。
-- **9 套精选零网格主题**：
-  - **DFT / MLIP 与无序分类核心（4 套）**：`dft_mlip_nature`（默认）、`nature_jewel_crisp`（高饱和钴蓝/朱红/翠绿/琥珀）、`nature_hero_accent`（朱红主角高亮 + 灰蓝基线）、`okabe_ito_cvd`（*Nature Methods* 推荐通用色盲安全色板）。
+- **10 套精选零网格主题（含 NC / npj 开放极简风）**：
+  - **DFT / MLIP 与无序分类核心（5 套）**：`dft_mlip_nature`（默认）、`nature_editorial_open`（NC / npj 顶刊开放 L 形细炭黑轴 `#222222` + 向外短刻度 + 常规体刻度 + 印刷低饱和色板 `nature_editorial_print`，`--journal nc|npj` 自动推荐）、`nature_jewel_crisp`（高饱和钴蓝/朱红/翠绿/琥珀）、`nature_hero_accent`（朱红主角高亮 + 灰蓝基线）、`okabe_ito_cvd`（*Nature Methods* 推荐通用色盲安全色板）。
   - **连续/多曲线扫描（2 套）**：`sweep_green_teal`（绿-青顺滑渐变）、`crameri_batlow`（Fabio Crameri 感知均匀、色盲与黑白打印双安全）。
   - **专项顶刊与黑白安全（3 套）**：`aps_prl_serif`（无网格全 Times New Roman 衬线体）、`semi_iedm_vlsi_bench`（IEEE IEDM/VLSI 深蓝/绯红高对比）、`ieee_bw_safe`（亮度阶梯排序 + 强制线型/符号冗余编码）。
 - **不同数据场景 → 主题与配色速查决策表**（吸收 *Nature Methods* Okabe-Ito、Fabio Crameri *Scientific Colour Maps*、`SciencePlots` Paul Tol、`ggsci` 与 `scientific-ppt-illustration` 语义色板纪律）：

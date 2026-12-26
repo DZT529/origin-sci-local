@@ -153,10 +153,30 @@
         "不要在同一张组合图里混用 Arial 无衬线体与 Times New Roman 衬线体",
         "不要开启浅灰背景网格线"
       ]
+    },
+    "nc_npj_editorial": {
+      "label_zh": "Nature Communications / npj 顶刊开放极简风（Open-L 细炭黑轴 + 印刷级低饱和色板）",
+      "data_type": "nc_npj_editorial",
+      "when_to_use": "投稿 Nature Communications、npj Computational Materials 等 Nature Portfolio 期刊，追求透气开放 L 轴、常规体刻度与克制印刷色板。",
+      "recommended_theme": "nature_editorial_open",
+      "recommended_palette": "nature_editorial_print",
+      "fallback_palettes": ["nature_materials_soft", "okabe_ito", "paul_tol_muted"],
+      "recommended_templates": ["tpl_neb_barrier", "tpl_mlip_error_cdf", "tpl_line_band", "tpl_parity_scatter", "tpl_box_jitter"],
+      "max_recommended_series": 5,
+      "encoding_rules": {
+        "axes_hierarchy": "隐藏上/右框线（Open-L），左/底轴用细炭黑 #222222 + 向外短刻度；轴标题加粗，刻度数字与无框图例保持常规体 Regular",
+        "palette_tone": "印刷级低饱和石板钴蓝 #2B6CB0 / 陶土砖红 #C84B31 / 桉树青绿 #2A8C7A，辅以半透明置信带与白色外描边标记"
+      },
+      "anti_patterns": [
+        "不要在 NC/npj 开放轴图里叠加背景网格线或粗黑四面封闭框",
+        "不要把刻度数字和图例全部加粗，保留轴标题粗体与刻度常规体的字重阶梯"
+      ]
     }
   },
   "journal_layout_specs": {
-    "nature": {"single_mm": 89.0, "double_mm": 183.0, "tag_style": "nature", "font": "Arial", "min_pt": 7.0, "dpi": 300},
+    "nature": {"single_mm": 89.0, "double_mm": 183.0, "tag_style": "nature", "font": "Arial", "min_pt": 5.0, "max_pt": 7.0, "panel_tag_pt": 8.0, "dpi": 300},
+    "nc": {"single_mm": 88.0, "double_mm": 180.0, "tag_style": "nature", "font": "Arial", "min_pt": 5.0, "max_pt": 7.0, "panel_tag_pt": 8.0, "dpi": 300},
+    "npj": {"single_mm": 88.0, "double_mm": 180.0, "tag_style": "nature", "font": "Arial", "min_pt": 5.0, "max_pt": 7.0, "panel_tag_pt": 8.0, "dpi": 300},
     "science": {"single_mm": 55.0, "double_mm": 184.0, "tag_style": "science", "font": "Arial", "min_pt": 7.0, "dpi": 300},
     "cell": {"single_mm": 85.0, "double_mm": 174.0, "tag_style": "science", "font": "Arial", "min_pt": 7.0, "dpi": 300},
     "acs": {"single_mm": 82.55, "double_mm": 178.0, "tag_style": "paren", "font": "Arial", "min_pt": 7.0, "dpi": 600},

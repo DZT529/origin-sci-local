@@ -3,7 +3,7 @@
     "description": "Curated zero-grid, high-contrast publication plotting themes (pure white background, crisp black closed box, inward ticks, open-circle truth + thick solid model curves).",
     "default": "dft_mlip_nature",
     "groups": {
-      "dft_mlip": ["dft_mlip_nature", "nature_jewel_crisp", "nature_hero_accent", "okabe_ito_cvd"],
+      "dft_mlip": ["dft_mlip_nature", "nature_editorial_open", "nature_jewel_crisp", "nature_hero_accent", "okabe_ito_cvd"],
       "sequential_sweep": ["sweep_green_teal", "crameri_batlow"],
       "journal_specialty": ["aps_prl_serif", "semi_iedm_vlsi_bench", "ieee_bw_safe"]
     }
@@ -16,6 +16,15 @@
       "palette": "dft_mlip_semantic",
       "refined_profile": "device_crisp",
       "soft_ink": false
+    },
+    "nature_editorial_open": {
+      "group": "dft_mlip",
+      "label": "Nature / NC / npj Editorial Open-L (Zero grid, open-L thin #222222 axes, outward ticks, Regular tick labels + Bold titles, muted print palette)",
+      "style_preset": "style_arial_clean",
+      "palette": "nature_editorial_print",
+      "refined_profile": "nature_editorial_open",
+      "style_architecture": "nature_editorial_open",
+      "soft_ink": true
     },
     "nature_jewel_crisp": {
       "group": "dft_mlip",

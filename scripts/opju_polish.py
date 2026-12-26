@@ -214,7 +214,8 @@ def _write_report(report: Dict[str, Any]) -> None:
 
 def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Optional[Path] = None) -> Dict[str, Any]:
     """Polish currently open Origin project in-memory right before op.save()."""
-    meta = _extract_project_meta(_load_cfg(cfg_path))
+    cfg_data = _load_cfg(cfg_path)
+    meta = _extract_project_meta(cfg_data)
     deleted_empty: List[str] = []
     updated_cols = 0
     non_empty_books: List[str] = []
@@ -458,7 +459,31 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                     if gp is None:
                         continue
                     op.lt_exec(f'win -a "{gname}"; page.color = color(255, 255, 255);')
-                    if arch in ("nature_open_minimal", "nature_direct_label"):
+                    if arch == "nature_editorial_open":
+                        lw_ed = "1.4" if is_ppt else "0.9"
+                        leg_ed = "18.0" if is_ppt else "7.0"
+                        for gl in gp:
+                            gl.lt_exec(
+                                "layer.color = color(255, 255, 255); "
+                                "layer.frame = 0; "
+                                "layer.x.showAxes = 1; layer.y.showAxes = 1; "
+                                "layer.x2.showAxes = 0; layer.y2.showAxes = 0; "
+                                "layer.x.color = color(34, 34, 34); layer.y.color = color(34, 34, 34); "
+                                f"layer.x.thickness = {lw_ed}; layer.y.thickness = {lw_ed}; "
+                                "layer.x.ticks = 1; layer.y.ticks = 1; "
+                                "layer.x2.ticks = 0; layer.y2.ticks = 0; "
+                                "layer.x.minorTicks = 0; layer.y.minorTicks = 0; "
+                                "layer.x.grid.show = 0; layer.y.grid.show = 0; "
+                                "layer.x.label.font = font(\"Arial\"); layer.y.label.font = font(\"Arial\"); "
+                                "layer.x.label.bold = 0; layer.y.label.bold = 0; "
+                                "layer.x.label.color = color(51, 65, 85); layer.y.label.color = color(51, 65, 85); "
+                                "if (exist(xb, 16)) { xb.font = font(\"Arial\"); xb.color = color(30, 41, 59); }; "
+                                "if (exist(yl, 16)) { yl.font = font(\"Arial\"); yl.color = color(30, 41, 59); }; "
+                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.fsize = {leg_ed}; Legend.linespace = 85; Legend.color = color(30, 41, 59); Legend.background = 0; Legend.frame = 0; }}; "
+                                f"if (exist(GraphTitle, 16)) {{ GraphTitle.font = font(\"Arial\"); GraphTitle.fsize = {title_fs}; GraphTitle.color = color(15, 23, 42); }};"
+                            )
+                        arch_applied = arch
+                    elif arch in ("nature_open_minimal", "nature_direct_label"):
                         for gl in gp:
                             gl.lt_exec(
                                 "layer.color = color(255, 255, 255); "
@@ -780,7 +805,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 # Enforce harmonized visual skeleton (2.2pt crisp black frame, unified Legend fsize, pure black bold ink)
                                 # Note: Origin 2025b LabTalk text objects (xb/yl/Legend) do NOT support .bold; bolding requires \b(...) markup.
                                 is_dual_y_graph = (not is_multi_panel) and (len(gp) == 2)
-                                if arch != "aps_prl_serif":
+                                if arch not in ("aps_prl_serif", "nature_editorial_open"):
                                     # Visual Weight Guard: frame (1.8pt PPT / 1.0pt journal) stays slimmer than data curves (3.4pt / 1.8pt)
                                     frame_lw = "1.8" if is_ppt_page else "1.0"
                                     uni_leg_fs = "19.0" if is_ppt_page else "9.5"
@@ -825,7 +850,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                             _xl, _xu = str(_xp.get("label") or "").strip(), str(_xp.get("unit") or "").strip()
                                             if _xl and _xu and f"({_xu})" not in _xl:
                                                 _full_x = f"{_xl} ({_xu})".replace('"', "'")
-                                                gl.lt_exec(f'if (exist(xb, 16)) {{ xb.text$ = "\b({_full_x})"; }};')
+                                                gl.lt_exec(f'if (exist(xb, 16)) {{ xb.text$ = "\\b({_full_x})"; }};')
                                         except Exception:
                                             pass
                                     legend_polished = True
@@ -881,7 +906,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                                 gl.lt_exec(f'if (exist({obj_nm}, 16)) {{ {obj_nm}.text$ = "\\b({esc_t})"; }};')
                                                 legend_polished = True
                                         cur_leg = str(op.get_lt_str("Legend.text$") or "")
-                                        if cur_leg:
+                                        if cur_leg and arch != "nature_editorial_open":
                                             import re as _re
                                             if "%(" in cur_leg and "@C" not in cur_leg:
                                                 cur_leg = _re.sub(r"%\((\d+)\)", r"%(\1,@C)", cur_leg)

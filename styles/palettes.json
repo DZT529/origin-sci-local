@@ -4,6 +4,17 @@
     "default": "nature_materials_soft"
   },
   "palettes": {
+    "nature_editorial_print": {
+      "label": "Nature / NC / npj Editorial Print (Muted slate-cobalt, terracotta, eucalyptus-teal, plum, warm ochre, cool slate)",
+      "colors": [
+        "#1E293B",
+        "#2B6CB0",
+        "#C84B31",
+        "#2A8C7A",
+        "#7C5BA6",
+        "#C88A2E"
+      ]
+    },
     "aps_prl_classic": {
       "label": "APS / Physical Review Letters Classic (Prussian blue, brick crimson, forest green, plum, burnt ochre)",
       "colors": [

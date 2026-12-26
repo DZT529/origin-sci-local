@@ -216,6 +216,8 @@ def recommend_style(
             chosen_key = "grayscale_print"
         elif j_low in ("aps", "prl", "prb"):
             chosen_key = "physics_serif"
+        elif j_low in ("nc", "nature_communications", "npj", "npj_compumats") and dt not in ("diverging", "signed", "error_matrix", "heatmap", "sequential", "sweep", "continuous", "gradient", "dual_y", "coupled"):
+            chosen_key = "nc_npj_editorial"
         elif dt in ("diverging", "signed", "error_matrix", "heatmap"):
             chosen_key = "diverging_signed"
         elif dt in ("sequential", "sweep", "continuous", "gradient"):
