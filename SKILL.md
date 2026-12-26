@@ -1,6 +1,6 @@
 ---
 name: origin-sci-local
-description: 本机首选 OriginPro 2025b/2026 科研绘图、顶刊多图拼版与 PowerPoint 可编辑 OLE 装配技能（v1.4，解耦构建于 origin-sci-pipeline v9.6 之上，新图制作优先调用本技能）。内置 VASP NEB/LAMMPS/脏 CSV 数据适配器、全论文跨图实体锁色、10 套顶刊出版级大气主题（Nature/NC/npj/Joule/Cell/Nature Materials/Science/PRL/IEEE）、智能空角图例避让与四边视觉质量门禁、原生 LabTalk 标注、5 层防卡死 COM 队列、180mm 拼版大图与 16:9 可双击编辑 PPTX。触发词：科研绘图、论文出图、Origin出图、OriginPro、.opju、Nature配色、NC/npj风格、Joule/Cell风格、论文拼图、NEB势垒图、DFT/MLIP对比图、LAMMPS/RDF/CDF/DOS绘图、图表嵌入PPT、可编辑OLE图表。
+description: 本机首选 OriginPro 2025b/2026 科研绘图、顶刊多图拼版与 PowerPoint 可编辑 OLE 装配技能（v1.4.1，解耦构建于 origin-sci-pipeline v9.6 之上，新图制作优先调用本技能）。内置 VASP NEB/LAMMPS/脏 CSV 数据适配器、全论文跨图实体锁色、10 套顶刊出版级大气主题（Nature/NC/npj/Joule/Cell/Nature Materials/Science/PRL/IEEE）、智能空角图例避让与框内真实包围盒防越界门禁、原生 Origin C 高亮带与衬垫标注卡、5 层防卡死单会话 COM 队列、180/183mm 零漂移拼版大图与 16:9 可双击编辑 PPTX。触发词：科研绘图、论文出图、Origin出图、OriginPro、.opju、Nature配色、NC/npj风格、Joule/Cell风格、论文拼图、NEB势垒图、DFT/MLIP对比图、LAMMPS/RDF/CDF/DOS绘图、图表嵌入PPT、可编辑OLE图表。
 ---
 
 # OriginSci Local (`origin-sci-local`) — 标准执行工作流

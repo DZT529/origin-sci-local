@@ -16,8 +16,10 @@ Runs right before `op.save(...)` inside the active Origin session:
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -26,6 +28,408 @@ try:
 except Exception:
     def format_origin_richtext(text: str) -> str:
         return str(text or "")
+
+
+_POLISHED_GRAPHS: Dict[Tuple[int, str], Dict[str, Any]] = {}
+_OC_LOADED_APPS: set[int] = set()
+
+_ORIGIN_C_HELPERS_SRC = r"""#include <Origin.h>
+
+static void _sciorigin_set_int_node(TreeNode& tnParent, LPCSTR lpcszTag, int nVal)
+{
+    if(!tnParent.IsValid()) return;
+    TreeNode tn = tnParent.GetNode(lpcszTag);
+    if(tn.IsValid())
+        tn.nVal = nVal;
+}
+
+int sciorigin_local_set_layer_frame(string strGraph, int nLayer0, int nOpenL, int nDualPrimary)
+{
+    GraphPage gp(strGraph);
+    if(!gp.IsValid()) return 0;
+    if(nLayer0 < 0) return 0;
+    GraphLayer gl = gp.Layers(nLayer0);
+    if(!gl.IsValid()) return 0;
+
+    Tree tr;
+    tr = gl.GetFormat(FPB_ALL, FOB_ALL, TRUE, TRUE);
+    TreeNode tnDisp = tr.Root.GetNode("Display");
+    _sciorigin_set_int_node(tnDisp, "ShowFrame", 0);
+
+    TreeNode tnAxes = tr.Root.GetNode("Axes");
+    TreeNode tnX = tnAxes.GetNode("X");
+    TreeNode tnY = tnAxes.GetNode("Y");
+    TreeNode tnTop = tnX.GetNode("Ticks").GetNode("TopTicks");
+    TreeNode tnRight = tnY.GetNode("Ticks").GetNode("RightTicks");
+    if(nOpenL)
+    {
+        _sciorigin_set_int_node(tnTop, "Show", 0);
+        _sciorigin_set_int_node(tnTop, "LineShow", 0);
+        _sciorigin_set_int_node(tnRight, "Show", 0);
+        _sciorigin_set_int_node(tnRight, "LineShow", 0);
+    }
+    else
+    {
+        _sciorigin_set_int_node(tnTop, "LineShow", 1);
+        _sciorigin_set_int_node(tnRight, "LineShow", nDualPrimary ? 0 : 1);
+        if(nDualPrimary)
+            _sciorigin_set_int_node(tnRight, "Show", 0);
+    }
+    if(0 == gl.UpdateThemeIDs(tr.Root))
+    {
+        if(gl.ApplyFormat(tr, TRUE, TRUE))
+            return 1;
+    }
+    return 0;
+}
+
+int sciorigin_local_add_band(string strGraph, int nLayer0, string strName, double dLeftPct, double dTopPct, double dWidthPct, double dHeightPct, int nR, int nG, int nB, int nTransp)
+{
+    GraphPage gp(strGraph);
+    if(!gp.IsValid()) return 0;
+    if(nLayer0 < 0) return 0;
+    GraphLayer gl = gp.Layers(nLayer0);
+    if(!gl.IsValid()) return 0;
+
+    GraphObject go = gl.GraphObjects(strName);
+    if(!go.IsValid())
+        go = gl.CreateGraphObject(GROT_RECT, strName);
+    if(!go.IsValid()) return 0;
+
+    int nOCol = 16777216 + (nB & 255) * 65536 + (nG & 255) * 256 + (nR & 255);
+    Tree tr;
+    tr = go.GetFormat(FPB_ALL, FOB_ALL, TRUE, TRUE);
+    tr.Root.Dimension.Units.nVal = 6;
+    tr.Root.Dimension.Attachment.nVal = 0;
+    tr.Root.Dimension.Left.dVal = dLeftPct;
+    tr.Root.Dimension.Top.dVal = dTopPct;
+    tr.Root.Dimension.Width.dVal = dWidthPct;
+    tr.Root.Dimension.Height.dVal = dHeightPct;
+    tr.Root.Fill.Color.nVal = nOCol;
+    tr.Root.Fill.Pattern.Style.nVal = 0;
+    tr.Root.Fill.Transparency.nVal = nTransp;
+    tr.Root.Border.Color.nVal = -4;
+    tr.Root.Border.Width.dVal = 0;
+    tr.Root.BehindData.nVal = 1;
+    tr.Root.Transparency.nVal = nTransp;
+    tr.Root.FillOnlyAlpha.nVal = 1;
+    tr.Root.Clip.nVal = 1;
+    if(0 == go.UpdateThemeIDs(tr.Root))
+    {
+        if(go.ApplyFormat(tr, TRUE, TRUE))
+            return 1;
+    }
+    return 0;
+}
+
+int sciorigin_local_style_callout(string strGraph, int nLayer0, string strName, int nBox, int nBorderR, int nBorderG, int nBorderB, int nFillR, int nFillG, int nFillB, int nHAlign)
+{
+    GraphPage gp(strGraph);
+    if(!gp.IsValid()) return 0;
+    if(nLayer0 < 0) return 0;
+    GraphLayer gl = gp.Layers(nLayer0);
+    if(!gl.IsValid()) return 0;
+    GraphObject go = gl.GraphObjects(strName);
+    if(!go.IsValid()) return 0;
+
+    int nBCol = 16777216 + (nBorderB & 255) * 65536 + (nBorderG & 255) * 256 + (nBorderR & 255);
+    int nFCol = 16777216 + (nFillB & 255) * 65536 + (nFillG & 255) * 256 + (nFillR & 255);
+    Tree tr;
+    tr = go.GetFormat(FPB_ALL, FOB_ALL, TRUE, TRUE);
+    tr.Root.Alignment.Horizontal.nVal = nHAlign;
+    tr.Root.Alignment.Vertical.nVal = 1;
+    if(nBox)
+    {
+        double dPadX = (nBox == 2) ? 8 : 30;
+        double dPadY = (nBox == 2) ? 6 : 20;
+        tr.Root.Background.Dimension.Unit.nVal = 1;
+        tr.Root.Background.Dimension.Left.dVal = dPadX;
+        tr.Root.Background.Dimension.Top.dVal = dPadY;
+        tr.Root.Background.Dimension.Right.dVal = dPadX;
+        tr.Root.Background.Dimension.Bottom.dVal = dPadY;
+        tr.Root.Background.Border.Color.nVal = (nBox == 2) ? -4 : nBCol;
+        tr.Root.Background.Border.Style.nVal = 0;
+        tr.Root.Background.Border.Width.dVal = (nBox == 2) ? 0 : 0.65;
+        tr.Root.Background.Fill.Color.nVal = nFCol;
+        tr.Root.Background.Fill.Pattern.Style.nVal = 0;
+        tr.Root.Transparency.nVal = (nBox == 2) ? 0 : 8;
+        tr.Root.FillOnlyAlpha.nVal = 1;
+    }
+    if(0 == go.UpdateThemeIDs(tr.Root))
+    {
+        if(go.ApplyFormat(tr, TRUE, TRUE))
+            return 1;
+    }
+    return 0;
+}
+"""
+
+
+def reset_session_state() -> None:
+    """Clear per-project polished-graph cache whenever Origin starts a fresh project (op.new)."""
+    _POLISHED_GRAPHS.clear()
+
+
+def _ensure_origin_c_helpers(app: Any) -> bool:
+    app_id = id(app)
+    if app_id in _OC_LOADED_APPS:
+        return True
+    try:
+        tmp_dir = Path(os.environ.get("TEMP") or tempfile.gettempdir())
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        oc_file = tmp_dir / f"sciorigin_local_oc_{os.getpid()}.c"
+        if not oc_file.is_file() or oc_file.read_text(encoding="utf-8") != _ORIGIN_C_HELPERS_SRC:
+            oc_file.write_text(_ORIGIN_C_HELPERS_SRC, encoding="utf-8")
+        # Origin's Windows run.LoadOC validator requires native backslash separators (forward slashes return rc=3)
+        oc_path_lt = str(oc_file.resolve()).replace('"', "'")
+        rc = float(app.LT_evaluate(f'run.LoadOC("{oc_path_lt}", 16)'))
+        if math.isfinite(rc) and int(round(rc)) == 0:
+            _OC_LOADED_APPS.add(app_id)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _apply_oc_layer_frame(app: Any, gname: str, layer_idx0: int, *, open_l: bool, dual_primary: bool = False) -> bool:
+    if not _ensure_origin_c_helpers(app):
+        return False
+    try:
+        gn_esc = _sanitize_lt_str(gname)
+        rc = float(
+            app.LT_evaluate(
+                f'sciorigin_local_set_layer_frame("{gn_esc}", {int(layer_idx0)}, {1 if open_l else 0}, {1 if dual_primary else 0})'
+            )
+        )
+        return math.isfinite(rc) and int(round(rc)) == 1
+    except Exception:
+        return False
+
+
+def _axis_frac(val: float, a_from: float, a_to: float, is_log: bool = False) -> float:
+    if is_log and val > 0.0 and a_from > 0.0 and a_to > 0.0:
+        denom = math.log10(a_to) - math.log10(a_from)
+        if abs(denom) > 1e-12:
+            return max(0.0, min(1.0, (math.log10(val) - math.log10(a_from)) / denom))
+    denom = a_to - a_from
+    if abs(denom) > 1e-12:
+        return max(0.0, min(1.0, (val - a_from) / denom))
+    return 0.0
+
+
+def _frac_to_axis(frac: float, a_from: float, a_to: float, is_log: bool = False) -> float:
+    f = max(0.0, min(1.0, float(frac)))
+    if is_log and a_from > 0.0 and a_to > 0.0:
+        la = math.log10(a_from)
+        lb = math.log10(a_to)
+        return 10.0 ** (la + f * (lb - la))
+    return a_from + f * (a_to - a_from)
+
+
+def _axis_frac_raw(val: float, a_from: float, a_to: float, is_log: bool = False) -> float:
+    if is_log and val > 0.0 and a_from > 0.0 and a_to > 0.0:
+        denom = math.log10(a_to) - math.log10(a_from)
+        if abs(denom) > 1e-12:
+            return (math.log10(val) - math.log10(a_from)) / denom
+    denom = a_to - a_from
+    if abs(denom) > 1e-12:
+        return (val - a_from) / denom
+    return 0.0
+
+
+def _frac_to_axis_raw(frac: float, a_from: float, a_to: float, is_log: bool = False) -> float:
+    f = float(frac)
+    if is_log and a_from > 0.0 and a_to > 0.0:
+        la = math.log10(a_from)
+        lb = math.log10(a_to)
+        return 10.0 ** (la + f * (lb - la))
+    return a_from + f * (a_to - a_from)
+
+
+def _apply_panel_major_steps(app: Any, gl: Any, p_cfg: Dict[str, Any], *, is_dual_overlay: bool = False) -> bool:
+    """Honor explicit quantitative linear major_step on X/Y1/Y2 axes and un-tilt <=6 clean X ticks."""
+    if not isinstance(p_cfg, dict):
+        return False
+    applied = False
+    x_cfg = p_cfg.get("x_axis") if isinstance(p_cfg.get("x_axis"), dict) else {}
+    x_ms_raw = x_cfg.get("major_step", x_cfg.get("tick_step", x_cfg.get("step")))
+    if (
+        x_ms_raw is not None
+        and str(x_cfg.get("scale") or "linear").strip().lower() not in ("log", "log10")
+        and str(x_cfg.get("axis_kind") or "quantitative").strip().lower() != "categorical"
+        and not x_cfg.get("categories")
+    ):
+        try:
+            x_ms = float(x_ms_raw)
+            xf = float(app.LT_evaluate("layer.x.from"))
+            xt = float(app.LT_evaluate("layer.x.to"))
+            lo_x, hi_x = min(xf, xt), max(xf, xt)
+            if math.isfinite(x_ms) and x_ms > 0.0 and math.isfinite(lo_x) and math.isfinite(hi_x) and hi_x > lo_x:
+                qx = lo_x / x_ms
+                kx = round(qx) if abs(qx - round(qx)) <= 1e-7 else math.ceil(qx)
+                ft_x = round(kx * x_ms, 10)
+                n_tx = int(math.floor(((hi_x - ft_x) / x_ms) + 1e-7)) + 1 if ft_x <= (hi_x + 1e-9) else 0
+                cmd_x = f"layer.x.inc = {x_ms:g}; "
+                if ft_x <= hi_x + 1e-9:
+                    cmd_x += f"layer.x.firstTick = {ft_x:g}; "
+                rot_pol = (x_cfg.get("tick_policy") or {}).get("rotation") if isinstance(x_cfg.get("tick_policy"), dict) else None
+                if (not is_dual_overlay) and 1 <= n_tx <= 6 and rot_pol is None:
+                    cmd_x += "layer.x.label.rotate = 0; "
+                gl.lt_exec(cmd_x)
+                applied = True
+        except Exception:
+            pass
+
+    y_key = "y2_axis" if is_dual_overlay else "y1_axis"
+    y_cfg = p_cfg.get(y_key) if isinstance(p_cfg.get(y_key), dict) else {}
+    y_ms_raw = y_cfg.get("major_step", y_cfg.get("tick_step", y_cfg.get("step")))
+    if (
+        y_ms_raw is not None
+        and str(y_cfg.get("scale") or "linear").strip().lower() not in ("log", "log10")
+        and str(y_cfg.get("axis_kind") or "quantitative").strip().lower() != "categorical"
+        and not y_cfg.get("categories")
+    ):
+        try:
+            y_ms = float(y_ms_raw)
+            yf = float(app.LT_evaluate("layer.y2.from" if is_dual_overlay else "layer.y.from"))
+            yt = float(app.LT_evaluate("layer.y2.to" if is_dual_overlay else "layer.y.to"))
+            lo_y, hi_y = min(yf, yt), max(yf, yt)
+            if math.isfinite(y_ms) and y_ms > 0.0 and math.isfinite(lo_y) and math.isfinite(hi_y) and hi_y > lo_y:
+                qy = lo_y / y_ms
+                ky = round(qy) if abs(qy - round(qy)) <= 1e-7 else math.ceil(qy)
+                ft_y = round(ky * y_ms, 10)
+                if is_dual_overlay:
+                    cmd_y = f"layer.y.inc = {y_ms:g}; layer.y2.inc = {y_ms:g}; "
+                    if ft_y <= hi_y + 1e-9:
+                        cmd_y += f"layer.y.firstTick = {ft_y:g}; layer.y2.firstTick = {ft_y:g}; "
+                else:
+                    cmd_y = f"layer.y.inc = {y_ms:g}; "
+                    if ft_y <= hi_y + 1e-9:
+                        cmd_y += f"layer.y.firstTick = {ft_y:g}; "
+                gl.lt_exec(cmd_y)
+                applied = True
+        except Exception:
+            pass
+    return applied
+
+
+def _harmonize_axis_tick_label_pt(app: Any, gl: Any) -> bool:
+    """Guard against categorical X tick-label point-size over-compensation (>1.25x peer Y axis)."""
+    try:
+        x_pt = float(app.LT_evaluate("layer.x.label.pt"))
+        y_pt = float(app.LT_evaluate("layer.y.label.pt"))
+        if math.isfinite(x_pt) and math.isfinite(y_pt) and 4.5 <= y_pt <= 30.0 and x_pt > y_pt * 1.25:
+            gl.lt_exec(f"layer.x.label.pt = {y_pt:.4f};")
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _query_layer_and_obj_page_pct(
+    op: Any,
+    app: Any,
+    gp: Any,
+    gl: Any,
+    layer_idx0: int,
+    obj_name: str,
+) -> Optional[Tuple[Tuple[float, float, float, float], Tuple[float, float, float, float], float, float]]:
+    """Return ((ll_pct, lt_pct, lw_pct, lh_pct), (ol_pct, ot_pct, ow_pct, oh_pct), pw_lu, ph_lu) without mutating layer.unit."""
+    try:
+        gl.activate()
+        gl.lt_exec("doc -uw;")
+        pw = float(app.LT_evaluate("page.width"))
+        ph = float(app.LT_evaluate("page.height"))
+        if not (math.isfinite(pw) and math.isfinite(ph) and pw > 0.0 and ph > 0.0):
+            return None
+        l_rect: Optional[Tuple[float, float, float, float]] = None
+        o_rect: Optional[Tuple[float, float, float, float]] = None
+        try:
+            import origin_builder as _ob  # type: ignore
+            lr = _ob._query_layer_rect_page_pct(op, gp, int(layer_idx0) + 1, {}, (20.0, 12.0, 72.0, 68.0))
+            if lr and len(lr) >= 4:
+                l_rect = (float(lr[0]), float(lr[1]), float(lr[2]), float(lr[3]))
+            or_pct = _ob._query_grobj_lt_bbox_page_pct(op, gp, int(layer_idx0) + 1, obj_name, refresh=True)
+            if or_pct and len(or_pct) == 4:
+                o_rect = (float(or_pct[0]), float(or_pct[1]), float(or_pct[2]), float(or_pct[3]))
+        except Exception:
+            pass
+        if l_rect is None:
+            u = int(round(float(app.LT_evaluate("layer.unit") or 1.0)))
+            ll = float(app.LT_evaluate("layer.left"))
+            lt = float(app.LT_evaluate("layer.top"))
+            lw = float(app.LT_evaluate("layer.width"))
+            lh = float(app.LT_evaluate("layer.height"))
+            pw_in = max(0.5, float(getattr(getattr(gp, "obj", None), "Width", 3.504) or 3.504))
+            ph_in = max(0.5, float(getattr(getattr(gp, "obj", None), "Height", 2.628) or 2.628))
+            if u == 2:
+                l_rect = ((ll / pw_in) * 100.0, (lt / ph_in) * 100.0, (lw / pw_in) * 100.0, (lh / ph_in) * 100.0)
+            elif u == 3:
+                l_rect = ((ll / (pw_in * 2.54)) * 100.0, (lt / (ph_in * 2.54)) * 100.0, (lw / (pw_in * 2.54)) * 100.0, (lh / (ph_in * 2.54)) * 100.0)
+            elif u == 4:
+                l_rect = ((ll / (pw_in * 25.4)) * 100.0, (lt / (ph_in * 25.4)) * 100.0, (lw / (pw_in * 25.4)) * 100.0, (lh / (ph_in * 25.4)) * 100.0)
+            else:
+                l_rect = (ll, lt, lw, lh)
+        if int(round(float(app.LT_evaluate(f"exist({obj_name}, 16)") or 0.0))) == 0:
+            return None
+        if o_rect is None:
+            ol_lu = float(app.LT_evaluate(f"{obj_name}.left"))
+            ot_lu = float(app.LT_evaluate(f"{obj_name}.top"))
+            ow_lu = float(app.LT_evaluate(f"{obj_name}.width"))
+            oh_lu = float(app.LT_evaluate(f"{obj_name}.height"))
+            if not all(math.isfinite(v) for v in (ol_lu, ot_lu, ow_lu, oh_lu)) or ow_lu <= 0.0 or oh_lu <= 0.0:
+                return None
+            o_rect = ((ol_lu / pw) * 100.0, (ot_lu / ph) * 100.0, (ow_lu / pw) * 100.0, (oh_lu / ph) * 100.0)
+        ll_p, lt_p, lw_p, lh_p = l_rect
+        ol_p, ot_p, ow_p, oh_p = o_rect
+        if not all(math.isfinite(v) for v in (ll_p, lt_p, lw_p, lh_p, ol_p, ot_p, ow_p, oh_p)):
+            return None
+        if lw_p <= 5.0 or lh_p <= 5.0 or ow_p <= 0.0 or oh_p <= 0.0:
+            return None
+        return ((ll_p, lt_p, lw_p, lh_p), (ol_p, ot_p, ow_p, oh_p), pw, ph)
+    except Exception:
+        return None
+
+
+def _reclamp_legend_in_frame(op: Any, app: Any, gp: Any, gl: Any, layer_idx0: int, *, is_ppt: bool = False) -> bool:
+    """Keep interior Legend strictly inside the active layer frame after Legend.fsize scaling."""
+    measured = _query_layer_and_obj_page_pct(op, app, gp, gl, layer_idx0, "Legend")
+    if measured is None:
+        return False
+    (ll_p, lt_p, lw_p, lh_p), (ol_p, ot_p, ow_p, oh_p), pw, ph = measured
+    cx_p = ol_p + 0.5 * ow_p
+    cy_p = ot_p + 0.5 * oh_p
+    # Only clamp interior legends (skip external header/page legends deliberately placed above the frame)
+    if not ((ll_p - 4.0) <= cx_p <= (ll_p + lw_p + 4.0) and (lt_p - 1.5) <= cy_p <= (lt_p + lh_p + 3.0)):
+        return False
+    pad_x = 1.45 if lw_p >= 45.0 else 1.15
+    pad_y = 1.35
+    changed = False
+    # If a horizontal multi-column legend slightly overflows a narrow Dual-Y frame, step fsize down gently (>=8.3 logical -> >=7.17pt PDF)
+    if (not is_ppt) and ow_p > (lw_p - 2.0 * pad_x):
+        try:
+            cur_fs = float(app.LT_evaluate("Legend.fsize") or 8.8)
+            if cur_fs > 8.3:
+                scale_need = max(8.3, round(cur_fs * ((lw_p - 2.0 * pad_x) / max(ow_p, 1.0)), 2))
+                gl.lt_exec(f"Legend.fsize = {scale_need};")
+                measured2 = _query_layer_and_obj_page_pct(op, app, gp, gl, layer_idx0, "Legend")
+                if measured2 is not None:
+                    (ll_p, lt_p, lw_p, lh_p), (ol_p, ot_p, ow_p, oh_p), pw, ph = measured2
+                    changed = True
+        except Exception:
+            pass
+    min_l = ll_p + pad_x
+    max_l = ll_p + lw_p - pad_x - ow_p
+    new_l = max(min_l, min(max_l, ol_p)) if max_l >= min_l else (ll_p + 0.5 * (lw_p - ow_p))
+    min_t = lt_p + pad_y
+    max_t = lt_p + lh_p - pad_y - oh_p
+    new_t = max(min_t, min(max_t, ot_p)) if max_t >= min_t else ot_p
+    if abs(new_l - ol_p) > 0.15 or abs(new_t - ot_p) > 0.15:
+        left_lu = (new_l / 100.0) * pw
+        top_lu = (new_t / 100.0) * ph
+        gl.lt_exec(f"Legend.attach = 1; Legend.left = {left_lu:.2f}; Legend.top = {top_lu:.2f};")
+        changed = True
+    return changed
 
 
 def _sanitize_lt_str(text: str) -> str:
@@ -75,6 +479,9 @@ def _extract_project_meta(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 "y_rich_label": str(ya.get("origin_rich_label") or "").strip(),
                 "y2_label": str(y2a.get("label") or "").strip(),
                 "y2_unit": str(y2a.get("unit") or "").strip(),
+                "y2_rich_label": str(y2a.get("origin_rich_label") or "").strip(),
+                "y1_color": str(ya.get("color") or "").strip(),
+                "y2_color": str(y2a.get("color") or "").strip(),
             }
             panel_list.append(item)
             nk = _norm_key(pid)
@@ -92,6 +499,9 @@ def _extract_project_meta(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "y_rich_label": "",
         "y2_label": str(cfg.get("y2_label") or "").strip(),
         "y2_unit": "",
+        "y2_rich_label": "",
+        "y1_color": "",
+        "y2_color": "",
     }
     # For multi-panel figures, prefer top-level project title; for single-panel, panel_title or title
     if len(panel_list) > 1:
@@ -102,6 +512,7 @@ def _extract_project_meta(cfg: Dict[str, Any]) -> Dict[str, Any]:
     so = cfg.get("style_overrides") if isinstance(cfg.get("style_overrides"), dict) else {}
     leg_so = so.get("legend") if isinstance(so.get("legend"), dict) else {}
     axes_so = so.get("axes") if isinstance(so.get("axes"), dict) else {}
+    typo_so = so.get("typography") if isinstance(so.get("typography"), dict) else {}
     legend_box = bool(leg_so.get("box", False))
     axes_frame = str(axes_so.get("frame") or "").strip().lower()
     return {
@@ -115,6 +526,11 @@ def _extract_project_meta(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "style_architecture": str(cfg.get("style_architecture") or "").strip(),
         "legend_box": legend_box,
         "axes_frame": axes_frame,
+        "tick_direction": str(axes_so.get("tick_direction") or "in").strip().lower(),
+        "minor_ticks_linear": int(axes_so.get("minor_ticks_linear", 0) or 0),
+        "box_lw_pt": float(axes_so.get("box_lw_pt") or 0.0),
+        "cfg_legend_pt": float(typo_so.get("legend_pt") or 0.0),
+        "cfg_font_weight": str(typo_so.get("font_weight") or "bold").strip().lower(),
         "canvas_aspect": str(cfg.get("canvas_aspect") or "standard").strip().lower(),
         "hide_title": bool(cfg.get("hide_title", False)),
         "semi_callout_lines": list(cfg.get("semi_callout_lines") or []),
@@ -180,7 +596,6 @@ def _polish_axis_title_obj(
         f'{txt_cmd}'
         f'{obj_name}.font = font("{font_name}"); '
         f'{obj_name}.fsize = {fsize}; '
-        f'{obj_name}.bold = {1 if bold else 0}; '
         f'{obj_name}.color = color({r}, {g}, {b}); '
         f'}};'
     )
@@ -221,9 +636,17 @@ def _write_report(report: Dict[str, Any]) -> None:
         pass
 
 
-def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Optional[Path] = None) -> Dict[str, Any]:
-    """Polish currently open Origin project in-memory right before op.save()."""
-    cfg_data = _load_cfg(cfg_path)
+def polish_live_project(
+    op: Any,
+    cfg_path: Optional[Path] = None,
+    save_path: Optional[Path] = None,
+    *,
+    stage: str = "before_save",
+    target_graph: str = "",
+    cfg_override: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Polish currently open Origin project at stage='before_export' (graph styling & annotations) and/or 'before_save' (workbook hygiene & window tiling)."""
+    cfg_data = cfg_override if (isinstance(cfg_override, dict) and cfg_override) else _load_cfg(cfg_path)
     meta = _extract_project_meta(cfg_data)
     deleted_empty: List[str] = []
     updated_cols = 0
@@ -231,6 +654,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
     polished_sheets: List[str] = []
     graph_names: List[str] = []
     added_titles: List[str] = []
+    is_before_export = (stage == "before_export")
 
     try:
         app = getattr(getattr(op, "po", None), "_app", None)
@@ -238,14 +662,17 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
             res = {"polished": False, "reason": "no_app"}
             _write_report(res)
             return res
+        app_key = id(app)
 
-        # 1. Inspect workbooks: remove empty default Book1, backfill per-panel Units & Comments
+        # 1. Inspect workbooks on before_save: remove empty default Book1, backfill per-panel Units & Comments
+        # (Deferred past before_export so %(lay.plot) legend macros never expand to overwritten Y Long Names during export.)
         wb_names: List[str] = []
-        try:
-            for i in range(app.WorksheetPages.Count):
-                wb_names.append(app.WorksheetPages(i).Name)
-        except Exception:
-            pass
+        if not is_before_export:
+            try:
+                for i in range(app.WorksheetPages.Count):
+                    wb_names.append(app.WorksheetPages(i).Name)
+            except Exception:
+                pass
 
         global_sheet_idx = 0
         for wb_name in wb_names:
@@ -356,7 +783,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
 
         has_non_empty_graph = any(cnt > 0 for cnt in graph_plot_counts.values())
         for gn in raw_graph_names:
-            if has_non_empty_graph and graph_plot_counts.get(gn, 0) == 0:
+            if (not is_before_export) and has_non_empty_graph and graph_plot_counts.get(gn, 0) == 0:
                 try:
                     op.lt_exec(f'win -c "{gn}";')
                     deleted_empty.append(gn)
@@ -365,10 +792,33 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                     pass
             graph_names.append(gn)
 
-        if meta["display_title"] and graph_names:
+        if not is_before_export and graph_names:
+            # Ensure Legend %(k) / %(lay.k) macros point to @C after Step 1 moved series names into Comments
+            for gn in graph_names:
+                try:
+                    gp_mc = op.find_graph(gn)
+                    if gp_mc is not None:
+                        for gl_mc in gp_mc:
+                            gl_mc.activate()
+                            cur_ltxt = str(op.get_lt_str("Legend.text$") or "")
+                            if "%(" in cur_ltxt and "@C" not in cur_ltxt:
+                                fixed_ltxt = re.sub(r"%\((\d+(?:\.\d+)?)\)", r"%(\1,@C)", cur_ltxt)
+                                if fixed_ltxt != cur_ltxt:
+                                    lines_mc = [ln.replace('"', "'") for ln in fixed_ltxt.replace("\r\n", "\n").split("\n")]
+                                    lt_mc = ' + char(13)$ + char(10)$ + '.join(f'"{ln}"' for ln in lines_mc)
+                                    gl_mc.lt_exec(f"if (exist(Legend, 16)) {{ Legend.text$ = {lt_mc}; }};")
+                except Exception:
+                    pass
+
+        if target_graph:
+            graphs_to_style = [gn for gn in graph_names if gn == target_graph and (app_key, gn) not in _POLISHED_GRAPHS]
+        else:
+            graphs_to_style = [gn for gn in graph_names if (app_key, gn) not in _POLISHED_GRAPHS]
+
+        if meta["display_title"] and graphs_to_style:
             title_txt = meta["display_title"].replace('"', "'")
             is_multi_panel = len(meta.get("panels") or []) > 1
-            for gname in graph_names:
+            for gname in graphs_to_style:
                 try:
                     gp = op.find_graph(gname)
                     layer_count = len(gp) if gp is not None else 0
@@ -391,7 +841,9 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                     pass
 
                 # Chart grammar already owns visible titles in the exported graph.
-                if meta["mode"] != "chart_grammar" and not is_multi_panel and layer_count == 1 and not has_existing and not meta.get("hide_title", False):
+                # In journal print mode, subpanels keep titles in page.longname$ (and captions) rather than cluttering top canvas unless show_title=True.
+                want_canvas_title = (meta["journal_spec"] == "presentation_4_3" or bool(cfg_data.get("show_title", False))) and not meta.get("hide_title", False)
+                if meta["mode"] != "chart_grammar" and not is_multi_panel and layer_count == 1 and not has_existing and want_canvas_title:
                     try:
                         gl = gp[0]
                         if gl is not None:
@@ -413,8 +865,8 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                         pass
 
         # 2b. Optional subtle dashed background grid (applied to all layers in single or multi-panel graphs)
-        if meta.get("subtle_grid") and graph_names:
-            for gname in graph_names:
+        if meta.get("subtle_grid") and graphs_to_style:
+            for gname in graphs_to_style:
                 try:
                     gp = op.find_graph(gname)
                     if gp is not None:
@@ -436,8 +888,8 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                     pass
 
         # 2c. Optional soft charcoal editorial ink (#1F242B) applied to all layers
-        if meta.get("soft_ink") and graph_names:
-            for gname in graph_names:
+        if meta.get("soft_ink") and graphs_to_style:
+            for gname in graphs_to_style:
                 try:
                     gp = op.find_graph(gname)
                     if gp is not None:
@@ -460,47 +912,56 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
         arch = str(meta.get("style_architecture") or "").strip()
         arch_applied = ""
         is_ppt = (meta.get("journal_spec") == "presentation_4_3")
-        is_horiz = str(meta.get("mode") or "").lower() in ("dumbbell_slope_plot", "forest_ci", "forest_ci_plot")
-        leg_fs = 19.0 if is_ppt else (8.5 if is_horiz else 9.5)
+        is_horiz = str(meta.get("mode") or "").lower() in ("dumbbell_slope_plot", "forest_ci", "forest_ci_plot", "forest_ablation_plot")
+        cfg_leg_arch = float(meta.get("cfg_legend_pt") or 0.0)
+        # Origin logical Legend.fsize scales by ~0.864 on 89 mm single-column PDF export (8.8 logical -> ~7.60 pt physical >= 7.0 pt floor)
+        leg_fs = 18.0 if is_ppt else max(8.8, cfg_leg_arch * 1.24 if cfg_leg_arch > 0 else 8.8)
         title_fs = 18 if is_ppt else 10
-        arch_lw_open = "1.8" if is_ppt else "0.85"
-        arch_lw_serif = "1.8" if is_ppt else "0.9"
+        arch_lw_open = "1.65" if is_ppt else "0.88"
+        arch_lw_box = "1.75" if is_ppt else "0.95"
+        arch_lw_serif = "1.8" if is_ppt else "0.95"
         arch_bold = 1 if is_ppt else 0
-        if arch and graph_names:
-            for gname in graph_names:
+        _open_l_archs = {
+            "nature_editorial_open", "cell_joule_editorial", "nature_open_minimal",
+            "nature_direct_label", "adv_mater_editorial", "nature_energy_clean",
+            "cell_hgrid_clean", "editorial_economist", "seaborn_modern_grid",
+        }
+        if arch and graphs_to_style:
+            for gname in graphs_to_style:
                 try:
                     gp = op.find_graph(gname)
                     if gp is None:
                         continue
+                    is_mp_arch = len(meta.get("panels") or []) > 1
+                    is_dualy_arch = (not is_mp_arch) and (len(gp) == 2)
                     op.lt_exec(f'win -a "{gname}"; page.color = color(255, 255, 255);')
                     if arch == "nature_editorial_open":
                         lw_ed = "1.4" if is_ppt else "0.9"
-                        leg_ed = "18.0" if is_ppt else "7.5"
-                        for gl in gp:
+                        leg_ed = "18.0" if is_ppt else f"{leg_fs:.1f}"
+                        for li_a, gl in enumerate(gp):
                             gl.lt_exec(
                                 "layer.color = color(255, 255, 255); "
-                                "layer.frame = 0; "
                                 "layer.x.showAxes = 1; layer.y.showAxes = 1; "
-                                "layer.x2.showAxes = 0; layer.y2.showAxes = 0; "
                                 "layer.x.color = color(34, 34, 34); layer.y.color = color(34, 34, 34); "
                                 f"layer.x.thickness = {lw_ed}; layer.y.thickness = {lw_ed}; "
-                                "layer.x.ticks = 1; layer.y.ticks = 1; "
+                                "if (layer.x.minorTicks >= 4) { layer.x.ticks = 10; } else { layer.x.minorTicks = 0; layer.x.ticks = 2; }; "
+                                "if (layer.y.minorTicks >= 4) { layer.y.ticks = 10; } else { layer.y.minorTicks = 0; layer.y.ticks = 2; }; "
                                 "layer.x2.ticks = 0; layer.y2.ticks = 0; "
-                                "layer.x.minorTicks = 0; layer.y.minorTicks = 0; "
                                 "layer.x.grid.show = 0; layer.y.grid.show = 0; "
                                 "layer.x.label.font = font(\"Arial\"); layer.y.label.font = font(\"Arial\"); "
                                 "layer.x.label.bold = 0; layer.y.label.bold = 0; "
-                                + ("" if is_ppt else "if (layer.x.label.fsize < 7.5) { layer.x.label.fsize = 7.5; }; if (layer.y.label.fsize < 7.5) { layer.y.label.fsize = 7.5; }; ") +
+                                + ("" if is_ppt else "if (layer.x.label.pt < 7.3) { layer.x.label.pt = 7.4; }; if (layer.y.label.pt < 7.3) { layer.y.label.pt = 7.4; }; ") +
                                 "layer.x.label.color = color(51, 65, 85); layer.y.label.color = color(51, 65, 85); "
                                 "if (exist(xb, 16)) { xb.font = font(\"Arial\"); xb.color = color(30, 41, 59); }; "
                                 "if (exist(yl, 16)) { yl.font = font(\"Arial\"); yl.color = color(30, 41, 59); }; "
                                 f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.fsize = {leg_ed}; Legend.linespace = 85; Legend.color = color(30, 41, 59); Legend.background = 0; Legend.frame = 0; }}; "
                                 f"if (exist(GraphTitle, 16)) {{ GraphTitle.font = font(\"Arial\"); GraphTitle.fsize = {title_fs}; GraphTitle.color = color(15, 23, 42); }};"
                             )
+                            _apply_oc_layer_frame(app, gname, li_a, open_l=(not (is_dualy_arch and li_a == 1)))
                         arch_applied = arch
                     elif arch == "cell_joule_editorial":
                         lw_cj = "1.55" if is_ppt else "0.9"
-                        leg_cj = "18.0" if is_ppt else "7.6"
+                        leg_cj = "18.0" if is_ppt else f"{leg_fs:.1f}"
                         grid_cj = (
                             "layer.x.grid.show = 1; layer.x.grid.majorColor = color(230, 234, 240); "
                             "layer.x.grid.majorStyle = 0; layer.x.grid.majorWidth = 0.5; layer.y.grid.show = 0; "
@@ -508,95 +969,104 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                             "layer.x.grid.show = 0; layer.y.grid.show = 1; layer.y.grid.majorColor = color(230, 234, 240); "
                             "layer.y.grid.majorStyle = 0; layer.y.grid.majorWidth = 0.5; "
                         )
-                        for gl in gp:
+                        for li_a, gl in enumerate(gp):
                             gl.lt_exec(
                                 "layer.color = color(255, 255, 255); "
-                                "layer.frame = 0; "
                                 "layer.x.showAxes = 1; layer.y.showAxes = 1; "
-                                "layer.x2.showAxes = 0; layer.y2.showAxes = 0; "
                                 "layer.x.color = color(38, 45, 56); layer.y.color = color(38, 45, 56); "
                                 f"layer.x.thickness = {lw_cj}; layer.y.thickness = {lw_cj}; "
-                                "layer.x.ticks = 1; layer.y.ticks = 1; "
+                                "if (layer.x.minorTicks >= 4) { layer.x.ticks = 10; } else { layer.x.minorTicks = 0; layer.x.ticks = 2; }; "
+                                "if (layer.y.minorTicks >= 4) { layer.y.ticks = 10; } else { layer.y.minorTicks = 0; layer.y.ticks = 2; }; "
                                 "layer.x2.ticks = 0; layer.y2.ticks = 0; "
-                                "layer.x.minorTicks = 0; layer.y.minorTicks = 0; "
                                 + grid_cj +
                                 "layer.x.label.font = font(\"Arial\"); layer.y.label.font = font(\"Arial\"); "
                                 "layer.x.label.bold = 0; layer.y.label.bold = 0; "
-                                + ("" if is_ppt else "if (layer.x.label.fsize < 7.5) { layer.x.label.fsize = 7.5; }; if (layer.y.label.fsize < 7.5) { layer.y.label.fsize = 7.5; }; ") +
+                                + ("" if is_ppt else "if (layer.x.label.pt < 7.3) { layer.x.label.pt = 7.4; }; if (layer.y.label.pt < 7.3) { layer.y.label.pt = 7.4; }; ") +
                                 "layer.x.label.color = color(51, 65, 85); layer.y.label.color = color(51, 65, 85); "
                                 "if (exist(xb, 16)) { xb.font = font(\"Arial\"); xb.color = color(30, 41, 59); }; "
                                 "if (exist(yl, 16)) { yl.font = font(\"Arial\"); yl.color = color(30, 41, 59); }; "
                                 f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.fsize = {leg_cj}; Legend.linespace = 88; Legend.color = color(30, 41, 59); Legend.background = 0; Legend.frame = 0; }}; "
                                 f"if (exist(GraphTitle, 16)) {{ GraphTitle.font = font(\"Arial\"); GraphTitle.fsize = {title_fs}; GraphTitle.color = color(15, 23, 42); }};"
                             )
+                            _apply_oc_layer_frame(app, gname, li_a, open_l=(not (is_dualy_arch and li_a == 1)))
                         arch_applied = arch
                     elif arch in ("nature_open_minimal", "nature_direct_label"):
-                        for gl in gp:
+                        for li_a, gl in enumerate(gp):
                             gl.lt_exec(
                                 "layer.color = color(255, 255, 255); "
-                                "layer.frame = 0; "
                                 "layer.x.showAxes = 1; layer.y.showAxes = 1; "
                                 "layer.x.color = color(31, 36, 43); layer.y.color = color(31, 36, 43); "
                                 f"layer.x.thickness = {arch_lw_open}; layer.y.thickness = {arch_lw_open}; "
-                                "layer.x.ticks = 1; layer.y.ticks = 1; "
+                                "if (layer.x.minorTicks >= 4) { layer.x.ticks = 10; } else { layer.x.minorTicks = 0; layer.x.ticks = 2; }; "
+                                "if (layer.y.minorTicks >= 4) { layer.y.ticks = 10; } else { layer.y.minorTicks = 0; layer.y.ticks = 2; }; "
                                 "layer.x2.ticks = 0; layer.y2.ticks = 0; "
-                                "layer.x.minorTicks = 0; layer.y.minorTicks = 0; "
                                 "layer.x.grid.show = 0; layer.y.grid.show = 0; "
                                 "layer.x.label.font = font(\"Arial\"); layer.y.label.font = font(\"Arial\"); "
                                 f"layer.x.label.bold = {arch_bold}; layer.y.label.bold = {arch_bold}; "
                                 "layer.x.label.color = color(31, 36, 43); layer.y.label.color = color(31, 36, 43); "
-                                f"if (exist(xb, 16)) {{ xb.font = font(\"Arial\"); xb.bold = {arch_bold}; xb.color = color(31, 36, 43); }}; "
-                                f"if (exist(yl, 16)) {{ yl.font = font(\"Arial\"); yl.bold = {arch_bold}; yl.color = color(31, 36, 43); }}; "
-                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.bold = {arch_bold}; Legend.fsize = {leg_fs}; Legend.linespace = 82; Legend.color = color(31, 36, 43); Legend.background = 0; }}; "
+                                "if (exist(xb, 16)) { xb.font = font(\"Arial\"); xb.color = color(31, 36, 43); }; "
+                                "if (exist(yl, 16)) { yl.font = font(\"Arial\"); yl.color = color(31, 36, 43); }; "
+                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.fsize = {leg_fs:.1f}; Legend.linespace = 85; Legend.color = color(31, 36, 43); Legend.background = 0; Legend.frame = 0; }}; "
                                 f"if (exist(GraphTitle, 16)) {{ GraphTitle.font = font(\"Arial\"); GraphTitle.fsize = {title_fs}; GraphTitle.color = color(31, 36, 43); }};"
                             )
+                            _apply_oc_layer_frame(app, gname, li_a, open_l=(not (is_dualy_arch and li_a == 1)))
                         arch_applied = arch
                     elif arch in ("science_crisp_box", "science_jewel_box"):
-                        for gl in gp:
+                        for li_a, gl in enumerate(gp):
+                            y2_tk_sc = "0" if (is_dualy_arch and li_a == 0) else "5"
                             gl.lt_exec(
                                 "layer.color = color(255, 255, 255); "
                                 "layer.x.showAxes = 3; layer.y.showAxes = 3; "
                                 "layer.x.color = color(24, 28, 34); layer.y.color = color(24, 28, 34); "
-                                f"layer.x.thickness = {arch_lw_open}; layer.y.thickness = {arch_lw_open}; "
-                                "layer.x.ticks = 2; layer.y.ticks = 2; "
-                                "layer.x2.ticks = 2; layer.y2.ticks = 2; "
-                                "layer.x.minorTicks = 2; layer.y.minorTicks = 2; "
+                                "layer.x2.color = color(24, 28, 34); layer.y2.color = color(24, 28, 34); "
+                                f"layer.x.thickness = {arch_lw_box}; layer.y.thickness = {arch_lw_box}; "
+                                f"layer.x2.thickness = {arch_lw_box}; layer.y2.thickness = {arch_lw_box}; "
+                                "if (layer.x.minorTicks < 4) { layer.x.minorTicks = 1; }; "
+                                "if (layer.y.minorTicks < 4) { layer.y.minorTicks = 1; }; "
+                                "layer.x.ticks = 5; layer.y.ticks = 5; "
+                                f"layer.x2.ticks = 5; layer.y2.ticks = {y2_tk_sc}; "
                                 "layer.x.grid.show = 0; layer.y.grid.show = 0; "
                                 "layer.x.label.font = font(\"Arial\"); layer.y.label.font = font(\"Arial\"); "
                                 f"layer.x.label.bold = {arch_bold}; layer.y.label.bold = {arch_bold}; "
-                                f"if (exist(xb, 16)) {{ xb.font = font(\"Arial\"); xb.bold = {arch_bold}; }}; "
-                                f"if (exist(yl, 16)) {{ yl.font = font(\"Arial\"); yl.bold = {arch_bold}; }}; "
-                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.bold = {arch_bold}; Legend.fsize = {leg_fs}; Legend.linespace = 82; Legend.background = 0; }}; "
+                                "if (exist(xb, 16)) { xb.font = font(\"Arial\"); }; "
+                                "if (exist(yl, 16)) { yl.font = font(\"Arial\"); }; "
+                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.fsize = {leg_fs:.1f}; Legend.linespace = 85; Legend.background = 0; Legend.frame = 0; }}; "
                                 f"if (exist(GraphTitle, 16)) {{ GraphTitle.font = font(\"Arial\"); GraphTitle.fsize = {title_fs}; }};"
                             )
+                            _apply_oc_layer_frame(app, gname, li_a, open_l=False, dual_primary=(is_dualy_arch and li_a == 0))
                         arch_applied = arch
                     elif arch == "aps_prl_serif":
-                        for gl in gp:
+                        for li_a, gl in enumerate(gp):
+                            y2_tk_aps = "0" if (is_dualy_arch and li_a == 0) else "5"
                             gl.lt_exec(
                                 "layer.color = color(255, 255, 255); "
                                 "layer.x.showAxes = 3; layer.y.showAxes = 3; "
                                 f"layer.x.thickness = {arch_lw_serif}; layer.y.thickness = {arch_lw_serif}; "
-                                "layer.x.ticks = 2; layer.y.ticks = 2; "
-                                "layer.x2.ticks = 2; layer.y2.ticks = 2; "
-                                "layer.x.minorTicks = 2; layer.y.minorTicks = 2; "
+                                f"layer.x2.thickness = {arch_lw_serif}; layer.y2.thickness = {arch_lw_serif}; "
+                                "if (layer.x.minorTicks < 4) { layer.x.minorTicks = 1; }; "
+                                "if (layer.y.minorTicks < 4) { layer.y.minorTicks = 1; }; "
+                                "layer.x.ticks = 5; layer.y.ticks = 5; "
+                                f"layer.x2.ticks = 5; layer.y2.ticks = {y2_tk_aps}; "
                                 "layer.x.grid.show = 0; layer.y.grid.show = 0; "
                                 "layer.x.label.font = font(\"Times New Roman\"); layer.y.label.font = font(\"Times New Roman\"); "
                                 "layer.x.label.bold = 0; layer.y.label.bold = 0; "
-                                "if (exist(xb, 16)) { xb.font = font(\"Times New Roman\"); xb.bold = 0; }; "
-                                "if (exist(yl, 16)) { yl.font = font(\"Times New Roman\"); yl.bold = 0; }; "
-                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Times New Roman\"); Legend.bold = {arch_bold}; Legend.fsize = {leg_fs}; Legend.linespace = 82; Legend.background = 0; }}; "
+                                "if (exist(xb, 16)) { xb.font = font(\"Times New Roman\"); }; "
+                                "if (exist(yl, 16)) { yl.font = font(\"Times New Roman\"); }; "
+                                "if (exist(yr, 16)) { yr.font = font(\"Times New Roman\"); }; "
+                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Times New Roman\"); Legend.fsize = {leg_fs:.1f}; Legend.linespace = 85; Legend.background = 0; Legend.frame = 0; }}; "
                                 f"if (exist(GraphTitle, 16)) {{ GraphTitle.font = font(\"Times New Roman\"); GraphTitle.fsize = {title_fs}; }};"
                             )
+                            _apply_oc_layer_frame(app, gname, li_a, open_l=False, dual_primary=(is_dualy_arch and li_a == 0))
                         arch_applied = arch
                     elif arch == "cell_lancet_tufte":
                         # Tufte / Cell / Lancet magazine editorial: pure white, bottom spine ONLY (no left/top/right spine), ultra-light horizontal guide lines, frameless legend
-                        for gl in gp:
+                        for li_a, gl in enumerate(gp):
                             gl.lt_exec(
                                 "layer.color = color(255, 255, 255); "
                                 "layer.x.showAxes = 1; layer.y.showAxes = 0; "
                                 "layer.x.color = color(58, 66, 76); "
                                 "layer.x.thickness = 0.9; "
-                                "layer.x.ticks = 1; layer.y.ticks = 0; "
+                                "layer.x.ticks = 2; layer.y.ticks = 0; "
                                 "layer.x2.ticks = 0; layer.y2.ticks = 0; "
                                 "layer.x.minorTicks = 0; layer.y.minorTicks = 0; "
                                 "layer.x.grid.show = 0; "
@@ -605,11 +1075,12 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 "layer.x.label.font = font(\"Arial\"); layer.y.label.font = font(\"Arial\"); "
                                 "layer.x.label.bold = 0; layer.y.label.bold = 0; "
                                 "layer.x.label.color = color(58, 66, 76); layer.y.label.color = color(86, 94, 106); "
-                                "if (exist(xb, 16)) { xb.font = font(\"Arial\"); xb.bold = 0; xb.color = color(38, 44, 52); }; "
-                                "if (exist(yl, 16)) { yl.font = font(\"Arial\"); yl.bold = 0; yl.color = color(38, 44, 52); }; "
-                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.bold = {arch_bold}; Legend.fsize = {leg_fs}; Legend.linespace = 82; Legend.color = color(38, 44, 52); Legend.background = 0; }}; "
+                                "if (exist(xb, 16)) { xb.font = font(\"Arial\"); xb.color = color(38, 44, 52); }; "
+                                "if (exist(yl, 16)) { yl.font = font(\"Arial\"); yl.color = color(38, 44, 52); }; "
+                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.fsize = {leg_fs:.1f}; Legend.linespace = 85; Legend.color = color(38, 44, 52); Legend.background = 0; Legend.frame = 0; }}; "
                                 f"if (exist(GraphTitle, 16)) {{ GraphTitle.font = font(\"Arial\"); GraphTitle.fsize = {title_fs}; GraphTitle.color = color(31, 36, 43); }};"
                             )
+                            _apply_oc_layer_frame(app, gname, li_a, open_l=True)
                         arch_applied = arch
                     elif arch in ("adv_mater_editorial", "nature_energy_clean", "cell_hgrid_clean", "editorial_economist", "seaborn_modern_grid"):
                         # Pure white + clean open-L + ultra-light grid (vertical for horizontal charts, horizontal otherwise) + 100% frameless legend
@@ -624,25 +1095,25 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                             "layer.y.grid.show = 1; layer.y.grid.majorColor = color(230, 234, 240); "
                             "layer.y.grid.majorStyle = 0; layer.y.grid.majorWidth = 0.5; "
                         )
-                        for gl in gp:
+                        for li_a, gl in enumerate(gp):
                             gl.lt_exec(
                                 "layer.color = color(255, 255, 255); "
-                                "layer.frame = 0; "
                                 "layer.x.showAxes = 1; layer.y.showAxes = 1; "
                                 "layer.x.color = color(42, 48, 56); layer.y.color = color(42, 48, 56); "
                                 f"layer.x.thickness = {lw}; layer.y.thickness = {lw}; "
-                                "layer.x.ticks = 1; layer.y.ticks = 1; "
+                                "if (layer.x.minorTicks >= 4) { layer.x.ticks = 10; } else { layer.x.minorTicks = 0; layer.x.ticks = 2; }; "
+                                "if (layer.y.minorTicks >= 4) { layer.y.ticks = 10; } else { layer.y.minorTicks = 0; layer.y.ticks = 2; }; "
                                 "layer.x2.ticks = 0; layer.y2.ticks = 0; "
-                                "layer.x.minorTicks = 0; layer.y.minorTicks = 0; "
                                 + grid_cmd +
                                 "layer.x.label.font = font(\"Arial\"); layer.y.label.font = font(\"Arial\"); "
                                 "layer.x.label.bold = 0; layer.y.label.bold = 0; "
                                 "layer.x.label.color = color(42, 48, 56); layer.y.label.color = color(42, 48, 56); "
-                                "if (exist(xb, 16)) { xb.font = font(\"Arial\"); xb.bold = 0; xb.color = color(42, 48, 56); }; "
-                                "if (exist(yl, 16)) { yl.font = font(\"Arial\"); yl.bold = 0; yl.color = color(42, 48, 56); }; "
-                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.bold = {arch_bold}; Legend.fsize = {leg_fs}; Legend.linespace = 82; Legend.color = color(42, 48, 56); Legend.background = 0; }}; "
+                                "if (exist(xb, 16)) { xb.font = font(\"Arial\"); xb.color = color(42, 48, 56); }; "
+                                "if (exist(yl, 16)) { yl.font = font(\"Arial\"); yl.color = color(42, 48, 56); }; "
+                                f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.fsize = {leg_fs:.1f}; Legend.linespace = 85; Legend.color = color(42, 48, 56); Legend.background = 0; Legend.frame = 0; }}; "
                                 f"if (exist(GraphTitle, 16)) {{ GraphTitle.font = font(\"Arial\"); GraphTitle.fsize = {title_fs}; GraphTitle.color = color(42, 48, 56); }};"
                             )
+                            _apply_oc_layer_frame(app, gname, li_a, open_l=(not (is_dualy_arch and li_a == 1)))
                         arch_applied = arch
                     elif arch in ("semi_ref1_ieee_compact", "semi_ref2_nature_elec", "semi_iedm_vlsi_bench", "semi_apl_jap_clean"):
                         is_dual_y = (not is_multi_panel) and (len(gp) > 1)
@@ -719,7 +1190,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                     f"layer.y.ticks = 0; layer.y2.ticks = {tk_y2_code}; "
                                     "layer.y2.minorTicks = 8; "
                                     "layer.y2.label.font = font(\"Arial\"); layer.y2.label.bold = 1; "
-                                    f"layer.y2.label.fsize = {tk_fs}; layer.y2.label.color = color({r}, {g}, {b}); "
+                                    f"layer.y2.label.pt = {tk_fs}; layer.y2.label.color = color({r}, {g}, {b}); "
                                     "layer.y2.label.numFormat = 2; "
                                     + inc_y2_cmd
                                 )
@@ -742,11 +1213,11 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                     + grid_cmd +
                                     "layer.x.label.font = font(\"Arial\"); layer.y.label.font = font(\"Arial\"); "
                                     "layer.x.label.bold = 1; layer.y.label.bold = 1; "
-                                    f"layer.x.label.fsize = {tk_fs}; layer.y.label.fsize = {tk_fs}; "
+                                    f"layer.x.label.pt = {tk_fs}; layer.y.label.pt = {tk_fs}; "
                                     f"layer.x.label.color = color({r}, {g}, {b}); layer.y.label.color = color({r}, {g}, {b}); "
                                     "layer.x.label.rotate = 0; "
                                     + inc_x_cmd + inc_y_cmd +
-                                    f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.bold = {leg_bold}; Legend.fsize = {semi_leg_fs}; Legend.linespace = 85; Legend.color = color({r}, {g}, {b}); Legend.background = 0; }}; "
+                                    f"if (exist(Legend, 16)) {{ Legend.font = font(\"Arial\"); Legend.fsize = {semi_leg_fs}; Legend.linespace = 85; Legend.color = color({r}, {g}, {b}); Legend.background = 0; }}; "
                                     f"if (exist(GraphTitle, 16)) {{ GraphTitle.font = font(\"Arial\"); GraphTitle.fsize = {semi_title_fs}; GraphTitle.color = color({r}, {g}, {b}); }};"
                                 )
                                 _polish_axis_title_obj(
@@ -780,7 +1251,6 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                         f'if (exist(SemiLeg, 16)) {{ label -r SemiLeg; }}; '
                                         f'label -s -n SemiLeg "{joined_leg}"; '
                                         f'SemiLeg.font = font("Arial"); '
-                                        f'SemiLeg.bold = {leg_bold}; '
                                         f'SemiLeg.fsize = {leg_fsize_use}; '
                                         f'SemiLeg.linespace = 82; '
                                         f'SemiLeg.color = color({r}, {g}, {b}); '
@@ -812,7 +1282,6 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                         f'if (exist(SemiNote, 16)) {{ label -r SemiNote; }}; '
                                         f'label -s -n SemiNote "{joined}"; '
                                         f'SemiNote.font = font("Arial"); '
-                                        f'SemiNote.bold = 1; '
                                         f'SemiNote.fsize = {semi_leg_fs}; '
                                         f'SemiNote.color = color({r}, {g}, {b}); '
                                         f'SemiNote.linespace = 90; '
@@ -838,9 +1307,10 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
         cfg_y_unit = str(first_p.get("y_unit") or "").strip()
         cfg_y_rich = str(first_p.get("y_rich_label") or "").strip()
         cfg_x_rich = str(first_p.get("x_rich_label") or "").strip()
+        cfg_y2_rich = str(first_p.get("y2_rich_label") or "").strip()
         full_y_title = f"{cfg_y_lbl} ({cfg_y_unit})" if (cfg_y_lbl and cfg_y_unit and f"({cfg_y_unit})" not in cfg_y_lbl) else cfg_y_lbl
-        if graph_names:
-            for gname in graph_names:
+        if graphs_to_style:
+            for gname in graphs_to_style:
                 try:
                     gp = op.find_graph(gname)
                     if gp is not None:
@@ -849,7 +1319,7 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 if not meta.get("legend_box", False):
                                     gl.lt_exec("if (exist(Legend, 16)) { Legend.background = 0; Legend.frame = 0; };")
                                     legend_polished = True
-                                # Enforce harmonized visual skeleton (2.2pt crisp black frame, unified Legend fsize, pure black bold ink)
+                                # Enforce harmonized visual skeleton (crisp frame, accurate inward/outward tick bitmasks, unified Legend fsize)
                                 # Note: Origin 2025b LabTalk text objects (xb/yl/Legend) do NOT support .bold; bolding requires \b(...) markup.
                                 is_dual_y_graph = (not is_multi_panel) and (len(gp) == 2)
                                 _editorial_archs = {
@@ -862,39 +1332,87 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                     "cell_joule_editorial", "cell_lancet_tufte", "adv_mater_editorial",
                                     "nature_energy_clean", "cell_hgrid_clean", "editorial_economist", "seaborn_modern_grid",
                                 }
+                                # On horizontal-guide architectures, apply a borderless pure-white fill mask behind Legend so grid lines never strike through legend text
+                                if (not meta.get("legend_box", False)) and (arch in _hgrid_archs or meta.get("subtle_grid")) and _ensure_origin_c_helpers(app):
+                                    try:
+                                        if int(round(float(app.LT_evaluate("exist(Legend, 16)") or 0.0))) != 0:
+                                            app.LT_evaluate(
+                                                f'sciorigin_local_style_callout("{_sanitize_lt_str(gname)}", {li}, "Legend", 2, 255, 255, 255, 255, 255, 255, 0)'
+                                            )
+                                    except Exception:
+                                        pass
                                 if arch not in _editorial_archs and not meta.get("soft_ink"):
                                     # Visual Weight Guard: frame (1.8pt PPT / 1.0pt journal) stays slimmer than data curves (3.4pt / 1.8pt)
-                                    frame_lw = "1.8" if is_ppt_page else "1.0"
-                                    uni_leg_fs = "19.0" if is_ppt_page else "9.5"
+                                    cfg_box_lw = float(meta.get("box_lw_pt") or 0.0)
+                                    frame_lw = f"{cfg_box_lw:.2f}" if cfg_box_lw > 0 else ("1.8" if is_ppt_page else "1.05")
+                                    cfg_leg_pt = float(meta.get("cfg_legend_pt") or 0.0)
+                                    uni_leg_fs = f"{max(8.8, cfg_leg_pt * 1.24):.1f}" if (not is_ppt_page and cfg_leg_pt > 0) else ("18.0" if is_ppt_page else "8.8")
+                                    is_out_tk = (meta.get("tick_direction") == "out")
+                                    minor_cnt = max(0, int(meta.get("minor_ticks_linear") or 0))
+                                    tk_major_only = "2" if is_out_tk else "1"
+                                    tk_with_minor = "10" if is_out_tk else "5"
+                                    tk_dir_code = tk_with_minor if minor_cnt > 0 else tk_major_only
+                                    tk_bold_code = "0" if meta.get("cfg_font_weight") == "normal" else "1"
                                     if is_dual_y_graph and li == 1:
-                                        # Preserve right-Y color on overlay layer; only harmonize thickness
+                                        # Preserve right-Y color on overlay layer; harmonize thickness and inward/outward tick direction
                                         gl.lt_exec(
                                             f"layer.y2.thickness = {frame_lw}; "
-                                            "layer.y2.label.bold = 1;"
+                                            f"if (layer.y2.minorTicks >= 4) {{ layer.y2.ticks = {tk_with_minor}; }} else {{ layer.y2.minorTicks = {minor_cnt}; layer.y2.ticks = {tk_dir_code}; }}; "
+                                            f"layer.y2.label.bold = {tk_bold_code};"
                                         )
                                     else:
+                                        box_axes_cmd = (
+                                            "layer.x.showAxes = 1; layer.y.showAxes = 1; layer.x2.ticks = 0; layer.y2.ticks = 0; "
+                                            if axes_frame == "open_l" else
+                                            "layer.x.showAxes = 3; layer.y.showAxes = 3; "
+                                            f"layer.x2.ticks = {'0' if is_dual_y_graph else tk_dir_code}; layer.y2.ticks = {'0' if is_dual_y_graph else tk_dir_code}; "
+                                        )
                                         gl.lt_exec(
+                                            box_axes_cmd +
+                                            f"if (layer.x.minorTicks >= 4) {{ layer.x.ticks = {tk_with_minor}; }} else {{ layer.x.minorTicks = {minor_cnt}; layer.x.ticks = {tk_dir_code}; }}; "
+                                            f"if (layer.y.minorTicks >= 4) {{ layer.y.ticks = {tk_with_minor}; }} else {{ layer.y.minorTicks = {minor_cnt}; layer.y.ticks = {tk_dir_code}; }}; "
                                             f"layer.x.thickness = {frame_lw}; layer.y.thickness = {frame_lw}; "
                                             f"layer.x2.thickness = {frame_lw}; layer.y2.thickness = {frame_lw}; "
                                             "layer.x.color = color(0, 0, 0); layer.y.color = color(0, 0, 0); "
                                             "layer.x2.color = color(0, 0, 0); layer.y2.color = color(0, 0, 0); "
-                                            "layer.x.label.bold = 1; layer.y.label.bold = 1; "
+                                            f"layer.x.label.bold = {tk_bold_code}; layer.y.label.bold = {tk_bold_code}; "
                                             "layer.x.label.color = color(0, 0, 0); layer.y.label.color = color(0, 0, 0); "
                                             "if (exist(xb, 16)) { xb.color = color(0, 0, 0); }; "
                                             "if (exist(yl, 16)) { yl.color = color(0, 0, 0); }; "
                                             f"if (exist(Legend, 16)) {{ Legend.color = color(0, 0, 0); Legend.fsize = {uni_leg_fs}; }};"
                                         )
-                                    # Symmetric dual-Y color binding: match left Y axis (ticks + spine + title) to y1 curve color
-                                    if is_dual_y_graph and li == 0:
-                                        try:
-                                            y1_hex = ""
-                                            for _p in (cfg_data.get("panels") or []):
-                                                for _ly in (_p.get("layers") or []):
-                                                    if str(_ly.get("y_axis") or "y1").lower() == "y1":
-                                                        _ss = _ly.get("series") or []
-                                                        if _ss and _ss[0].get("color"):
-                                                            y1_hex = str(_ss[0]["color"]).strip().lstrip("#")
-                                                            break
+                                        _apply_oc_layer_frame(
+                                            app, gname, li,
+                                            open_l=(axes_frame == "open_l"),
+                                            dual_primary=is_dual_y_graph,
+                                        )
+                                    legend_polished = True
+
+                                # Honor explicit quantitative major_step on X/Y1/Y2 axes across all templates & architectures
+                                raw_p_list = cfg_data.get("panels") if isinstance(cfg_data.get("panels"), list) else []
+                                p_cfg_step = (
+                                    raw_p_list[0]
+                                    if (is_dual_y_graph and len(raw_p_list) == 1 and isinstance(raw_p_list[0], dict))
+                                    else (raw_p_list[li] if (li < len(raw_p_list) and isinstance(raw_p_list[li], dict)) else {})
+                                )
+                                if _apply_panel_major_steps(app, gl, p_cfg_step, is_dual_overlay=(is_dual_y_graph and li == 1)):
+                                    legend_polished = True
+                                if (not (is_dual_y_graph and li == 1)) and _harmonize_axis_tick_label_pt(app, gl):
+                                    legend_polished = True
+
+                                # Symmetric Dual-Y color & unit binding across ALL themes (left Y1 <-> y1 curve/axis, right Y2 <-> y2 curve/axis)
+                                if is_dual_y_graph and not arch_applied.startswith("semi_"):
+                                    try:
+                                        if li == 0:
+                                            y1_hex = str(first_p.get("y1_color") or "").strip().lstrip("#")
+                                            if len(y1_hex) != 6:
+                                                for _p in (cfg_data.get("panels") or []):
+                                                    for _ly in (_p.get("layers") or []):
+                                                        if str(_ly.get("y_axis") or "y1").lower() == "y1":
+                                                            _ss = _ly.get("series") or []
+                                                            if _ss and _ss[0].get("color"):
+                                                                y1_hex = str(_ss[0]["color"]).strip().lstrip("#")
+                                                                break
                                             if len(y1_hex) == 6:
                                                 r1, g1, b1 = int(y1_hex[0:2], 16), int(y1_hex[2:4], 16), int(y1_hex[4:6], 16)
                                                 gl.lt_exec(
@@ -902,20 +1420,43 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                                     f"layer.y.label.color = color({r1}, {g1}, {b1}); "
                                                     f"if (exist(yl, 16)) {{ yl.color = color({r1}, {g1}, {b1}); }};"
                                                 )
-                                            # Ensure X axis title retains unit on dual-Y graphs (e.g. Temperature (K))
                                             _xp = (cfg_data.get("panels") or [{}])[0].get("x_axis") or {}
                                             _xl, _xu = str(_xp.get("label") or "").strip(), str(_xp.get("unit") or "").strip()
-                                            if _xl and _xu and f"({_xu})" not in _xl:
+                                            if not cfg_x_rich and _xl and _xu and f"({_xu})" not in _xl:
                                                 _full_x = f"{_xl} ({_xu})".replace('"', "'")
-                                                gl.lt_exec(f'if (exist(xb, 16)) {{ xb.text$ = "\\b({_full_x})"; }};')
-                                        except Exception:
-                                            pass
-                                    legend_polished = True
+                                                _xb_txt = _full_x if arch == "aps_prl_serif" else f"\\b({_full_x})"
+                                                gl.lt_exec(f'if (exist(xb, 16)) {{ xb.text$ = "{_xb_txt}"; }};')
+                                        elif li == 1:
+                                            y2_hex = str(first_p.get("y2_color") or "").strip().lstrip("#")
+                                            if len(y2_hex) != 6:
+                                                for _p in (cfg_data.get("panels") or []):
+                                                    for _ly in (_p.get("layers") or []):
+                                                        if str(_ly.get("y_axis") or "").lower() == "y2":
+                                                            _ss = _ly.get("series") or []
+                                                            if _ss and _ss[0].get("color"):
+                                                                y2_hex = str(_ss[0]["color"]).strip().lstrip("#")
+                                                                break
+                                            if len(y2_hex) == 6:
+                                                r2, g2, b2 = int(y2_hex[0:2], 16), int(y2_hex[2:4], 16), int(y2_hex[4:6], 16)
+                                                gl.lt_exec(
+                                                    f"layer.y2.color = color({r2}, {g2}, {b2}); "
+                                                    f"layer.y2.label.color = color({r2}, {g2}, {b2}); "
+                                                    f"if (exist(yr, 16)) {{ yr.color = color({r2}, {g2}, {b2}); }};"
+                                                )
+                                            if cfg_y2_rich:
+                                                y2r_esc = cfg_y2_rich.replace('"', "'")
+                                                gl.lt_exec(f'if (exist(yr, 16)) {{ yr.text$ = "{y2r_esc}"; }};')
+                                    except Exception:
+                                        pass
+
                                 # Always ensure zero background grid unless user explicitly sets subtle_grid=True or uses a horizontal-guide editorial architecture
                                 if not meta.get("subtle_grid") and arch not in _hgrid_archs:
                                     gl.lt_exec("layer.x.grid.show = 0; layer.y.grid.show = 0;")
                                 if meta.get("hide_title", False):
-                                    gl.lt_exec("if (exist(GraphTitle, 16)) { del GraphTitle; };")
+                                    gl.lt_exec(
+                                        "if (exist(GraphTitle, 16)) { label -r GraphTitle; }; "
+                                        "if (exist(PnlTitle1, 16)) { label -r PnlTitle1; };"
+                                    )
                                     legend_polished = True
                                 mode_lc = str(meta.get("mode") or "").lower()
                                 if mode_lc == "matrix_heatmap":
@@ -927,7 +1468,8 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                     gl.lt_exec("loop(ii, 1, 12) { set %(%H, ii) -w 1800; };")
                                     legend_polished = True
                                 if axes_frame == "open_l":
-                                    gl.lt_exec("layer.frame = 0; layer.x.showAxes = 1; layer.y.showAxes = 1; layer.x2.ticks = 0; layer.y2.ticks = 0;")
+                                    gl.lt_exec("layer.x.showAxes = 1; layer.y.showAxes = 1; layer.x2.ticks = 0; layer.y2.ticks = 0;")
+                                    _apply_oc_layer_frame(app, gname, li, open_l=(not (is_dual_y_graph and li == 1)))
                                     legend_polished = True
                                 # Native wide_2x1 hero page geometry (matches physical font size of 3x 4:3 subpanels below in hero_top_1x3)
                                 canvas_aspect = str(meta.get("canvas_aspect") or "standard").strip().lower()
@@ -935,11 +1477,11 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                     op.lt_exec(f'win -a "{gname}"; page.width = page.width * 2.15; page.height = page.height * 0.92;')
                                     gl.lt_exec("layer.unit = 1; layer.left = 15.0; layer.top = 6.0; layer.width = 81.5; layer.height = 70.0; if (exist(yl, 16)) { yl.left = page.width * 0.045; };")
                                     legend_polished = True
-                                # Expand single-panel PPT plot area from ~38% to ~57% using Origin % of page (layer.unit = 1)
-                                elif li == 0 and is_ppt_page and len(gp) == 1 and (not is_multi_panel) and (not arch_applied.startswith("semi_")) and str(meta.get("mode") or "").lower() not in ("matrix_heatmap", "dumbbell_slope_plot", "forest_ci", "forest_ci_plot"):
+                                # Expand legacy non-chart_grammar single-panel PPT plot area without disturbing chart_grammar overlay coordinates
+                                elif li == 0 and is_ppt_page and mode_lc != "chart_grammar" and len(gp) == 1 and (not is_multi_panel) and (not arch_applied.startswith("semi_")) and mode_lc not in ("matrix_heatmap", "dumbbell_slope_plot", "forest_ci", "forest_ci_plot", "forest_ablation_plot"):
                                     gl.lt_exec("layer.unit = 1; layer.left = 17.5; layer.top = 5.0; layer.width = 77.5; layer.height = 71.5;")
                                     legend_polished = True
-                                if li == 0 and len(gp) == 1:
+                                if li == 0 and (not is_multi_panel) and len(gp) in (1, 2):
                                     if cfg_y_rich:
                                         yr_esc = cfg_y_rich.replace('"', "'")
                                         gl.lt_exec(f'if (exist(yl, 16)) {{ yl.text$ = "{yr_esc}"; }};')
@@ -952,21 +1494,21 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                         xr_esc = cfg_x_rich.replace('"', "'")
                                         gl.lt_exec(f'if (exist(xb, 16)) {{ xb.text$ = "{xr_esc}"; }};')
                                         legend_polished = True
-                                # Apply native Origin \b(...) bold markup to xb, yl, and Legend on all non-serif themes
+                                # Apply native Origin \b(...) bold markup to xb/yl/yr on all non-serif themes (and Legend in PPT/bold mode)
                                 if arch != "aps_prl_serif":
                                     try:
                                         gl.activate()
-                                        for obj_nm in ("xb", "yl"):
+                                        ax_objs = ("yr",) if (is_dual_y_graph and li == 1) else ("xb", "yl")
+                                        for obj_nm in ax_objs:
                                             cur_t = str(op.get_lt_str(f"{obj_nm}.text$") or "").strip()
                                             if cur_t and not cur_t.startswith("\\b("):
                                                 esc_t = cur_t.replace('"', "'")
                                                 gl.lt_exec(f'if (exist({obj_nm}, 16)) {{ {obj_nm}.text$ = "\\b({esc_t})"; }};')
                                                 legend_polished = True
                                         cur_leg = str(op.get_lt_str("Legend.text$") or "")
-                                        if cur_leg and arch not in ("nature_editorial_open", "cell_joule_editorial", "nature_open_minimal", "science_crisp_box"):
+                                        want_bold_leg = is_ppt_page or (meta.get("cfg_font_weight") == "bold" and arch not in _open_l_archs and arch != "science_crisp_box")
+                                        if cur_leg and want_bold_leg:
                                             import re as _re
-                                            if "%(" in cur_leg and "@C" not in cur_leg:
-                                                cur_leg = _re.sub(r"%\((\d+)\)", r"%(\1,@C)", cur_leg)
                                             # Wrap each legend entry's text after \l(...) in \b(...) if not already bolded
                                             def _bold_leg_token(m):
                                                 prefix, body = m.group(1), m.group(2)
@@ -984,11 +1526,13 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                                 legend_polished = True
                                     except Exception:
                                         pass
+                                if _reclamp_legend_in_frame(op, app, gp, gl, li, is_ppt=is_ppt_page):
+                                    legend_polished = True
                             except Exception:
                                 pass
                 except Exception:
                     pass
-        # 2d. Editorial storytelling annotations: native LabTalk highlight_bands & callouts (supports single & multi-panel layers)
+        # 2d-ann. Editorial storytelling annotations: Origin C GROT_RECT highlight_bands & padded callouts
         bands_applied = 0
         callouts_applied = 0
         layer_ann_specs: List[Tuple[int, List[Any], List[Any]]] = []
@@ -1007,24 +1551,32 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
         elif top_bands or top_callouts:
             layer_ann_specs.append((0, top_bands, top_callouts))
 
-        if layer_ann_specs and graph_names:
+        if layer_ann_specs and graphs_to_style:
             try:
-                gp_ann = op.find_graph(graph_names[0])
+                ann_gname = graphs_to_style[0]
+                gp_ann = op.find_graph(ann_gname)
                 if gp_ann is not None and len(gp_ann) >= 1:
+                    oc_ready = _ensure_origin_c_helpers(app)
+                    gn_ann_esc = _sanitize_lt_str(ann_gname)
                     for lyr_idx, h_bands, c_outs in layer_ann_specs:
                         if lyr_idx >= len(gp_ann):
                             continue
                         gl_ann = gp_ann[lyr_idx]
                         gl_ann.activate()
                         is_ppt_ann = ("presentation" in str(meta.get("journal_spec") or "").lower())
-                        base_j_fs = 7.6
-                        if not is_ppt_ann:
-                            try:
-                                _tk_fs = float(app.LT_evaluate("layer.x.label.fsize") or 0.0)
-                                if _tk_fs >= 7.5:
-                                    base_j_fs = max(7.6, round(_tk_fs, 2))
-                            except Exception:
-                                base_j_fs = 7.6
+                        ann_font_name = "Times New Roman" if arch == "aps_prl_serif" else "Arial"
+                        # Logical fsize 9.2 exports at ~7.46 pt physical on unshielded boxed callouts and ~7.95 pt on shielded labels (>= 7.0 pt floor)
+                        base_j_fs = 9.2
+                        try:
+                            x_from_a = float(app.LT_evaluate("layer.x.from"))
+                            x_to_a = float(app.LT_evaluate("layer.x.to"))
+                            y_from_a = float(app.LT_evaluate("layer.y.from"))
+                            y_to_a = float(app.LT_evaluate("layer.y.to"))
+                            x_log_a = int(round(float(app.LT_evaluate("layer.x.type") or 1.0))) == 2
+                            y_log_a = int(round(float(app.LT_evaluate("layer.y.type") or 1.0))) == 2
+                        except Exception:
+                            x_from_a, x_to_a, y_from_a, y_to_a = 0.0, 1.0, 0.0, 1.0
+                            x_log_a = y_log_a = False
                         def _hex_to_rgb_ann(hx: str, default_rgb: Tuple[int, int, int]) -> Tuple[int, int, int]:
                             s = str(hx or "").strip().lstrip("#")
                             if len(s) == 6:
@@ -1062,6 +1614,29 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 continue
                             v1, v2 = (b_lo, b_hi) if b_lo <= b_hi else (b_hi, b_lo)
                             try:
+                                lbl_raw = str(hb.get("label") or "").strip()
+                                yfrac_pre = float(hb.get("label_y_frac", 0.92))
+                                # Auto-ensure top headroom above curves inside a labeled X-band so band label never kisses peak data
+                                if (not is_y_band) and lbl_raw and (not y_log_a) and yfrac_pre >= 0.80 and (y_to_a > y_from_a):
+                                    band_ys: List[float] = []
+                                    p_src = raw_panels_ann[lyr_idx] if (lyr_idx < len(raw_panels_ann) and isinstance(raw_panels_ann[lyr_idx], dict)) else {}
+                                    for _ly_b in (p_src.get("layers") or []):
+                                        if not isinstance(_ly_b, dict) or str(_ly_b.get("y_axis") or "y1").lower() == "y2":
+                                            continue
+                                        for _s_b in (_ly_b.get("series") or []):
+                                            if not isinstance(_s_b, dict):
+                                                continue
+                                            for _xb_v, _yb_v in zip(_s_b.get("x") or [], _s_b.get("y") or []):
+                                                if isinstance(_xb_v, (int, float)) and isinstance(_yb_v, (int, float)):
+                                                    if (v1 - 0.03 * abs(x_to_a - x_from_a)) <= float(_xb_v) <= (v2 + 0.03 * abs(x_to_a - x_from_a)):
+                                                        band_ys.append(float(_yb_v))
+                                    if band_ys:
+                                        peak_in_band = max(band_ys)
+                                        cur_span = y_to_a - y_from_a
+                                        need_to = y_from_a + (peak_in_band - y_from_a) / max(0.30, (yfrac_pre - 0.085))
+                                        if need_to > y_to_a + 1e-6:
+                                            y_to_a = round(max(need_to, peak_in_band + 0.21 * cur_span), 4)
+                                            gl_ann.lt_exec(f"layer.y.to = {y_to_a};")
                                 r, g, b = _hex_to_rgb_ann(str(hb.get("color") or "#DBEAFE"), (219, 234, 254))
                                 if "transparency" in hb:
                                     transp = max(0, min(100, int(hb["transparency"])))
@@ -1070,46 +1645,76 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 else:
                                     transp = 72
                                 obj_n = f"HBand{lyr_idx + 1}_{bi}"
-                                if is_y_band:
-                                    draw_cmd = (
-                                        f'double _xlo = layer.x.from; double _xhi = layer.x.to; '
-                                        f'draw -n {obj_n} -r _xlo {v1} _xhi {v2}; '
+                                band_ok = False
+                                if oc_ready:
+                                    if is_y_band:
+                                        f1 = 1.0 - _axis_frac(v1, y_from_a, y_to_a, is_log=y_log_a)
+                                        f2 = 1.0 - _axis_frac(v2, y_from_a, y_to_a, is_log=y_log_a)
+                                        left_p, width_p = 0.3, 99.4
+                                        top_p = round(min(f1, f2) * 100.0, 3)
+                                        height_p = round(max(0.5, abs(f2 - f1) * 100.0), 3)
+                                    else:
+                                        f1 = _axis_frac(v1, x_from_a, x_to_a, is_log=x_log_a)
+                                        f2 = _axis_frac(v2, x_from_a, x_to_a, is_log=x_log_a)
+                                        left_p = round(min(f1, f2) * 100.0, 3)
+                                        width_p = round(max(0.5, abs(f2 - f1) * 100.0), 3)
+                                        top_p, height_p = 0.3, 99.4
+                                    rc_b = float(
+                                        app.LT_evaluate(
+                                            f'sciorigin_local_add_band("{gn_ann_esc}", {lyr_idx}, "{obj_n}", {left_p}, {top_p}, {width_p}, {height_p}, {r}, {g}, {b}, {transp})'
+                                        )
                                     )
-                                else:
-                                    draw_cmd = (
-                                        f'double _ylo = layer.y.from; double _yhi = layer.y.to; '
-                                        f'draw -n {obj_n} -r {v1} _ylo {v2} _yhi; '
-                                    )
-                                gl_ann.lt_exec(
-                                    draw_cmd
-                                    + f'{obj_n}.attach = 2; '
-                                    + f'{obj_n}.border = 0; '
-                                    + f'{obj_n}.color = color({r},{g},{b}); '
-                                    + f'{obj_n}.transparency = {transp}; '
-                                    + f'{obj_n}.back = 1;'
-                                )
+                                    band_ok = math.isfinite(rc_b) and int(round(rc_b)) == 1
+                                if not band_ok:
+                                    continue
                                 lbl_esc = _sanitize_lt_str(hb.get("label") or "")
                                 if lbl_esc:
-                                    yfrac = float(hb.get("label_y_frac", 0.93))
+                                    yfrac = float(hb.get("label_y_frac", 0.92))
                                     fsz = float(hb.get("fsize", 14.0 if is_ppt_ann else base_j_fs))
                                     ln_obj = f"HBandLbl{lyr_idx + 1}_{bi}"
                                     if is_y_band:
+                                        xm_val = x_from_a + (x_to_a - x_from_a) * yfrac
+                                        yl_val = 0.5 * (v1 + v2)
                                         pos_cmd = (
                                             f'double _xm = layer.x.from + (layer.x.to - layer.x.from) * {yfrac}; '
                                             f'double _yl = ({v1} + {v2}) / 2.0; '
                                         )
                                     else:
+                                        xm_val = 0.5 * (v1 + v2)
+                                        yl_val = y_from_a + (y_to_a - y_from_a) * yfrac
                                         pos_cmd = (
                                             f'double _xm = ({v1} + {v2}) / 2.0; '
                                             f'double _yl = layer.y.from + (layer.y.to - layer.y.from) * {yfrac}; '
                                         )
                                     gl_ann.lt_exec(
                                         pos_cmd
+                                        + f'if (exist({ln_obj}, 16)) {{ label -r {ln_obj}; }}; '
                                         + f'label -s -n {ln_obj} "{lbl_esc}"; '
                                         + f'{ln_obj}.attach = 2; {ln_obj}.x = _xm; {ln_obj}.y = _yl; '
-                                        + f'{ln_obj}.font = font("Arial"); {ln_obj}.fsize = {fsz}; '
+                                        + f'{ln_obj}.font = font("{ann_font_name}"); {ln_obj}.fsize = {fsz}; '
                                         + f'{ln_obj}.color = color(55,65,81); {ln_obj}.background = 0; {ln_obj}.frame = 0;'
                                     )
+                                    if oc_ready:
+                                        app.LT_evaluate(
+                                            f'sciorigin_local_style_callout("{gn_ann_esc}", {lyr_idx}, "{ln_obj}", 0, 0, 0, 0, 255, 255, 255, 0)'
+                                        )
+                                    meas_hb = _query_layer_and_obj_page_pct(op, app, gp_ann, gl_ann, lyr_idx, ln_obj)
+                                    if meas_hb is not None:
+                                        (ll_b, lt_b, lw_b, lh_b), (ol_b, ot_b, ow_b, oh_b), _, _ = meas_hb
+                                        raw_xf_b = _axis_frac_raw(xm_val, x_from_a, x_to_a, is_log=x_log_a)
+                                        raw_yf_b = _axis_frac_raw(yl_val, y_from_a, y_to_a, is_log=y_log_a)
+                                        tgt_lb = (ll_b + _axis_frac(xm_val, x_from_a, x_to_a, is_log=x_log_a) * lw_b) - 0.5 * ow_b
+                                        tgt_tb = (lt_b + (1.0 - _axis_frac(yl_val, y_from_a, y_to_a, is_log=y_log_a)) * lh_b) - 0.5 * oh_b
+                                        pad_bx = max(1.0, 0.025 * lw_b)
+                                        pad_by = max(1.0, 0.026 * lh_b)
+                                        cl_b = max(ll_b + pad_bx, min(ll_b + lw_b - pad_bx - ow_b, tgt_lb))
+                                        ct_b = max(lt_b + pad_by, min(lt_b + lh_b - pad_by - oh_b, tgt_tb))
+                                        if abs(cl_b - ol_b) > 0.12 or abs(ct_b - ot_b) > 0.12:
+                                            xf_b = raw_xf_b + (cl_b - ol_b) / lw_b
+                                            yf_b = raw_yf_b - (ct_b - ot_b) / lh_b
+                                            nx_b = _frac_to_axis_raw(xf_b, x_from_a, x_to_a, is_log=x_log_a)
+                                            ny_b = _frac_to_axis_raw(yf_b, y_from_a, y_to_a, is_log=y_log_a)
+                                            gl_ann.lt_exec(f"{ln_obj}.x = {nx_b}; {ln_obj}.y = {ny_b};")
                                 bands_applied += 1
                                 legend_polished = True
                             except Exception:
@@ -1125,22 +1730,95 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 cx = float(co["x"])
                                 cy = float(co["y"])
                                 r, g, b = _hex_to_rgb_ann(str(co.get("color") or "#1F2937"), (31, 41, 55))
-                                fsz = float(co.get("fsize", co.get("font_size", 15.0 if is_ppt_ann else base_j_fs)))
+                                raw_co_fs = co.get("fsize", co.get("font_size"))
+                                if raw_co_fs is not None:
+                                    fsz = float(raw_co_fs)
+                                    if not is_ppt_ann and fsz < 8.8:
+                                        fsz = max(8.9, round(fsz * 1.24, 2))
+                                else:
+                                    fsz = 15.0 if is_ppt_ann else base_j_fs
                                 use_box = bool(co.get("box", True))
+                                align_str = str(co.get("align") or "auto").strip().lower()
+                                if align_str == "left":
+                                    h_align_code = 0
+                                elif align_str == "right":
+                                    h_align_code = 2
+                                elif align_str == "center":
+                                    h_align_code = 1
+                                else:
+                                    x_frac_co = _axis_frac(cx, x_from_a, x_to_a, is_log=x_log_a)
+                                    h_align_code = 0 if x_frac_co <= 0.30 else (2 if x_frac_co >= 0.75 else 1)
                                 co_obj = f"Callout{lyr_idx + 1}_{ci}"
                                 bg_cmd = f'{co_obj}.background = 1; {co_obj}.frame = 1;' if use_box else f'{co_obj}.background = 0; {co_obj}.frame = 0;'
                                 gl_ann.lt_exec(
+                                    f'if (exist({co_obj}, 16)) {{ label -r {co_obj}; }}; '
                                     f'label -s -n {co_obj} "{txt_esc}"; '
                                     f'{co_obj}.attach = 2; {co_obj}.x = {cx}; {co_obj}.y = {cy}; '
-                                    f'{co_obj}.font = font("Arial"); {co_obj}.fsize = {fsz}; '
+                                    f'{co_obj}.font = font("{ann_font_name}"); {co_obj}.fsize = {fsz}; '
                                     f'{co_obj}.color = color({r},{g},{b}); {bg_cmd}'
                                 )
+                                if oc_ready:
+                                    br, bg_c, bb = _hex_to_rgb_ann(str(co.get("border_color") or "#94A3B8"), (148, 163, 184))
+                                    fr, fg_c, fb = _hex_to_rgb_ann(str(co.get("fill_color") or "#FFFFFF"), (255, 255, 255))
+                                    app.LT_evaluate(
+                                        f'sciorigin_local_style_callout("{gn_ann_esc}", {lyr_idx}, "{co_obj}", {1 if use_box else 0}, {br}, {bg_c}, {bb}, {fr}, {fg_c}, {fb}, 0)'
+                                    )
+                                # Translate left/center/right anchor differentially (independent of Origin .anchor) and clamp inside layer spines
+                                meas_co = _query_layer_and_obj_page_pct(op, app, gp_ann, gl_ann, lyr_idx, co_obj)
+                                if meas_co is not None:
+                                    (ll_c, lt_c, lw_c, lh_c), (ol_c, ot_c, ow_c, oh_c), _, _ = meas_co
+                                    raw_xf_c = _axis_frac_raw(cx, x_from_a, x_to_a, is_log=x_log_a)
+                                    raw_yf_c = _axis_frac_raw(cy, y_from_a, y_to_a, is_log=y_log_a)
+                                    anch_xp = ll_c + _axis_frac(cx, x_from_a, x_to_a, is_log=x_log_a) * lw_c
+                                    anch_yp = lt_c + (1.0 - _axis_frac(cy, y_from_a, y_to_a, is_log=y_log_a)) * lh_c
+                                    tgt_l = anch_xp if h_align_code == 0 else ((anch_xp - ow_c) if h_align_code == 2 else (anch_xp - 0.5 * ow_c))
+                                    tgt_t = anch_yp - 0.5 * oh_c
+                                    pad_cx = max(1.25, 0.036 * lw_c)
+                                    pad_cy = max(1.25, 0.038 * lh_c)
+                                    max_cl = ll_c + lw_c - pad_cx - ow_c
+                                    cl_c = max(ll_c + pad_cx, min(max_cl, tgt_l)) if max_cl >= (ll_c + pad_cx) else (ll_c + 0.5 * (lw_c - ow_c))
+                                    max_ct = lt_c + lh_c - pad_cy - oh_c
+                                    ct_c = max(lt_c + pad_cy, min(max_ct, tgt_t)) if max_ct >= (lt_c + pad_cy) else (lt_c + 0.5 * (lh_c - oh_c))
+                                    if abs(cl_c - ol_c) > 0.12 or abs(ct_c - ot_c) > 0.12:
+                                        xf_c = raw_xf_c + (cl_c - ol_c) / lw_c
+                                        yf_c = raw_yf_c - (ct_c - ot_c) / lh_c
+                                        nx_c = _frac_to_axis_raw(xf_c, x_from_a, x_to_a, is_log=x_log_a)
+                                        ny_c = _frac_to_axis_raw(yf_c, y_from_a, y_to_a, is_log=y_log_a)
+                                        gl_ann.lt_exec(f"{co_obj}.x = {nx_c}; {co_obj}.y = {ny_c};")
                                 callouts_applied += 1
                                 legend_polished = True
                             except Exception:
                                 pass
             except Exception:
                 pass
+
+        for gn_st in graphs_to_style:
+            _POLISHED_GRAPHS[(app_key, gn_st)] = {
+                "arch": arch_applied,
+                "bands": bands_applied,
+                "callouts": callouts_applied,
+                "legend_polished": legend_polished,
+            }
+
+        # Merge cached before_export polish stats into cumulative report for before_save
+        for gn_all in graph_names:
+            prev_st = _POLISHED_GRAPHS.get((app_key, gn_all))
+            if prev_st and gn_all not in graphs_to_style:
+                if not arch_applied and prev_st.get("arch"):
+                    arch_applied = str(prev_st["arch"])
+                bands_applied += int(prev_st.get("bands", 0))
+                callouts_applied += int(prev_st.get("callouts", 0))
+
+        if is_before_export:
+            res_pre = {
+                "polished": True,
+                "stage": "before_export",
+                "graphs": graphs_to_style,
+                "style_architecture": arch_applied,
+                "annotations_applied": {"highlight_bands": bands_applied, "callouts": callouts_applied},
+            }
+            _write_report(res_pre)
+            return res_pre
 
         # 3. Unhide & tile data workbooks + graphs so opening .opju shows BOTH
         primary_graph = graph_names[0] if graph_names else ""
@@ -1171,7 +1849,8 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
         # 3b. WYSIWYG re-export: when structural style/grid/ink/legend modified the graph AFTER upstream export,
         # re-export primary_graph over the already-exported PNG/TIF + _qa_previews so exported rasters match .opju!
         reexported_files: List[str] = []
-        if primary_graph and (arch_applied or meta.get("subtle_grid") or meta.get("soft_ink") or legend_polished):
+        primary_modified_now = (primary_graph in graphs_to_style) and bool(arch_applied or meta.get("subtle_grid") or meta.get("soft_ink") or legend_polished)
+        if primary_graph and primary_modified_now:
             search_dirs: List[Path] = []
             expected_stem = save_path.stem.lower() if save_path is not None else ""
             if save_path is not None and save_path.parent.is_dir():
@@ -1294,10 +1973,11 @@ def polish_live_project(op: Any, cfg_path: Optional[Path] = None, save_path: Opt
                                 except Exception:
                                     pass
                     prev_dir = target_dir / "_qa_previews"
-                    if reexported_files and prev_dir.is_dir():
+                    raster_reexports = [rf for rf in reexported_files if Path(rf).suffix.lower() in (".png", ".tif", ".tiff")]
+                    if raster_reexports and prev_dir.is_dir():
                         try:
                             from PIL import Image  # type: ignore
-                            src_im = Image.open(reexported_files[-1]).convert("RGB")
+                            src_im = Image.open(raster_reexports[-1]).convert("RGB")
                             src_im.thumbnail((960, 960), Image.Resampling.LANCZOS)
                             for jp in prev_dir.glob("*_preview.jpg"):
                                 if "_panel_" not in jp.stem:

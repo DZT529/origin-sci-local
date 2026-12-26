@@ -27,7 +27,9 @@ RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
 LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
 SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
-SKILL_VERSION = "1.4.0"
+SKILL_VERSION = "1.4.1"
+SHARED_STATE_DIR = Path(os.path.expanduser("~")) / ".origin_sci_local"
+SHARED_YIELD_FILE = SHARED_STATE_DIR / "com.yield"
 
 
 def load_local_env_config() -> Dict[str, Any]:
@@ -313,6 +315,7 @@ def validate_config(
         p_title = str(panel.get("title") or "").lower()
         x_ax = panel.get("x_axis") if isinstance(panel.get("x_axis"), dict) else {}
         y1_ax = panel.get("y1_axis") if isinstance(panel.get("y1_axis"), dict) else {}
+        y2_ax = panel.get("y2_axis") if isinstance(panel.get("y2_axis"), dict) else {}
         y1_lbl = str(y1_ax.get("label") or "").lower()
         y1_unit = str(y1_ax.get("unit") or "").strip()
         x_unit = str(x_ax.get("unit") or "").strip()
@@ -337,35 +340,46 @@ def validate_config(
 
         # Inspect series values for log10 non-positive blocking error, force unit magnitude, and CDF bounds
         xs_all: List[float] = []
-        ys_all: List[float] = []
+        ys_y1: List[float] = []
+        ys_y2: List[float] = []
         for lyr in (panel.get("layers") or []):
             if not isinstance(lyr, dict):
                 continue
+            is_y2_lyr = str(lyr.get("y_axis") or "y1").strip().lower() == "y2"
             for ser in (lyr.get("series") or []):
                 if not isinstance(ser, dict):
                     continue
+                is_y2_ser = is_y2_lyr or (str(ser.get("y_axis") or "").strip().lower() == "y2")
+                target_ys = ys_y2 if is_y2_ser else ys_y1
                 for v in (ser.get("x") or []):
                     if isinstance(v, (int, float)) and not isinstance(v, bool):
                         xs_all.append(float(v))
                 for v in (ser.get("y") or []):
                     if isinstance(v, (int, float)) and not isinstance(v, bool):
-                        ys_all.append(float(v))
+                        target_ys.append(float(v))
+        ys_all = ys_y1 + ys_y2
         x_scale = str(x_ax.get("scale") or "linear").lower()
         y1_scale = str(y1_ax.get("scale") or "linear").lower()
+        y2_scale = str(y2_ax.get("scale") or "linear").lower()
         if x_scale == "log10" and any(v <= 0.0 for v in xs_all):
             blocking.append({
                 "code": "LOCAL_LOG10_NONPOSITIVE",
                 "message": f"{p_id}.x_axis uses log10 scale but contains non-positive X values (min={min(xs_all)}).",
             })
-        if y1_scale == "log10" and any(v <= 0.0 for v in ys_all):
+        if y1_scale == "log10" and any(v <= 0.0 for v in ys_y1):
             blocking.append({
                 "code": "LOCAL_LOG10_NONPOSITIVE",
-                "message": f"{p_id}.y1_axis uses log10 scale but contains non-positive Y values (min={min(ys_all)}).",
+                "message": f"{p_id}.y1_axis uses log10 scale but contains non-positive Y values (min={min(ys_y1)}).",
             })
-        if "force" in y1_lbl and y1_unit.lower() in ("ev/a", "ev/å") and ys_all and max(abs(v) for v in ys_all) > 5.0:
+        if y2_scale == "log10" and any(v <= 0.0 for v in ys_y2):
+            blocking.append({
+                "code": "LOCAL_LOG10_NONPOSITIVE",
+                "message": f"{p_id}.y2_axis uses log10 scale but contains non-positive Y2 values (min={min(ys_y2)}).",
+            })
+        if "force" in y1_lbl and y1_unit.lower() in ("ev/a", "ev/å") and ys_y1 and max(abs(v) for v in ys_y1) > 5.0:
             warnings.append({
                 "code": "DFT_MLIP_FORCE_MAGNITUDE_UNIT",
-                "message": f"{p_id}.y1_axis is labeled {y1_unit!r} but values reach {max(ys_all):.2f}; check if data is actually in meV/Å.",
+                "message": f"{p_id}.y1_axis is labeled {y1_unit!r} but values reach {max(ys_y1):.2f}; check if data is actually in meV/Å.",
             })
         if ("cdf" in p_id.lower() or "cumulative" in y1_lbl) and y1_unit == "%" and ys_all and (min(ys_all) < -1.0 or max(ys_all) > 105.0):
             warnings.append({
@@ -1079,6 +1093,24 @@ class OriginStartError(RuntimeError):
         self.result = {"status": "error", "error_code": code, "error": error, **details}
 
 
+def signal_origin_lock_yield() -> None:
+    """Touch a user-global yield marker so an idle MCP worker in an isolated TEMP dir yields immediately."""
+    try:
+        SHARED_STATE_DIR.mkdir(parents=True, exist_ok=True)
+        now_ns = time.time_ns()
+        SHARED_YIELD_FILE.write_text(str(now_ns), encoding="utf-8")
+        os.utime(SHARED_YIELD_FILE, ns=(now_ns, now_ns))
+    except Exception:
+        pass
+
+
+def get_origin_lock_yield_mtime_ns() -> int:
+    try:
+        return int(SHARED_YIELD_FILE.stat().st_mtime_ns)
+    except Exception:
+        return 0
+
+
 @contextmanager
 def origin_automation_slot(wait_ms: Optional[int] = None):
     import win32event
@@ -1097,7 +1129,10 @@ def origin_automation_slot(wait_ms: Optional[int] = None):
     except Win32Error as exc:
         raise OriginStartError("ORIGIN_GATE_UNAVAILABLE", f"Cannot open the shared Origin automation lock: {exc}") from exc
     try:
-        wait = win32event.WaitForSingleObject(mutex, max(0, int(wait_ms)))
+        wait = win32event.WaitForSingleObject(mutex, 0)
+        if wait == win32event.WAIT_TIMEOUT and int(wait_ms) > 0:
+            signal_origin_lock_yield()
+            wait = win32event.WaitForSingleObject(mutex, max(0, int(wait_ms)))
         if wait == win32event.WAIT_TIMEOUT:
             raise OriginStartError("ORIGIN_AUTOMATION_BUSY", f"Another OriginSci Local worker held the automation slot beyond {wait_ms}ms.",
                                    **list_origin_processes())

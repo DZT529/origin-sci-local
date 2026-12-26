@@ -963,7 +963,7 @@ def embed_opjus_to_pptx(
                     "code": "MIXED_SLIDE_THEME",
                     "slide": s_idx,
                     "themes": distinct_themes,
-                    "message": "Multiple plotting themes/font styles mixed on the same slide; unify to a single theme (e.g. dft_mlip_nature or dft_prb_box).",
+                    "message": "Multiple plotting themes/font styles mixed on the same slide; unify to a single theme (e.g. dft_mlip_nature, nature_editorial_open, or cell_joule_editorial).",
                 })
             scales = [float(p_rec["scale_factor"]) for p_rec in panels_on_slide if float(p_rec.get("scale_factor") or 0.0) > 0.0]
             scale_ratio = (max(scales) / min(scales)) if len(scales) >= 2 and min(scales) > 0.0 else 1.0

@@ -2,7 +2,7 @@
   "_meta": {
     "description": "10 curated publication plotting themes: DFT/MLIP Crisp, Nature/NC/npj Open-L, Cell/Joule Horizontal-Guide Editorial, Nature Materials Airy Soft, Science/AAAS Grand Crisp, Jewel Categorical, Hero Accent, Crameri Batlow Sequential, APS/PRL Serif, and IEEE B&W Safe.",
     "default": "dft_mlip_nature",
-    "version": "1.4.0",
+    "version": "1.4.1",
     "groups": {
       "nature_editorial": [
         "nature_editorial_open",

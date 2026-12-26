@@ -73,10 +73,10 @@ REFINED_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
             "plots": {"curve_lw_pt": 3.4, "marker_size_pt": 10.5},
         },
         "journal": {
-            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.0, "tick_label_pt": 7.0, "legend_pt": 7.0, "callout_pt": 6.5},
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.4, "legend_pt": 7.2, "callout_pt": 7.0},
             "axes": {"frame": "open_l", "box_lw_pt": 0.9, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
             "legend": {"box": False},
-            "plots": {"curve_lw_pt": 1.6, "marker_size_pt": 5.5},
+            "plots": {"curve_lw_pt": 1.85, "marker_size_pt": 5.6},
         },
     },
     "cell_joule_editorial": {
@@ -87,7 +87,7 @@ REFINED_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
             "plots": {"curve_lw_pt": 3.6, "marker_size_pt": 10.8},
         },
         "journal": {
-            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.5, "legend_pt": 7.2, "callout_pt": 7.0},
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.4, "legend_pt": 7.2, "callout_pt": 7.0},
             "axes": {"frame": "open_l", "box_lw_pt": 0.9, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
             "legend": {"box": False},
             "plots": {"curve_lw_pt": 1.9, "marker_size_pt": 5.8},
@@ -101,7 +101,7 @@ REFINED_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
             "plots": {"curve_lw_pt": 3.6, "marker_size_pt": 10.5},
         },
         "journal": {
-            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.5, "legend_pt": 7.2, "callout_pt": 7.0},
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.4, "legend_pt": 7.2, "callout_pt": 7.0},
             "axes": {"frame": "open_l", "box_lw_pt": 0.88, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
             "legend": {"box": False},
             "plots": {"curve_lw_pt": 1.95, "marker_size_pt": 5.8},
@@ -115,7 +115,7 @@ REFINED_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
             "plots": {"curve_lw_pt": 3.6, "marker_size_pt": 10.5},
         },
         "journal": {
-            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.5, "legend_pt": 7.2, "callout_pt": 7.0},
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.4, "legend_pt": 7.2, "callout_pt": 7.0},
             "axes": {"frame": "box", "box_lw_pt": 0.95, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
             "legend": {"box": False},
             "plots": {"curve_lw_pt": 1.95, "marker_size_pt": 5.8},
@@ -129,10 +129,10 @@ REFINED_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
             "plots": {"curve_lw_pt": 3.5, "marker_size_pt": 9.0},
         },
         "journal": {
-            "typography": {"font_family": "Arial", "font_weight": "bold", "axis_title_pt": 9.0, "tick_label_pt": 8.0, "legend_pt": 7.5, "callout_pt": 7.5},
-            "axes": {"frame": "open_l", "box_lw_pt": 1.1, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.4, "legend_pt": 7.2, "callout_pt": 7.0},
+            "axes": {"frame": "open_l", "box_lw_pt": 1.0, "tick_direction": "out", "minor_ticks_linear": 0, "minor_ticks_log": 8},
             "legend": {"box": False},
-            "plots": {"curve_lw_pt": 1.6, "marker_size_pt": 4.5},
+            "plots": {"curve_lw_pt": 1.85, "marker_size_pt": 5.6},
         },
     },
     "science_crisp_box": {
@@ -143,10 +143,10 @@ REFINED_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
             "plots": {"curve_lw_pt": 3.5, "marker_size_pt": 9.0},
         },
         "journal": {
-            "typography": {"font_family": "Arial", "font_weight": "bold", "axis_title_pt": 9.0, "tick_label_pt": 8.0, "legend_pt": 7.5, "callout_pt": 7.5},
-            "axes": {"frame": "box", "box_lw_pt": 1.1, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.4, "legend_pt": 7.2, "callout_pt": 7.0},
+            "axes": {"frame": "box", "box_lw_pt": 1.0, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
             "legend": {"box": False},
-            "plots": {"curve_lw_pt": 1.6, "marker_size_pt": 4.5},
+            "plots": {"curve_lw_pt": 1.85, "marker_size_pt": 5.6},
         },
     },
     "aps_physics_box": {
@@ -157,24 +157,24 @@ REFINED_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
             "plots": {"curve_lw_pt": 3.5, "marker_size_pt": 9.0},
         },
         "journal": {
-            "typography": {"font_family": "Times New Roman", "font_weight": "normal", "axis_title_pt": 9.0, "tick_label_pt": 8.0, "legend_pt": 7.5, "callout_pt": 7.5},
-            "axes": {"frame": "box", "box_lw_pt": 1.1, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
+            "typography": {"font_family": "Times New Roman", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.4, "legend_pt": 7.2, "callout_pt": 7.0},
+            "axes": {"frame": "box", "box_lw_pt": 1.0, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
             "legend": {"box": False},
-            "plots": {"curve_lw_pt": 1.6, "marker_size_pt": 4.5},
+            "plots": {"curve_lw_pt": 1.8, "marker_size_pt": 5.5},
         },
     },
     "device_crisp": {
         "ppt": {
             "typography": {"font_family": "Arial", "font_weight": "bold", "axis_title_pt": 23.0, "tick_label_pt": 19.0, "legend_pt": 17.5, "callout_pt": 16.0},
-            "axes": {"frame": "box", "box_lw_pt": 2.0, "tick_direction": "in", "minor_ticks_linear": 0, "minor_ticks_log": 8},
+            "axes": {"frame": "box", "box_lw_pt": 1.85, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
             "legend": {"box": False},
             "plots": {"curve_lw_pt": 3.5, "marker_size_pt": 9.0},
         },
         "journal": {
-            "typography": {"font_family": "Arial", "font_weight": "bold", "axis_title_pt": 9.0, "tick_label_pt": 8.0, "legend_pt": 7.5, "callout_pt": 7.5},
-            "axes": {"frame": "box", "box_lw_pt": 1.25, "tick_direction": "in", "minor_ticks_linear": 0, "minor_ticks_log": 8},
+            "typography": {"font_family": "Arial", "font_weight": "normal", "axis_title_pt": 8.5, "tick_label_pt": 7.4, "legend_pt": 7.2, "callout_pt": 7.0},
+            "axes": {"frame": "box", "box_lw_pt": 1.05, "tick_direction": "in", "minor_ticks_linear": 1, "minor_ticks_log": 8},
             "legend": {"box": False},
-            "plots": {"curve_lw_pt": 1.6, "marker_size_pt": 4.5},
+            "plots": {"curve_lw_pt": 1.9, "marker_size_pt": 5.8},
         },
     },
 }
@@ -566,8 +566,11 @@ def _apply_real_data(
         y1_idx, y2_idx = y_indices[0], y_indices[1]
         y1_lbl, y1_unit = _split_label_unit(headers[y1_idx])
         y2_lbl, y2_unit = _split_label_unit(headers[y2_idx])
-        panel["y1_axis"] = {"label": y1_lbl or "Y1", "unit": y1_unit}
-        panel["y2_axis"] = {"label": y2_lbl or "Y2", "unit": y2_unit}
+        pal_off = 1 if (len(pal) > 2 and str(pal[0]).lower() in ("#000000", "#111111", "#1a1a1a", "#222222")) else 0
+        dy_c1 = pal[pal_off % len(pal)]
+        dy_c2 = pal[(pal_off + 2) % len(pal)] if len(pal) > (pal_off + 2) else pal[(pal_off + 1) % len(pal)]
+        panel["y1_axis"] = {"label": y1_lbl or "Y1", "unit": y1_unit, "color": dy_c1}
+        panel["y2_axis"] = {"label": y2_lbl or "Y2", "unit": y2_unit, "color": dy_c2}
         xs1, ys1, xs2, ys2 = [], [], [], []
         for r, xv in zip(rows, x_vals_all):
             if xv is None:
@@ -578,8 +581,14 @@ def _apply_real_data(
                 xs1.append(xv); ys1.append(v1)
             if v2 is not None:
                 xs2.append(xv); ys2.append(v2)
-        panel["layers"][0]["series"] = [{"name": _sanitize_series_name(headers[y1_idx]), "x": xs1, "y": ys1, "color": pal[0], "marker_style": "circle_solid", "line_style": "solid"}]
-        panel["layers"][1]["series"] = [{"name": _sanitize_series_name(headers[y2_idx]), "x": xs2, "y": ys2, "color": pal[2 % len(pal)], "marker_style": "square_solid", "line_style": "dash"}]
+        panel["layers"][0]["series"] = [{"name": _sanitize_series_name(headers[y1_idx]), "x": xs1, "y": ys1, "color": dy_c1, "marker_style": "circle_solid", "line_style": "solid"}]
+        panel["layers"][1]["series"] = [{"name": _sanitize_series_name(headers[y2_idx]), "x": xs2, "y": ys2, "color": dy_c2, "marker_style": "square_solid", "line_style": "dash"}]
+        if ys1:
+            s1 = max(max(ys1) - min(ys1), 1e-3)
+            panel["y1_axis"]["limits"] = [round(min(ys1) - 0.10 * s1, 4), round(max(ys1) + 0.25 * s1, 4)]
+        if ys2:
+            s2 = max(max(ys2) - min(ys2), 1e-3)
+            panel["y2_axis"]["limits"] = [round(min(ys2) - 0.10 * s2, 4), round(max(ys2) + 0.25 * s2, 4)]
         return cfg
 
     if template_name == "tpl_line_band":
@@ -960,7 +969,7 @@ def _build_template_config_raw(
     if isinstance(style_overrides, dict):
         merged_overrides = _deep_merge_dict(merged_overrides, style_overrides)
     if target == "ppt" and "typography" not in merged_overrides:
-        merged_overrides = _deep_merge_dict(_refined_profile_overrides("nature_open", "ppt"), merged_overrides)
+        merged_overrides = _deep_merge_dict(_refined_profile_overrides("nature_open_l", "ppt"), merged_overrides)
     if merged_overrides:
         cfg["style_overrides"] = merged_overrides
     if subtle_grid is True or (subtle_grid is None and t_meta.get("subtle_grid")):
@@ -974,6 +983,17 @@ def _build_template_config_raw(
         cfg = _apply_real_data(cfg, template_name, headers, rows, pal, x_col=x_col, y_cols=y_cols)
     if color_lock:
         cfg = apply_entity_color_lock(cfg, color_lock)
+    # Normalize legacy axis step aliases ('tick_step' / 'step') to upstream chart_grammar 'major_step'
+    for _pnl in (cfg.get("panels") or []):
+        if isinstance(_pnl, dict):
+            for _ak in ("x_axis", "y1_axis", "y2_axis"):
+                _ax = _pnl.get(_ak)
+                if isinstance(_ax, dict):
+                    for _alias in ("tick_step", "step"):
+                        if _alias in _ax and "major_step" not in _ax:
+                            _ax["major_step"] = _ax.pop(_alias)
+                        elif _alias in _ax:
+                            _ax.pop(_alias, None)
     return cfg
 
 
@@ -994,10 +1014,10 @@ def _build_skeleton_config(
     if template_name == "tpl_neb_barrier":
         import math
         t = title or "HfO2 NEB Migration Barrier"
-        lw_m = 3.0 if target == "ppt" else 1.6
-        mk_s = 9.0 if target == "ppt" else 4.6
-        # Smooth physical asymmetric NEB barrier profile (25 dense curve points + 9 discrete DFT image markers)
-        xs_dense = [round(i / 24.0, 4) for i in range(25)]
+        lw_m = 3.5 if target == "ppt" else 1.9
+        mk_s = 10.5 if target == "ppt" else 6.0
+        # Smooth physical asymmetric NEB barrier profile (65 spline-grade curve points + 9 discrete DFT image markers)
+        xs_dense = [round(i / 64.0, 4) for i in range(65)]
         def _neb_curve(x: float, peak: float, end_e: float, shift: float = 0.0) -> float:
             bump = peak * (math.sin(math.pi * x) ** 2.2) * math.exp(-1.2 * ((x - 0.50 - shift) ** 2))
             tilt = end_e * (0.5 * (1.0 - math.cos(math.pi * x)))
@@ -1019,15 +1039,15 @@ def _build_skeleton_config(
                 {
                     "panel_id": "panel_neb",
                     "title": t,
-                    "x_axis": {"label": "Reaction coordinate", "unit": "norm."},
-                    "y1_axis": {"label": "Relative energy", "unit": "eV", "limits": [-0.08, 1.62]},
+                    "x_axis": {"label": "Reaction coordinate", "unit": "norm.", "limits": [-0.03, 1.03]},
+                    "y1_axis": {"label": "Relative energy", "unit": "eV", "limits": [-0.06, 1.62]},
                     "legend_style": "interior_upper_right",
                     "layers": [
                         {
                             "mark": "line_scatter",
                             "series": [
                                 {"name": "DPA-3", "x": xs_dense, "y": ys_dpa3, "color": c1, "marker_style": "none", "line_style": "solid", "line_width_pt": lw_m},
-                                {"name": "MACE", "x": xs_dense, "y": ys_mace, "color": c2, "marker_style": "none", "line_style": "solid", "line_width_pt": lw_m},
+                                {"name": "MACE", "x": xs_dense, "y": ys_mace, "color": c2, "marker_style": "none", "line_style": "dash", "line_width_pt": lw_m},
                             ],
                         },
                         {
@@ -1121,6 +1141,9 @@ def _build_skeleton_config(
         }
     if template_name == "tpl_dual_y":
         t = title or "MD Force Error and Diffusivity"
+        pal_off = 1 if (len(pal) > 2 and str(pal[0]).lower() in ("#000000", "#111111", "#1a1a1a", "#222222")) else 0
+        dy_c1 = pal[pal_off % len(pal)]
+        dy_c2 = pal[(pal_off + 2) % len(pal)] if len(pal) > (pal_off + 2) else pal[(pal_off + 1) % len(pal)]
         return {
             "mode": "chart_grammar",
             "title": t,
@@ -1134,23 +1157,23 @@ def _build_skeleton_config(
                 {
                     "panel_id": "panel_dualy",
                     "title": t,
-                    "x_axis": {"label": "Temperature", "unit": "K", "limits": [520, 1880], "tick_step": 300},
-                    "y1_axis": {"label": "Force RMSE", "unit": "meV/Å", "limits": [12, 56]},
-                    "y2_axis": {"label": "log\\-(10)(D)", "unit": "cm\\+(2)/s", "limits": [-12.3, -4.7]},
-                    "legend_style": "interior_top",
+                    "x_axis": {"label": "Temperature", "unit": "K", "limits": [450, 1950], "major_step": 300},
+                    "y1_axis": {"label": "Force RMSE", "unit": "meV/Å", "color": dy_c1, "limits": [12, 58]},
+                    "y2_axis": {"label": "log10(D)", "unit": "cm^2/s", "color": dy_c2, "limits": [-12.3, -4.4], "origin_rich_label": "log\\-(10)(\\i(D)) (cm\\+(2)/s)"},
+                    "legend_style": "interior_upper_left",
                     "layers": [
                         {
                             "mark": "line_scatter",
                             "y_axis": "y1",
                             "series": [
-                                {"name": "Force RMSE", "x": [600, 900, 1200, 1500, 1800], "y": [19.5, 24.8, 31.2, 39.4, 48.1], "color": c0, "marker_style": "circle_solid", "line_style": "solid"},
+                                {"name": "Force RMSE", "x": [600, 900, 1200, 1500, 1800], "y": [19.5, 24.8, 31.2, 39.4, 48.1], "color": dy_c1, "marker_style": "circle_solid", "line_style": "solid"},
                             ],
                         },
                         {
                             "mark": "line_scatter",
                             "y_axis": "y2",
                             "series": [
-                                {"name": "Diffusivity", "x": [600, 900, 1200, 1500, 1800], "y": [-11.4, -9.2, -7.8, -6.7, -5.9], "color": c2, "marker_style": "square_solid", "line_style": "dash"},
+                                {"name": "Diffusivity", "x": [600, 900, 1200, 1500, 1800], "y": [-11.4, -9.2, -7.8, -6.7, -5.9], "color": dy_c2, "marker_style": "square_solid", "line_style": "dash"},
                             ],
                         },
                     ],
@@ -1211,7 +1234,7 @@ def _build_skeleton_config(
                     "panel_id": "panel_band",
                     "title": t,
                     "x_axis": {"label": "Simulation time", "unit": "ns", "limits": [0.0, 10.2]},
-                    "y1_axis": {"label": "Mean squared displacement", "unit": "A^2", "limits": [0.0, 10.5]},
+                    "y1_axis": {"label": "MSD", "unit": "Å^2", "limits": [0.0, 10.8], "origin_rich_label": "MSD (Å\\+(2))"},
                     "legend_style": "interior_upper_left",
                     "layers": [
                         {
@@ -1248,6 +1271,10 @@ def _build_skeleton_config(
             ],
             "export": exp,
         }
+
+    if template_name == "tpl_device_dual_y":
+        t = title or "Semiconductor Dual-Y Transfer Calibration"
+        is_nelec = ("nelec" in palette_name.lower() or "olive" in palette_name.lower())
         lw_m = 1.9 if target == "ppt" else 1.2
         mk_s = 4.8 if target == "ppt" else 3.2
         ov = _refined_device_style_overrides(target)
@@ -1280,9 +1307,9 @@ def _build_skeleton_config(
                     {
                         "panel_id": "panel_nelec_dual",
                         "title": t,
-                            "x_axis": {"label": "Vgs", "unit": "V", "origin_rich_label": "\\b(\\i(V)\\-(gs) (V))"},
-                        "y1_axis": {"label": "Ids (linear)", "unit": "uA", "scale": "linear", "color": c_left, "origin_rich_label": "\\b(\\i(I)\\-(ds) (\\g(m)A))"},
-                        "y2_axis": {"label": "Ids (log)", "unit": "uA", "scale": "log10", "color": c_right, "origin_rich_label": "\\b(\\i(I)\\-(ds) (\\g(m)A))"},
+                        "x_axis": {"label": "Vgs", "unit": "V", "limits": [-0.60, 0.75], "major_step": 0.3, "origin_rich_label": "\\b(\\i(V)\\-(gs) (V))"},
+                        "y1_axis": {"label": "Ids (linear)", "unit": "uA", "scale": "linear", "limits": [-1.0, 26.0], "color": c_left, "origin_rich_label": "\\b(\\i(I)\\-(ds) (\\g(m)A))"},
+                        "y2_axis": {"label": "Ids (log)", "unit": "uA", "scale": "log10", "limits": [1e-5, 3e2], "color": c_right, "origin_rich_label": "\\b(\\i(I)\\-(ds) (\\g(m)A))"},
                         "legend_style": "interior_lower_right",
                         "layers": [
                             {
@@ -1321,8 +1348,14 @@ def _build_skeleton_config(
 
         c_left = pal[0]   # #B22234 crimson
         c_right = pal[1 % len(pal)]  # #5A21B5 violet
+        c_ref_log = "#1E293B" if c_left.upper() not in ("#1E293B", "#000000", "#111111") else "#475569"
+        c_ref_lin = "#475569" if c_ref_log == "#1E293B" else "#64748B"
         ids_lin_model = [round(val * 1.0e6, 5) for val in ids_model]
         ids_lin_ref = [round(val * 1.0e6, 5) for val in ids_ref]
+        if ids_lin_model:
+            ids_lin_model[0] = 0.0
+        if ids_lin_ref:
+            ids_lin_ref[0] = 0.0
         return {
             "mode": "chart_grammar",
             "title": t,
@@ -1337,37 +1370,37 @@ def _build_skeleton_config(
                 {
                     "panel_id": "panel_ted_dual",
                     "title": t,
-                    "x_axis": {"label": "Vgs", "unit": "V", "origin_rich_label": "\\b(\\i(V)\\-(GS) (V))"},
-                    "y1_axis": {"label": "Ids (log)", "unit": "A/um", "scale": "log10", "color": c_left, "origin_rich_label": "\\b(\\i(I)\\-(DS) (A/\\g(m)m) (log))"},
-                    "y2_axis": {"label": "Ids (linear)", "unit": "uA/um", "scale": "linear", "color": c_right, "origin_rich_label": "\\b(\\i(I)\\-(DS) (\\g(m)A/\\g(m)m) (linear))"},
+                    "x_axis": {"label": "Vgs", "unit": "V", "limits": [-0.65, 0.75], "major_step": 0.3, "origin_rich_label": "\\b(\\i(V)\\-(GS) (V))"},
+                    "y1_axis": {"label": "Ids (log)", "unit": "A/um", "scale": "log10", "limits": [1e-11, 1e-4], "color": c_left, "origin_rich_label": "\\b(\\i(I)\\-(DS) (A/\\g(m)m) (log))"},
+                    "y2_axis": {"label": "Ids (linear)", "unit": "uA/um", "scale": "linear", "limits": [-0.35, 8.6], "color": c_right, "origin_rich_label": "\\b(\\i(I)\\-(DS) (\\g(m)A/\\g(m)m) (linear))"},
                     "legend_style": "interior_upper_left",
                     "layers": [
                         {
                             "mark": "line_scatter",
                             "y_axis": "y1",
                             "series": [
-                                {"name": "SDevice_calib", "x": vgs_line, "y": ids_model, "color": c_left, "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none"},
+                                {"name": "TCAD", "x": vgs_line, "y": ids_model, "color": c_left, "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none"},
                             ],
                         },
                         {
                             "mark": "scatter",
                             "y_axis": "y1",
                             "series": [
-                                {"name": "NEGF", "x": vgs_ref, "y": ids_ref, "color": c_left, "line_style": "none", "marker_style": "circle_open", "marker_size_pt": mk_s},
+                                {"name": "NEGF", "x": vgs_ref, "y": ids_ref, "color": c_ref_log, "line_style": "none", "marker_style": "circle_open", "marker_size_pt": mk_s},
                             ],
                         },
                         {
                             "mark": "line_scatter",
                             "y_axis": "y2",
                             "series": [
-                                {"name": "SDevice_calib lin", "x": vgs_line, "y": ids_lin_model, "color": c_right, "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none", "meta": {"skip_legend": True}},
+                                {"name": "TCAD lin", "x": vgs_line, "y": ids_lin_model, "color": c_right, "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none", "meta": {"skip_legend": True}},
                             ],
                         },
                         {
                             "mark": "scatter",
                             "y_axis": "y2",
                             "series": [
-                                {"name": "NEGF lin", "x": vgs_ref, "y": ids_lin_ref, "color": c_right, "line_style": "none", "marker_style": "circle_open", "marker_size_pt": mk_s, "meta": {"skip_legend": True}},
+                                {"name": "NEGF lin", "x": vgs_ref, "y": ids_lin_ref, "color": c_ref_lin, "line_style": "none", "marker_style": "circle_open", "marker_size_pt": mk_s, "meta": {"skip_legend": True}},
                             ],
                         },
                     ],
@@ -2047,7 +2080,7 @@ def _build_skeleton_config(
                 {
                     "panel_id": "panel_error_cdf",
                     "title": t,
-                    "x_axis": {"label": "Force error |F_MLIP - F_DFT|", "unit": "meV/Å"},
+                    "x_axis": {"label": "Force error |F_MLIP - F_DFT|", "unit": "meV/Å", "origin_rich_label": "Force error |\\i(F)\\-(MLIP) − \\i(F)\\-(DFT)| (meV/Å)"},
                     "y1_axis": {"label": "Cumulative fraction", "unit": "%", "limits": [0.0, 102.0]},
                     "legend_style": "interior_lower_right",
                     "layers": [
@@ -2099,7 +2132,7 @@ def _build_skeleton_config(
                     "panel_id": "panel_md_rdf",
                     "title": t,
                     "x_axis": {"label": "Pair distance r", "unit": "Å", "origin_rich_label": "Pair distance \\i(r) (Å)"},
-                    "y1_axis": {"label": "g(r)", "unit": "", "origin_rich_label": "\\i(g)(\\i(r))"},
+                    "y1_axis": {"label": "g(r)", "unit": "", "limits": [-0.15, 6.15], "origin_rich_label": "\\i(g)(\\i(r))"},
                     "legend_style": "interior_upper_right",
                     "layers": [
                         {
@@ -2112,14 +2145,14 @@ def _build_skeleton_config(
                             "mark": "line_scatter",
                             "series": [
                                 {"name": "Hf-O MLMD", "x": rs, "y": hfo_ml, "color": pal[1 % len(pal)], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none"},
-                                {"name": "O-O MLMD", "x": rs, "y": oo_ml, "color": pal[2 % len(pal)], "line_style": "solid", "line_width_pt": lw_m, "marker_style": "none"},
+                                {"name": "O-O MLMD", "x": rs, "y": oo_ml, "color": pal[2 % len(pal)], "line_style": "dash", "line_width_pt": lw_m, "marker_style": "none"},
                             ],
                         },
                         {
                             "mark": "scatter",
                             "series": [
-                                {"name": "Hf-O AIMD", "x": rs[::2], "y": hfo_aimd, "color": pal[0], "line_style": "none", "marker_style": "circle_open", "marker_size_pt": mk_s},
-                                {"name": "O-O AIMD", "x": rs[::2], "y": oo_aimd, "color": pal[0], "line_style": "none", "marker_style": "square_open", "marker_size_pt": mk_s},
+                                {"name": "Hf-O AIMD", "x": rs[::2], "y": hfo_aimd, "color": "#181C22", "line_style": "none", "marker_style": "circle_open", "marker_size_pt": mk_s},
+                                {"name": "O-O AIMD", "x": rs[::2], "y": oo_aimd, "color": "#5B6B7C", "line_style": "none", "marker_style": "square_open", "marker_size_pt": mk_s},
                             ],
                         },
                     ],
@@ -2128,40 +2161,42 @@ def _build_skeleton_config(
             "export": exp,
         }
 
-    # tpl_box_jitter
-    t = title or "Force Error Distribution"
-    bc1 = pal[1 % len(pal)] if len(pal) > 1 else c0
-    bc2 = pal[2 % len(pal)] if len(pal) > 2 else c1
-    bc3 = pal[3 % len(pal)] if len(pal) > 3 else c2
-    return {
-        "mode": "chart_grammar",
-        "title": t,
-        "output_dir": out_dir,
-        "style_preset": "style_machine_learning",
-        "journal_spec": jspec,
-        "nrows": 1,
-        "ncols": 1,
-        "show_legend": False,
-        "panels": [
-            {
-                "panel_id": "panel_dist",
-                "title": t,
-                "x_axis": {"label": "Potential model", "unit": ""},
-                "y1_axis": {"label": "Force error", "unit": "meV/Å"},
-                "layers": [
-                    {
-                        "mark": "stat_box_jitter",
-                        "series": [
-                            {"name": "DPA-3", "y": [14.2, 16.5, 18.1, 19.4, 21.0, 22.8, 25.1, 17.6], "color": bc1},
-                            {"name": "MACE", "y": [17.8, 20.1, 22.4, 24.9, 27.3, 29.8, 32.0, 23.5], "color": bc2},
-                            {"name": "NEP4", "y": [22.5, 26.0, 29.4, 33.1, 36.8, 41.2, 44.5, 31.0], "color": bc3},
-                        ],
-                    }
-                ],
-            }
-        ],
-        "export": exp,
-    }
+    if template_name == "tpl_box_jitter":
+        t = title or "Force Error Distribution"
+        bc1 = pal[1 % len(pal)] if len(pal) > 1 else c0
+        bc2 = pal[2 % len(pal)] if len(pal) > 2 else c1
+        bc3 = pal[3 % len(pal)] if len(pal) > 3 else c2
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "output_dir": out_dir,
+            "style_preset": "style_machine_learning",
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": False,
+            "panels": [
+                {
+                    "panel_id": "panel_dist",
+                    "title": t,
+                    "x_axis": {"label": "Potential model", "unit": ""},
+                    "y1_axis": {"label": "Force error", "unit": "meV/Å"},
+                    "layers": [
+                        {
+                            "mark": "stat_box_jitter",
+                            "series": [
+                                {"name": "DPA-3", "y": [14.2, 16.5, 18.1, 19.4, 21.0, 22.8, 25.1, 17.6], "color": bc1},
+                                {"name": "MACE", "y": [17.8, 20.1, 22.4, 24.9, 27.3, 29.8, 32.0, 23.5], "color": bc2},
+                                {"name": "NEP4", "y": [22.5, 26.0, 29.4, 33.1, 36.8, 41.2, 44.5, 31.0], "color": bc3},
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    raise KeyError(f"Unhandled chart template: {template_name}")
 
 
 def load_entity_color_lock(color_lock: Any) -> Dict[str, Dict[str, Any]]:

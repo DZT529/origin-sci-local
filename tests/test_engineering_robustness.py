@@ -403,12 +403,12 @@ def test_repo_zero_bom_zero_hardcoded_user_and_progressive_disclosure():
 def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_path: Path):
     import style_advisor
 
-    # 1. Software & version self-consistency (v1.4.0 across pyproject, local_guard, themes, scenario_rules)
+    # 1. Software & version self-consistency (v1.4.1 across pyproject, local_guard, themes, scenario_rules)
     pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.4.0"' in pyproject_txt
-    assert local_guard.SKILL_VERSION == "1.4.0"
+    assert 'version = "1.4.1"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.4.1"
     hc = local_guard.health_check()
-    assert hc["version"] == "1.4.0" and hc["upstream_pipeline_ok"] is True
+    assert hc["version"] == "1.4.1" and hc["upstream_pipeline_ok"] is True
 
     # 2. All 10 themes & 3 newly absorbed grand editorial themes route and pass WCAG contrast screening
     themes = chart_templates.load_themes()
@@ -450,4 +450,129 @@ def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_pat
     im.save(good_png2)
     comp = compose_journal_figure.compose_journal_figure([good_png, good_png2], tmp_path / "comp_1x2.png", layout="1x2")
     assert comp["status"] == "ok" and comp["visual_qa"]["ok"] is True and comp["visual_qa"]["max_row_spine_drift_px"] == 0
+
+
+def test_all_24_templates_distinct_and_pass_local_guard_across_journal_and_ppt(tmp_path: Path):
+    assert len(chart_templates.TEMPLATE_CATALOG) == 24
+    seen_signatures = set()
+    for tpl_id in sorted(chart_templates.TEMPLATE_CATALOG.keys()):
+        for tgt in ("journal", "ppt"):
+            out_p = tmp_path / f"{tpl_id}_{tgt}.json"
+            res = local_guard.init_preset(tpl_id, out_p, target=tgt, theme_name="dft_mlip_nature")
+            assert res["status"] == "ok", f"init_preset failed for {tpl_id} ({tgt}): {res}"
+            val = local_guard.validate_config(out_p, target=tgt)
+            assert val["status"] == "ok", f"validate_config failed for {tpl_id} ({tgt}): {val}"
+            if tgt == "journal":
+                cfg = json.loads(out_p.read_text(encoding="utf-8"))
+                sig = (cfg.get("mode"), cfg["panels"][0]["panel_id"] if cfg.get("panels") else cfg.get("title"))
+                seen_signatures.add((tpl_id, sig))
+    # Ensure tpl_device_dual_y no longer falls through to tpl_box_jitter's panel_dist
+    dev_cfg = chart_templates.build_template_config("tpl_device_dual_y", target="journal")
+    assert dev_cfg["panels"][0]["panel_id"] in ("panel_ted_dual", "panel_nelec_dual")
+
+
+def test_v141_template_element_matching_tick_bitmask_and_lifecycle():
+    import opju_polish
+
+    # 1. Default tpl_neb_barrier has 65-pt smooth curves, generous top headroom, and open-circle DFT truth
+    neb_cfg = chart_templates.build_template_config("tpl_neb_barrier", target="journal", theme_name="dft_mlip_nature")
+    p_neb = neb_cfg["panels"][0]
+    assert p_neb["legend_style"] == "interior_upper_right"
+    assert p_neb["y1_axis"]["limits"][1] >= 1.52
+    assert len(p_neb["layers"][0]["series"][0]["x"]) == 65
+    assert p_neb["layers"][1]["series"][0]["marker_style"] == "circle_open"
+    assert p_neb["layers"][1]["series"][0]["color"] == "#000000"
+
+    # 2. tpl_dual_y binds distinct non-black colors to Y1 & Y2 axes and clean rich label on Y2
+    dy_cfg = chart_templates.build_template_config("tpl_dual_y", target="journal", theme_name="dft_mlip_nature")
+    p_dy = dy_cfg["panels"][0]
+    assert p_dy["x_axis"].get("major_step") == 300 and "tick_step" not in p_dy["x_axis"]
+    c_y1 = p_dy["y1_axis"]["color"]
+    c_y2 = p_dy["y2_axis"]["color"]
+    assert c_y1.lower() != "#000000" and c_y2.lower() != "#000000" and c_y1.lower() != c_y2.lower()
+    assert p_dy["layers"][0]["series"][0]["color"] == c_y1
+    assert p_dy["layers"][1]["series"][0]["color"] == c_y2
+    assert "origin_rich_label" in p_dy["y2_axis"]
+
+    dev_cfg = chart_templates.build_template_config("tpl_device_dual_y", target="journal", palette_name="ted_crimson_violet")
+    p_dev = dev_cfg["panels"][0]
+    assert p_dev["x_axis"].get("major_step") == 0.3
+    assert p_dev["y1_axis"]["limits"][1] >= 1e-4 and p_dev["y2_axis"]["limits"][1] >= 8.0
+
+    # Linear & log10 _axis_frac <-> _frac_to_axis round-trip precision
+    assert abs(opju_polish._frac_to_axis(opju_polish._axis_frac(0.35, -0.05, 1.05), -0.05, 1.05) - 0.35) < 1e-9
+    assert abs(opju_polish._frac_to_axis(opju_polish._axis_frac(1e-7, 1e-11, 1e-4, is_log=True), 1e-11, 1e-4, is_log=True) - 1e-7) < 1e-12
+    # Unclamped differential anchor-shift identity for out-of-range callout x (e.g. cx=-8.42 on [-9.65, -8.95])
+    raw_xf = opju_polish._axis_frac_raw(-8.42, -9.65, -8.95)
+    assert raw_xf > 1.70
+    ll_c, lw_c, ow_c = 25.0, 56.0, 29.0
+    for alpha in (0.0, 0.5, 1.0):
+        ol_c = ll_c + raw_xf * lw_c - alpha * ow_c
+        cl_c = 50.0
+        new_xf = raw_xf + (cl_c - ol_c) / lw_c
+        ol_after = ll_c + new_xf * lw_c - alpha * ow_c
+        assert abs(ol_after - cl_c) < 1e-9
+
+    # Explicit quantitative major_step enforcement & <=6 tick un-tilting
+    class _MockApp:
+        def __init__(self, vals):
+            self._vals = vals
+        def LT_evaluate(self, expr):
+            return self._vals[expr]
+
+    class _MockLayer:
+        def __init__(self):
+            self.cmds = []
+        def lt_exec(self, cmd):
+            self.cmds.append(cmd)
+
+    m_app = _MockApp({"layer.x.from": 450.0, "layer.x.to": 1950.0, "layer.y.from": 12.0, "layer.y.to": 58.0})
+    m_gl = _MockLayer()
+    assert opju_polish._apply_panel_major_steps(m_app, m_gl, p_dy, is_dual_overlay=False) is True
+    assert any("layer.x.inc = 300;" in c and "layer.x.firstTick = 600;" in c and "layer.x.label.rotate = 0;" in c for c in m_gl.cmds)
+
+    m_app_dev = _MockApp({"layer.x.from": -0.65, "layer.x.to": 0.75})
+    m_gl_dev = _MockLayer()
+    assert opju_polish._apply_panel_major_steps(m_app_dev, m_gl_dev, p_dev, is_dual_overlay=False) is True
+    assert any("layer.x.inc = 0.3;" in c and "layer.x.firstTick = -0.6;" in c and "layer.x.label.rotate = 0;" in c for c in m_gl_dev.cmds)
+
+    m_app_cat = _MockApp({"layer.x.label.pt": 22.47, "layer.y.label.pt": 9.84})
+    m_gl_cat = _MockLayer()
+    assert opju_polish._harmonize_axis_tick_label_pt(m_app_cat, m_gl_cat) is True
+    assert any("layer.x.label.pt = 9.8400;" in c for c in m_gl_cat.cmds)
+
+    # 3. opju_polish source must never emit invalid LabTalk 'layer.frame = 0' or 'layer.x2.showAxes = 0'
+    polish_src = (REPO_ROOT / "scripts" / "opju_polish.py").read_text(encoding="utf-8")
+    assert "layer.frame = 0" not in polish_src
+    assert "layer.x2.showAxes = 0" not in polish_src
+    assert "Legend.bold" not in polish_src
+    assert "xb.bold" not in polish_src
+    assert "yl.bold" not in polish_src
+    assert "label.fsize" not in polish_src
+    assert "as_posix()" not in polish_src
+    assert "sciorigin_local_set_layer_frame" in polish_src
+    assert "sciorigin_local_add_band" in polish_src
+    assert "sciorigin_local_style_callout" in polish_src
+    opju_polish.reset_session_state()
+
+    # 4. Contiguous _detect_plot_box ignores dense bottom axis-title text and detects colored Dual-Y spines
+    im_box = Image.new("RGB", (500, 380), (255, 255, 255))
+    dr_box = ImageDraw.Draw(im_box)
+    # Colored left Y1 (#0072B2) + colored right Y2 (#D55E00) + charcoal bottom X spine
+    dr_box.line([(80, 30), (80, 300)], fill=(0, 114, 178), width=2)
+    dr_box.line([(450, 30), (450, 300)], fill=(213, 94, 0), width=2)
+    dr_box.line([(80, 300), (450, 300)], fill=(30, 41, 59), width=2)
+    # Dense broken bold glyph blocks at y=348..356 spanning >50% of width (must NOT hijack bottom spine y=300)
+    for x_glyph in range(100, 430, 12):
+        dr_box.rectangle([x_glyph, 348, x_glyph + 7, 356], fill=(0, 0, 0))
+    detected = compose_journal_figure._detect_plot_box(im_box)
+    assert detected is not None
+    assert abs(detected[1] - 30) <= 3 and abs(detected[3] - 300) <= 3
+
+    # Interrupted left vertical spine (white callout box erasing y=75..110) must still recover true top y=30
+    dr_box.rectangle([60, 75, 120, 110], fill=(255, 255, 255))
+    detected_broken = compose_journal_figure._detect_plot_box(im_box)
+    assert detected_broken is not None and abs(detected_broken[1] - 30) <= 3
+    dl, dt, dr_x, db = detected
+    assert abs(dl - 80) <= 2 and abs(dt - 30) <= 2 and abs(dr_x - 450) <= 2 and abs(db - 300) <= 2
 

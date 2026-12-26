@@ -13,7 +13,7 @@ Decoupled local scientific plotting & publication-figure extension on top of `or
 ## Highlights
 
 - **Clean Engineering & 4-Tier Paper Workspace (`init-workspace` / `sync-junction` / `schemas/`)**:
-  - Single physical source of truth linked to `.claude/skills/origin-sci-local` via Windows Directory Junction (audited automatically by `doctor`).
+  - Single physical source of truth (`~/.config/magpie/library/skills/origin-sci-local`) linked via Windows Directory Junctions (`sync-junction -AllAgents`) to `.claude`, `.codex`, `.agents`, and `.gemini` (audited automatically by `doctor`).
   - `init-workspace <dir>` scaffolds `00_raw/`, `01_configs/`, `02_build/`, `03_release/`, and `paper_colors.json` so research data never pollutes the tool repo.
   - Draft-07 JSON Schemas (`schemas/figure_config.schema.json`, `schemas/paper_colors.schema.json`) auto-injected by `init-preset` for instant VS Code autocomplete & validation.
 - **Scientific Data Adapter (`scripts/data_adapter.py` / `ingest-data`)**:
@@ -21,8 +21,8 @@ Decoupled local scientific plotting & publication-figure extension on top of `or
 - **Paper-Wide Entity Color Lock (`--color-lock`) & Seamless `--target journal|ppt` Overlay**:
   - Locks `DFT/Exp`, `DPA-3`, `MACE`, `NEP4`, `CHGNet`, and `Control` across Fig 1–SI without series-omission color drift.
   - Runtime `--target ppt` transparently compiles presentation typography/line-weights from a `--target journal` JSON without mutating the source file or overwriting 600 DPI journal exports.
-- **Native Origin LabTalk Editorial Annotations (`highlight_bands` & `callouts`)**:
-  - Supports vertical X bands (`x_min`/`x_max`, `x0`/`x1`, `range`) and horizontal Y bands (`y_min`/`y_max`, `axis: "y"`) with `back = 1`, coordinate-bound callouts (`attach = 2`), LabTalk injection sanitization, and atomic temporary-file WYSIWYG re-export.
+- **Native Origin C Editorial Annotations & Live BBox Clamping (`highlight_bands` & `callouts`)**:
+  - Compiles native Origin C `GROT_RECT` background bands (`sciorigin_local_add_band`, `BehindData = 1`) and padded callout cards (`sciorigin_local_style_callout`) during `before_export`, with live Page-% bounding-box clamping inside layer spines, horizontal-guide legend background masking, and single-pass WYSIWYG export.
 - **Data-Scenario Style & Palette Advisor (`recommend-style` / `audit-palette`)**:
   - 12 built-in data scenarios + 10 curated publication themes (`cell_joule_editorial`, `nature_materials_airy`, `science_aaas_grand`, `nature_editorial_open`, `dft_mlip_nature`, `nature_jewel_crisp`, `nature_hero_accent`, `crameri_batlow`, `aps_prl_serif`, `ieee_bw_safe`) with smart empty-corner legend auto-placement, 4-edge + occupancy/aesthetic-score visual QA, WCAG 2.1 contrast, OKLab grayscale, and Machado (2009) CVD auditing.
 - **5-Layer Anti-Hang & Zero-Leak Guard (`parallel_runner.py` & `mcp/server.py`)**:

@@ -93,40 +93,66 @@ def _longest_true_span(mask_1d: np.ndarray) -> Optional[Tuple[int, int]]:
 
 
 def _detect_plot_box(im: Image.Image) -> Optional[Tuple[int, int, int, int]]:
-    """Detect inner axes frame (left, top, right, bottom) for BOTH 4-sided closed-box and Open-L themes."""
+    """Detect inner axes frame (left, top, right, bottom) via contiguous spine runs across closed-box, Open-L, and colored Dual-Y themes."""
     arr = np.asarray(im.convert("RGB"))
-    # Include charcoal editorial ink (#222222 / #1F242B / #334155) as axis spine candidates
-    dark = np.all(arr < 95, axis=2) & (np.max(arr, axis=2) - np.min(arr, axis=2) < 35)
-    h, w = dark.shape
+    h, w, _ = arr.shape
     if h < 32 or w < 32:
         return None
-    row_frac = dark.mean(axis=1)
-    col_frac = dark.mean(axis=0)
+    # Include black, charcoal editorial ink, AND saturated Dual-Y colored spines while excluding light grids/bands (#E6EAF0 / #DBEAFE)
+    spine_ink = np.min(arr, axis=2) < 150
+    min_h_run = max(16, int(w * 0.40))
+    min_v_run = max(16, int(h * 0.38))
 
-    # Pass 1: Classic 4-sided closed box
-    h_rows = np.where(row_frac >= 0.42)[0]
-    v_cols = np.where(col_frac >= 0.38)[0]
-    if len(h_rows) >= 2 and len(v_cols) >= 2:
-        top, bottom = int(h_rows.min()), int(h_rows.max())
-        left, right = int(v_cols.min()), int(v_cols.max())
+    h_spines: List[Tuple[int, int, int]] = []
+    for r in range(h):
+        if int(spine_ink[r, :].sum()) < min_h_run:
+            continue
+        sp = _longest_true_span(spine_ink[r, :])
+        if sp is not None and (sp[1] - sp[0]) >= min_h_run:
+            if float(spine_ink[r, sp[0] : sp[1] + 1].mean()) >= 0.88:
+                h_spines.append((r, sp[0], sp[1]))
+
+    v_spines: List[Tuple[int, int, int]] = []
+    for c in range(w):
+        if int(spine_ink[:, c].sum()) < min_v_run:
+            continue
+        sp = _longest_true_span(spine_ink[:, c])
+        if sp is not None and (sp[1] - sp[0]) >= min_v_run:
+            if float(spine_ink[sp[0] : sp[1] + 1, c].mean()) >= 0.88:
+                v_spines.append((c, sp[0], sp[1]))
+
+    # Primary: anchor on bottom X spine + left Y spine meeting at the bottom-left origin corner (works identically for 4-sided, Open-L, and Dual-Y)
+    bot_candidates = [s for s in h_spines if s[0] > int(h * 0.45)]
+    left_candidates = [s for s in v_spines if s[0] < int(w * 0.45)]
+    if bot_candidates and left_candidates:
+        r_bot, h_left, h_right = bot_candidates[-1]
+        # Pick the left vertical spine whose bottom end meets r_bot (within outward-tick allowance <= 16 px)
+        matching_left = [s for s in left_candidates if abs(s[2] - r_bot) <= 16 and abs(s[0] - h_left) <= 16]
+        c_left, v_top, v_bot = (matching_left[0] if matching_left else left_candidates[0])
+        top = int(v_top)
+        # Reunite collinear upper vertical spine segment along c_left if a label/marker interrupted the Y-axis mid-way
+        if top > 12:
+            upper_col = spine_ink[:top, c_left]
+            u_span = _longest_true_span(upper_col)
+            if u_span is not None and (u_span[1] - u_span[0]) >= 8:
+                if float(spine_ink[u_span[0] : u_span[1] + 1, c_left].mean()) >= 0.80:
+                    top = int(u_span[0])
+        top_h = [s for s in h_spines if s[0] < top and abs(s[1] - c_left) <= 10 and abs(s[2] - h_right) <= 16]
+        if top_h:
+            top = min(top, int(top_h[0][0]))
+        bottom = int(r_bot)
+        left = int(c_left)
+        right_candidates = [s for s in v_spines if s[0] > int(w * 0.55) and abs(s[2] - r_bot) <= 16]
+        right = int(right_candidates[-1][0]) if right_candidates else int(h_right)
         if (bottom - top) >= int(h * 0.35) and (right - left) >= int(w * 0.35):
             return (left, top, right, bottom)
 
-    # Pass 2: Open-L editorial axes (left vertical Y spine + bottom horizontal X spine)
-    left_v = [int(c) for c in np.where(col_frac >= 0.30)[0] if int(c) < int(w * 0.45)]
-    bot_h = [int(r) for r in np.where(row_frac >= 0.32)[0] if int(r) > int(h * 0.45)]
-    if left_v and bot_h:
-        lx = min(left_v)
-        by = max(bot_h)
-        v_band = dark[:, max(0, lx - 1) : min(w, lx + 2)].any(axis=1)
-        h_band = dark[max(0, by - 1) : min(h, by + 2), :].any(axis=0)
-        y_span = _longest_true_span(v_band)
-        x_span = _longest_true_span(h_band)
-        if y_span is not None and x_span is not None:
-            top, bottom = y_span
-            left, right = x_span
-            if (bottom - top) >= int(h * 0.35) and (right - left) >= int(w * 0.35):
-                return (left, top, right, bottom)
+    # Fallback for bottom-spine-only Tufte plots (no left vertical spine, multiple horizontal guide lines)
+    if len(h_spines) >= 2:
+        top, bottom = int(h_spines[0][0]), int(h_spines[-1][0])
+        left, right = int(h_spines[-1][1]), int(h_spines[-1][2])
+        if (bottom - top) >= int(h * 0.35) and (right - left) >= int(w * 0.35):
+            return (left, top, right, bottom)
     return None
 
 

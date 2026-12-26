@@ -8,6 +8,7 @@
     "mode": { "type": "string" },
     "title": { "type": "string" },
     "hide_title": { "type": "boolean", "default": false },
+    "show_title": { "type": "boolean", "default": false },
     "output_dir": { "type": "string" },
     "theme": {
       "type": "string",
@@ -69,6 +70,7 @@
           },
           "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "default": "#DBEAFE" },
           "transparency": { "type": "integer", "minimum": 0, "maximum": 100, "default": 72 },
+          "alpha": { "type": "number", "minimum": 0, "maximum": 1 },
           "label": { "type": "string" },
           "label_y_frac": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.93 },
           "fsize": { "type": "number", "minimum": 5, "maximum": 36 }
@@ -87,7 +89,10 @@
           "y": { "type": "number" },
           "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "default": "#1F2937" },
           "fsize": { "type": "number", "minimum": 5, "maximum": 36 },
-          "box": { "type": "boolean", "default": true }
+          "box": { "type": "boolean", "default": true },
+          "align": { "type": "string", "enum": ["auto", "left", "center", "right"], "default": "auto" },
+          "border_color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "default": "#94A3B8" },
+          "fill_color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "default": "#FFFFFF" }
         }
       }
     }

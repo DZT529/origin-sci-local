@@ -37,9 +37,9 @@
 ```
 
 - **坐标与层级契约**：
-  - `highlight_bands` 兼容 `x_min/x_max`、`x0/x1`、`y_min/y_max`、`y0/y1` 或 `axis + range:[lo, hi]`；自动置于数据曲线底层（`back = 1`）。
-  - `callouts` 的 `x, y` 为**真实物理数据坐标**（`attach = 2`），请将其放置在远离曲线密集峰值的空白象限（参考 `visual_report.spatial_metrics.empty_corners`），避免触发 `WARN_VISUAL_LABEL_DATA_COLLISION`。
-  - `opju_polish.py` 会在保存前同步原子重导 `.png`、`.tif` 与矢量 `.pdf`，确保三者与 `.opju` 100% 所见即所得。
+  - `highlight_bands` 兼容 `x_min/x_max`、`x0/x1`、`y_min/y_max`、`y0/y1` 或 `axis + range:[lo, hi]`（支持 `transparency` 或 `alpha`）；由原生 Origin C `GROT_RECT` 置于数据曲线底层（`BehindData = 1`），带标签的 X 轴高亮带会自动核验带内曲线峰值留白。
+  - `callouts` 的 `x, y` 为**真实物理数据坐标**（`attach = 2`），支持 `align`（`auto/left/center/right`）、`border_color` 与 `fill_color`，并按 Origin 实测渲染包围盒自动约束在坐标轴内框安全留白区（绝不压轴线或越界裁切）；仍建议将其放置在远离曲线密集峰值的空白象限（参考 `visual_report.spatial_metrics.empty_corners`）。
+  - `opju_polish.py` 在 `before_export` 阶段直接完成轴框（Open-L / 四边框 / 双 Y 轴对称绑色）、图例框内防越界与原生标注注入，使首次导出的 `.png`、`.tif`、矢量 `.pdf` 与 `.opju` 100% 所见即所得且直接接受上游视觉与 PDF 字号审计。
 
 ---
 

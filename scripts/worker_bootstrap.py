@@ -126,6 +126,7 @@ def _force_reap_owned(pid: int, handle: Any, wait_ms: int = 1200) -> None:
 def _install_multi_instance_patch() -> None:
     import origin_builder  # type: ignore
     import origin_compat as oc  # type: ignore
+    import origin_theme  # type: ignore
     if str(SCRIPT_DIR) not in sys.path:
         sys.path.insert(0, str(SCRIPT_DIR))
     import opju_polish  # type: ignore
@@ -133,13 +134,48 @@ def _install_multi_instance_patch() -> None:
     native_page_export = origin_builder.export_origin_publication_figures
     native_raster_export = oc.safe_expgraph_tif_and_png
     origin_builder._interprocess_origin_lock = local_guard.origin_automation_slot
+    origin_builder.signal_origin_lock_yield = local_guard.signal_origin_lock_yield
+    origin_builder.get_origin_lock_yield_mtime_ns = local_guard.get_origin_lock_yield_mtime_ns
     oc.run_live_doctor_probes = partial(oc.run_live_doctor_probes, op_factory=origin_builder.origin_session)
 
+    _active_cfg_ref: dict[str, Any] = {"cfg": None}
+    _orig_resolve_style_bundle = origin_theme.resolve_style_bundle
+
+    def _tracking_resolve_style_bundle(cfg: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(cfg, dict) and ("mode" in cfg or "panels" in cfg or "series" in cfg or "journal_spec" in cfg):
+            _active_cfg_ref["cfg"] = cfg
+        return _orig_resolve_style_bundle(cfg, *args, **kwargs)
+
+    origin_theme.resolve_style_bundle = _tracking_resolve_style_bundle
+
+    def _resolve_cli_cfg_path() -> Optional[Path]:
+        for tok in sys.argv[1:]:
+            if str(tok).lower().endswith(".json") and Path(tok).is_file():
+                return Path(tok)
+        return None
+
     def _export_compact_page(op: Any, gp: Any, *args: Any, **kwargs: Any) -> Any:
-        """Keep native YL/Legend/fsize untouched; only nudge native XB upward if it risks bottom Page-crop clipping."""
+        """Materialize overlays, apply local publication theme/annotation polish BEFORE export, and guard compact XB clipping."""
+        prep_mode = str(kwargs.get("prepare_page", "generated") or "generated").strip().lower()
+        if prep_mode == "generated":
+            try:
+                origin_builder.flush_page_overlays(op, gp)
+            except Exception:
+                pass
+            try:
+                opju_polish.polish_live_project(
+                    op,
+                    _resolve_cli_cfg_path(),
+                    stage="before_export",
+                    target_graph=str(getattr(gp, "name", "") or ""),
+                    cfg_override=_active_cfg_ref.get("cfg"),
+                )
+            except Exception:
+                pass
+
         size = origin_builder._PAGE_TARGET_INCHES.get(gp.name)
         if not (
-            kwargs.get("prepare_page", "generated") == "generated"
+            prep_mode == "generated"
             and kwargs.get("margin_mode", kwargs.get("export_spec", {}).get("margin_mode", 2)) == 2
             and size and size[0] < 4.0 and size[1] < 3.5
             and len(gp) == 1
@@ -147,7 +183,6 @@ def _install_multi_instance_patch() -> None:
         ):
             return native_page_export(op, gp, *args, **kwargs)
 
-        origin_builder.flush_page_overlays(op, gp)
         gl = gp[0]
         bounds = origin_builder._query_grobj_lt_bbox_page_pct(op, gp, 1, "XB", refresh=True)
         if bounds is not None:
@@ -163,17 +198,13 @@ def _install_multi_instance_patch() -> None:
                     origin_builder._set_grobj_lt_left_top_page_pct(op, gp, gl, 1, "XB", xl, target_top)
         return native_page_export(op, gp, *args, **kwargs)
 
-    def _export_clean_page(*args: Any, **kwargs: Any) -> Any:
-        result = native_raster_export(*args, **kwargs)
-        if kwargs.get("margin_mode") != 2 or not result.get("png"):
-            return result
+    def _strip_single_px_export_frame(path_str: str, *, is_tif: bool = False, tif_compression: str = "lzw") -> None:
         import numpy as np
         from PIL import Image
 
-        path = result["png"]
-        with Image.open(path) as image:
+        with Image.open(path_str) as image:
             if image.mode != "RGB" or min(image.size) < 32:
-                return result
+                return
             pixels = np.asarray(image)
             outer = np.concatenate((pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1]))
             inner = pixels[1:-1, 1:-1]
@@ -182,11 +213,54 @@ def _install_multi_instance_patch() -> None:
             background = np.median(rim, axis=0)
             if not (np.all(outer == border) and np.max(np.abs(border - background)) >= 32
                     and (np.max(np.abs(rim - background), axis=1) <= 15).mean() > 0.9):
-                return result
+                return
             options = {key: image.info[key] for key in ("dpi", "icc_profile") if key in image.info}
+        if is_tif:
+            comp_l = str(tif_compression or "lzw").strip().lower()
+            options["compression"] = "tiff_lzw" if comp_l in ("lzw", "tiff_lzw") else comp_l
         # Remove Origin's single-pixel export frame without changing physical size or hiding clipped ink.
-        Image.fromarray(np.pad(inner, ((1, 1), (1, 1), (0, 0)), mode="edge")).save(path, **options)
+        Image.fromarray(np.pad(inner, ((1, 1), (1, 1), (0, 0)), mode="edge")).save(path_str, **options)
+
+    def _export_clean_page(*args: Any, **kwargs: Any) -> Any:
+        result = native_raster_export(*args, **kwargs)
+        if kwargs.get("margin_mode") != 2 or not isinstance(result, dict):
+            return result
+        if result.get("png"):
+            _strip_single_px_export_frame(str(result["png"]), is_tif=False)
+        if result.get("tif"):
+            _strip_single_px_export_frame(
+                str(result["tif"]),
+                is_tif=True,
+                tif_compression=str(kwargs.get("tif_compression") or "lzw"),
+            )
         return result
+
+    _orig_render_cat_x = getattr(origin_builder, "render_categorical_x_labels_clean", None)
+    if callable(_orig_render_cat_x):
+        def _patched_render_cat_x(
+            op: Any, gp: Any, gl: Any, layer_num_1based: int, categories: Any, *c_args: Any, **c_kwargs: Any
+        ) -> Any:
+            # Prevent double-division inflation of layer.x.label.pt when gp.obj.Width (8x6 in) has not yet
+            # been resized to _PAGE_TARGET_INCHES[gp.name] (e.g. 3.504x2.628 in for 89 mm single-column).
+            try:
+                origin_builder.activate_layer(op, gp, int(layer_num_1based))
+            except Exception:
+                pass
+            pre_y_pt = oc.lt_float_safe(op, "layer.y.label.pt")
+            pre_x_pt = oc.lt_float_safe(op, "layer.x.label.pt")
+            ref_pt: Optional[float] = None
+            for cand_pt in (pre_y_pt, pre_x_pt):
+                if cand_pt is not None and math.isfinite(float(cand_pt)) and 4.0 <= float(cand_pt) <= 32.0:
+                    ref_pt = float(cand_pt)
+                    break
+            is_tilted = _orig_render_cat_x(op, gp, gl, layer_num_1based, categories, *c_args, **c_kwargs)
+            if ref_pt is not None:
+                post_x_pt = oc.lt_float_safe(op, "layer.x.label.pt")
+                if post_x_pt is not None and math.isfinite(float(post_x_pt)) and float(post_x_pt) > ref_pt * 1.15:
+                    gl.lt_exec(f"layer.x.label.pt = {ref_pt:.4f};")
+            return is_tilted
+
+        origin_builder.render_categorical_x_labels_clean = _patched_render_cat_x
 
     origin_builder.export_origin_publication_figures = _export_compact_page
     oc.safe_expgraph_tif_and_png = _export_clean_page
@@ -219,20 +293,30 @@ def _install_multi_instance_patch() -> None:
         if _orig_save_patched["done"] or not hasattr(op, "save"):
             return
         orig_save = op.save
+        orig_new = getattr(op, "new", None)
+
+        if callable(orig_new):
+            def _tracked_new(*n_args: Any, **n_kwargs: Any) -> Any:
+                opju_polish.reset_session_state()
+                return orig_new(*n_args, **n_kwargs)
+
+            op.new = _tracked_new
 
         def _polished_save(*args: Any, **kwargs: Any) -> Any:
-            cfg_p = None
-            for tok in sys.argv[1:]:
-                if str(tok).lower().endswith(".json") and Path(tok).is_file():
-                    cfg_p = Path(tok)
-                    break
+            cfg_p = _resolve_cli_cfg_path()
             save_p = None
             if args and isinstance(args[0], (str, os.PathLike)):
                 save_p = Path(args[0])
             elif isinstance(kwargs.get("fpath"), (str, os.PathLike)):
                 save_p = Path(kwargs["fpath"])
             try:
-                opju_polish.polish_live_project(op, cfg_p, save_path=save_p)
+                opju_polish.polish_live_project(
+                    op,
+                    cfg_p,
+                    save_path=save_p,
+                    stage="before_save",
+                    cfg_override=_active_cfg_ref.get("cfg"),
+                )
             except Exception:
                 pass
             return orig_save(*args, **kwargs)
@@ -328,13 +412,11 @@ def main() -> int:
             return 2
         return 0
 
-    import origin_builder
     import run_pipeline  # type: ignore
 
-    # Start before the upstream stdin reader so a blocked worker can answer its first request.
+    # Delegate shared_origin_session ownership solely to _run_mcp_worker so idle com.yield releases the global mutex.
     try:
-        with origin_builder.shared_origin_session(strict_isolation=True):
-            run_pipeline._run_mcp_worker()
+        run_pipeline._run_mcp_worker()
     except local_guard.OriginStartError as exc:
         line = sys.stdin.readline()
         if line:
