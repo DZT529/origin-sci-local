@@ -2,6 +2,10 @@
 
 Decoupled local scientific plotting & publication-figure extension on top of `origin-sci-pipeline` (OriginPro 2025b / 2026 COM automation on Windows).
 
+## 8 Data Scenarios: Theme & Palette Showcase
+
+![8 Data Scenarios Theme & Palette Guide](docs/8_scenarios_theme_palette_guide.png)
+
 ## Highlights
 
 - **Data-Scenario Style & Palette Advisor (`recommend-style` / `audit-palette`)**:
