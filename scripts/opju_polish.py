@@ -1270,7 +1270,6 @@ def polish_live_project(
                             tk_top = 0
                             show_grid = False
                             ink_rgb = (0, 0, 0)
-                            leg_bold = 1
                         elif arch == "semi_iedm_vlsi_bench":
                             lw = "2.0" if is_ppt else "1.25"
                             tk_code = 5
@@ -1285,7 +1284,6 @@ def polish_live_project(
                             tk_top = 5
                             show_grid = False
                             ink_rgb = (0, 0, 0)
-                            leg_bold = 0
 
                         r, g, b = ink_rgb
                         grid_cmd = (
