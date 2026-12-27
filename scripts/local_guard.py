@@ -27,7 +27,7 @@ RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
 LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
 SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
-SKILL_VERSION = "1.5.0"
+SKILL_VERSION = "1.6.0"
 SHARED_STATE_DIR = Path(os.path.expanduser("~")) / ".origin_sci_local"
 SHARED_YIELD_FILE = SHARED_STATE_DIR / "com.yield"
 
@@ -106,7 +106,7 @@ SKIP_STRING_KEYS = {
     "$schema", "output_dir", "input_file", "data", "data_path", "data_file", "csv_path",
     "file", "style_preset", "style_architecture", "color_lock", "color_lock_file", "color_lock_applied",
     "theme", "palette", "journal_spec", "canvas_aspect",
-    "mode", "panel_id", "table_key", "formats", "crop", "compression",
+    "mode", "panel_id", "coupled_y_group", "table_key", "formats", "crop", "compression",
     "color", "marker_style", "line_style", "legend_style", "mark", "axis",
 }
 
@@ -386,6 +386,154 @@ def validate_config(
                 "code": "MLIP_CDF_RANGE_SANITY",
                 "message": f"{p_id} CDF values [{min(ys_all):.1f}, {max(ys_all):.1f}] exceed [0, 100]%.",
             })
+
+    # v1.6.0 Deterministic Physics Guardrails (Band k-ticks, Ref-line legend leak, In-gap DOS focus, Coupled Y-axis)
+    _ref_line_re = re.compile(
+        r"^(?:vbm\s*0?|ef\s*0?|e[_\s-]?f|fermi(?:\s+level)?|zero[_\s-]*line|ref(?:erence)?[_\s-]*line|baseline|k[_\s-]*guide\d*)$",
+        re.I,
+    )
+    _bare_gamma_set = {"G", "g", "Gamma", "GAMMA", "gamma", "Γ", "γ"}
+    physics_fixed = False
+    coupled_groups: Dict[str, List[Tuple[str, Any, Any]]] = {}
+    band_panels_y: List[Tuple[str, Any, Any]] = []
+    dos_panels_y: List[Tuple[str, Any, Any]] = []
+
+    for idx_p, panel in enumerate(panels):
+        if not isinstance(panel, dict):
+            continue
+        p_id = str(panel.get("panel_id") or f"panel_{idx_p}")
+        p_title = str(panel.get("title") or cfg.get("title") or "")
+        x_ax = panel.get("x_axis") if isinstance(panel.get("x_axis"), dict) else {}
+        y1_ax = panel.get("y1_axis") if isinstance(panel.get("y1_axis"), dict) else {}
+        x_lbl = str(x_ax.get("label") or "")
+        y1_lbl = str(y1_ax.get("label") or "")
+
+        # 1. BAND_NUMERIC_KPATH_AXIS
+        is_band_panel = (
+            "band" in p_id.lower()
+            or "band structure" in p_title.lower()
+            or "k-path" in x_lbl.lower()
+            or "k path" in x_lbl.lower()
+        )
+        k_ticks = x_ax.get("k_ticks")
+        if is_band_panel:
+            band_panels_y.append((p_id, y1_ax.get("limits"), y1_ax.get("major_step")))
+            if not (isinstance(k_ticks, list) and len(k_ticks) >= 2):
+                if "k-path" in x_lbl.lower() or "k path" in x_lbl.lower() or "|" in x_lbl:
+                    blocking.append({
+                        "code": "BAND_NUMERIC_KPATH_AXIS",
+                        "message": f"{p_id}.x_axis puts k-path symbols in axis title ({x_lbl!r}) without structured x_axis.k_ticks; bind high-symmetry positions/labels via x_axis.k_ticks instead.",
+                    })
+            else:
+                bad_g = [kt for kt in k_ticks if isinstance(kt, dict) and str(kt.get("label") or "").strip() in _bare_gamma_set]
+                if bad_g:
+                    if fix:
+                        for kt in bad_g:
+                            kt["label"] = "\\g(G)"
+                        physics_fixed = True
+                        applied_fixes.append(f"{p_id}.x_axis.k_ticks: escaped {len(bad_g)} bare Gamma label(s) to \\g(G)")
+                    else:
+                        blocking.append({
+                            "code": "BAND_NUMERIC_KPATH_AXIS",
+                            "message": f"{p_id}.x_axis.k_ticks contains unescaped bare Gamma label(s); use '\\g(G)' or run validate --fix.",
+                        })
+
+        # 2. LEGEND_REFERENCE_LINE_LEAK
+        if cfg.get("show_legend", True):
+            for lyr in (panel.get("layers") or []):
+                if not isinstance(lyr, dict):
+                    continue
+                for ser in (lyr.get("series") or []):
+                    if not isinstance(ser, dict):
+                        continue
+                    sname = str(ser.get("name") or "").strip()
+                    smeta = ser.get("meta") if isinstance(ser.get("meta"), dict) else {}
+                    if sname and _ref_line_re.match(sname) and not smeta.get("skip_legend"):
+                        if fix:
+                            ser.setdefault("meta", {})["skip_legend"] = True
+                            physics_fixed = True
+                            applied_fixes.append(f"{p_id}: set meta.skip_legend=True on reference series {sname!r}")
+                        else:
+                            blocking.append({
+                                "code": "LEGEND_REFERENCE_LINE_LEAK",
+                                "message": f"{p_id}: reference/baseline series {sname!r} will leak into legend; set meta.skip_legend=True or run validate --fix.",
+                            })
+
+        # 3. DOS_INGAP_FEATURE_SQUASHED (vertical Energy-on-Y DOS panels)
+        is_vert_dos = ("dos" in x_lbl.lower() and ("energy" in y1_lbl.lower() or "vbm" in y1_lbl.lower() or "e_f" in y1_lbl.lower())) or (
+            "pdos" in p_id.lower() and "dos" in x_lbl.lower()
+        )
+        if is_vert_dos:
+            dos_panels_y.append((p_id, y1_ax.get("limits"), y1_ax.get("major_step")))
+            dos_pairs: List[Tuple[float, float]] = []
+            for lyr in (panel.get("layers") or []):
+                if not isinstance(lyr, dict):
+                    continue
+                for ser in (lyr.get("series") or []):
+                    if not isinstance(ser, dict):
+                        continue
+                    smeta = ser.get("meta") if isinstance(ser.get("meta"), dict) else {}
+                    if smeta.get("skip_legend") or _ref_line_re.match(str(ser.get("name") or "").strip()):
+                        continue
+                    for xv, yv in zip(ser.get("x") or [], ser.get("y") or []):
+                        if isinstance(xv, (int, float)) and isinstance(yv, (int, float)):
+                            dos_pairs.append((float(xv), float(yv)))
+            if dos_pairs:
+                x_lims = x_ax.get("limits")
+                if isinstance(x_lims, list) and len(x_lims) == 2 and isinstance(x_lims[1], (int, float)) and float(x_lims[1]) > 0:
+                    eff_xmax = float(x_lims[1])
+                else:
+                    eff_xmax = max((xv for xv, _ in dos_pairs), default=0.0)
+                ingap_xs = [xv for xv, yv in dos_pairs if 0.35 <= yv <= 3.65 and xv > 0.0]
+                if eff_xmax > 0.0 and ingap_xs:
+                    ingap_peak = max(ingap_xs)
+                    if 0.0 < ingap_peak < 0.15 * eff_xmax:
+                        rec_xmax = round(max(ingap_peak * 2.2, 5.0), 1)
+                        if fix:
+                            x_ax["limits"] = [0.0, rec_xmax]
+                            physics_fixed = True
+                            applied_fixes.append(f"{p_id}.x_axis.limits: focused DOS x_max from {eff_xmax:g} to {rec_xmax:g} for in-gap peak ({ingap_peak:.2f})")
+                        else:
+                            blocking.append({
+                                "code": "DOS_INGAP_FEATURE_SQUASHED",
+                                "message": f"{p_id}: in-gap DOS peak ({ingap_peak:.2f}) occupies <15% of X range ({eff_xmax:g}); set x_axis.limits=[0.0, {rec_xmax:g}] or run validate --fix.",
+                            })
+
+        # 4. COUPLED_Y_AXIS_MISMATCH tracking
+        cg = str(panel.get("coupled_y_group") or "").strip()
+        if cg:
+            coupled_groups.setdefault(cg, []).append((p_id, y1_ax.get("limits"), y1_ax.get("major_step")))
+
+        peer_lims = cfg.get("coupled_peer_y_limits")
+        if isinstance(peer_lims, list) and len(peer_lims) == 2 and isinstance(y1_ax.get("limits"), list) and len(y1_ax["limits"]) == 2:
+            if abs(float(y1_ax["limits"][0]) - float(peer_lims[0])) > 1e-6 or abs(float(y1_ax["limits"][1]) - float(peer_lims[1])) > 1e-6:
+                blocking.append({
+                    "code": "COUPLED_Y_AXIS_MISMATCH",
+                    "message": f"{p_id}.y1_axis.limits {y1_ax['limits']} does not match coupled_peer_y_limits {peer_lims}.",
+                })
+
+    if band_panels_y and dos_panels_y and "band_pdos_y" not in coupled_groups:
+        coupled_groups["_implicit_band_dos"] = band_panels_y + dos_panels_y
+
+    for cg_name, members in coupled_groups.items():
+        if len(members) < 2:
+            continue
+        ref_id, ref_lim, ref_step = members[0]
+        for m_id, m_lim, m_step in members[1:]:
+            lim_bad = (
+                not (isinstance(ref_lim, list) and isinstance(m_lim, list) and len(ref_lim) == 2 and len(m_lim) == 2)
+                or abs(float(ref_lim[0]) - float(m_lim[0])) > 1e-6
+                or abs(float(ref_lim[1]) - float(m_lim[1])) > 1e-6
+            )
+            step_bad = (ref_step is not None and m_step is not None and abs(float(ref_step) - float(m_step)) > 1e-6)
+            if lim_bad or step_bad:
+                blocking.append({
+                    "code": "COUPLED_Y_AXIS_MISMATCH",
+                    "message": f"Coupled group {cg_name!r}: {ref_id} (limits={ref_lim}, step={ref_step}) != {m_id} (limits={m_lim}, step={m_step}).",
+                })
+
+    if physics_fixed:
+        _save_json(config_path, cfg)
 
     # Validate highlight_bands and callouts structure before Origin COM starts
     all_bands = list(cfg.get("highlight_bands") or [])

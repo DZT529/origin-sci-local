@@ -4,12 +4,26 @@
   "description": "Configuration schema for origin-sci-local presets, entity color locking, and native Origin LabTalk annotations.",
   "type": "object",
   "properties": {
-    "$schema": { "type": "string" },
-    "mode": { "type": "string" },
-    "title": { "type": "string" },
-    "hide_title": { "type": "boolean", "default": false },
-    "show_title": { "type": "boolean", "default": false },
-    "output_dir": { "type": "string" },
+    "$schema": {
+      "type": "string"
+    },
+    "mode": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "hide_title": {
+      "type": "boolean",
+      "default": false
+    },
+    "show_title": {
+      "type": "boolean",
+      "default": false
+    },
+    "output_dir": {
+      "type": "string"
+    },
     "theme": {
       "type": "string",
       "enum": [
@@ -42,11 +56,25 @@
     },
     "canvas_aspect": {
       "type": "string",
-      "enum": ["standard", "wide_2x1"],
+      "enum": [
+        "standard",
+        "wide_2x1",
+        "dos_narrow"
+      ],
       "default": "standard"
     },
     "color_lock": {
-      "oneOf": [{ "type": "boolean" }, { "type": "string" }, { "type": "object" }],
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "object"
+        }
+      ],
       "description": "Enable paper-wide DFT/MLIP entity color locking (boolean, 'default', or path to paper_colors.json)."
     },
     "highlight_bands": {
@@ -55,25 +83,70 @@
       "items": {
         "type": "object",
         "properties": {
-          "axis": { "type": "string", "enum": ["x", "y"], "default": "x" },
-          "x_min": { "type": "number" },
-          "x_max": { "type": "number" },
-          "x0": { "type": "number" },
-          "x1": { "type": "number" },
-          "y_min": { "type": "number" },
-          "y_max": { "type": "number" },
+          "axis": {
+            "type": "string",
+            "enum": [
+              "x",
+              "y"
+            ],
+            "default": "x"
+          },
+          "x_min": {
+            "type": "number"
+          },
+          "x_max": {
+            "type": "number"
+          },
+          "x0": {
+            "type": "number"
+          },
+          "x1": {
+            "type": "number"
+          },
+          "y_min": {
+            "type": "number"
+          },
+          "y_max": {
+            "type": "number"
+          },
           "range": {
             "type": "array",
-            "items": { "type": "number" },
+            "items": {
+              "type": "number"
+            },
             "minItems": 2,
             "maxItems": 2
           },
-          "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "default": "#DBEAFE" },
-          "transparency": { "type": "integer", "minimum": 0, "maximum": 100, "default": 72 },
-          "alpha": { "type": "number", "minimum": 0, "maximum": 1 },
-          "label": { "type": "string" },
-          "label_y_frac": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.93 },
-          "fsize": { "type": "number", "minimum": 5, "maximum": 36 }
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "default": "#DBEAFE"
+          },
+          "transparency": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 72
+          },
+          "alpha": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "label": {
+            "type": "string"
+          },
+          "label_y_frac": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.93
+          },
+          "fsize": {
+            "type": "number",
+            "minimum": 5,
+            "maximum": 36
+          }
         }
       }
     },
@@ -82,17 +155,117 @@
       "description": "Native Origin text annotations attached to data coordinates (attach = 2).",
       "items": {
         "type": "object",
-        "required": ["text", "x", "y"],
+        "required": [
+          "text",
+          "x",
+          "y"
+        ],
         "properties": {
-          "text": { "type": "string", "minLength": 1 },
-          "x": { "type": "number" },
-          "y": { "type": "number" },
-          "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "default": "#1F2937" },
-          "fsize": { "type": "number", "minimum": 5, "maximum": 36 },
-          "box": { "type": "boolean", "default": true },
-          "align": { "type": "string", "enum": ["auto", "left", "center", "right"], "default": "auto" },
-          "border_color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "default": "#94A3B8" },
-          "fill_color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "default": "#FFFFFF" }
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "default": "#1F2937"
+          },
+          "fsize": {
+            "type": "number",
+            "minimum": 5,
+            "maximum": 36
+          },
+          "box": {
+            "type": "boolean",
+            "default": true
+          },
+          "align": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "left",
+              "center",
+              "right"
+            ],
+            "default": "auto"
+          },
+          "border_color": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "default": "#94A3B8"
+          },
+          "fill_color": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "default": "#FFFFFF"
+          }
+        }
+      }
+    },
+    "coupled_peer_y_limits": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "Expected shared Y1 [min, max] limits of a sibling coupled panel (e.g. Band + PDOS)."
+    },
+    "panels": {
+      "type": "array",
+      "description": "Panel definitions including Band+PDOS k_ticks, hidden shared Y axis, and fill_area.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "panel_id": {
+            "type": "string"
+          },
+          "coupled_y_group": {
+            "type": "string"
+          },
+          "x_axis": {
+            "type": "object",
+            "properties": {
+              "k_ticks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "pos",
+                    "label"
+                  ],
+                  "properties": {
+                    "pos": {
+                      "type": "number"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "k_tick_guides": {
+                "type": "boolean"
+              }
+            }
+          },
+          "y1_axis": {
+            "type": "object",
+            "properties": {
+              "hide_labels": {
+                "type": "boolean"
+              },
+              "hide_title": {
+                "type": "boolean"
+              }
+            }
+          }
         }
       }
     }

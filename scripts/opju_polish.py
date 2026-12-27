@@ -302,6 +302,56 @@ def _frac_to_axis_raw(frac: float, a_from: float, a_to: float, is_log: bool = Fa
     return a_from + f * (a_to - a_from)
 
 
+_REF_LEGEND_PAT = re.compile(
+    r"^(?:vbm\s*0?|ef\s*0?|e[_\s-]?f|fermi(?:\s+level)?|zero[_\s-]*line|ref(?:erence)?[_\s-]*line|baseline|k[_\s-]*guide\d*|p90\s*ref)$",
+    re.I,
+)
+
+
+def _strip_origin_markup(text: str) -> str:
+    s = str(text or "")
+    for _ in range(3):
+        s_new = re.sub(r"\\[A-Za-z+-]+\(([^()]*)\)", r"\1", s)
+        if s_new == s:
+            break
+        s = s_new
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _sanitize_legend_text(cur_leg: str, skip_names: Optional[Set[str]] = None) -> str:
+    """Remove reference/baseline or meta.skip_legend entries from Origin Legend.text$."""
+    if not cur_leg:
+        return cur_leg
+    skip_norm = {str(n).strip().lower() for n in (skip_names or set()) if str(n).strip()}
+    lines = cur_leg.replace("\r\n", "\n").split("\n")
+    kept_lines: List[str] = []
+    for ln in lines:
+        # Handle multi-column tab-separated or single-entry legend lines
+        parts = ln.split("\t") if "\t" in ln else [ln]
+        kept_parts: List[str] = []
+        for part in parts:
+            m = re.match(r"^\s*(\\l\([^)]+\)\s*)(.*)$", part)
+            if not m:
+                if part.strip():
+                    kept_parts.append(part)
+                continue
+            label_vis = _strip_origin_markup(m.group(2)).strip()
+            lbl_low = label_vis.lower()
+            if lbl_low in skip_norm or _REF_LEGEND_PAT.match(label_vis):
+                continue
+            kept_parts.append(part)
+        if kept_parts:
+            kept_lines.append("\t".join(kept_parts))
+    return "\n".join(kept_lines)
+
+
+def _normalize_k_tick_lbl(label: str) -> str:
+    s = str(label or "").strip()
+    if s in ("G", "g", "Gamma", "GAMMA", "gamma", "Γ", "γ"):
+        return "\\g(G)"
+    return format_origin_richtext(s)
+
+
 def _apply_panel_major_steps(
     app: Any,
     gl: Any,
@@ -317,6 +367,71 @@ def _apply_panel_major_steps(
         return False
     applied = False
     x_cfg = p_cfg.get("x_axis") if isinstance(p_cfg.get("x_axis"), dict) else {}
+    k_ticks_cfg = x_cfg.get("k_ticks")
+    if isinstance(k_ticks_cfg, list) and k_ticks_cfg and not is_dual_overlay:
+        try:
+            kt_pairs = []
+            for item in k_ticks_cfg:
+                if isinstance(item, dict) and "pos" in item and "label" in item:
+                    kt_pairs.append((float(item["pos"]), _normalize_k_tick_lbl(str(item["label"]))))
+            if kt_pairs:
+                kt_pairs.sort(key=lambda kv: kv[0])
+                kt_pos = [kv[0] for kv in kt_pairs]
+                kt_lbls = [kv[1] for kv in kt_pairs]
+                gl.lt_exec(f"layer.x.from = {kt_pos[0]:g}; layer.x.to = {kt_pos[-1]:g}; layer.x.minorTicks = 0; layer.x.showMinorTicks = 0; layer.x.label.rotate = 0;")
+                if op is not None and gname:
+                    import origin_compat as _oc_kt  # type: ignore
+                    wb_kt = None
+                    for _wi in range(int(app.WorksheetPages.Count)):
+                        _cand = op.find_book("w", app.WorksheetPages(_wi).Name)
+                        if _cand is not None:
+                            wb_kt = _cand
+                            break
+                    if wb_kt is not None:
+                        sh_nm = f"XTkL{int(layer_idx0) + 1}"
+                        wks_kt = None
+                        for _ws in wb_kt:
+                            if str(getattr(_ws, "name", "")).lower() == sh_nm.lower():
+                                wks_kt = _ws
+                                break
+                        if wks_kt is None:
+                            wks_kt = wb_kt.add_sheet(sh_nm)
+                        wks_kt.cols = 2
+                        wks_kt.from_list(0, kt_pos, lname="MajorTicks", axis="N")
+                        wks_kt.from_list(1, kt_lbls, lname="TickLabels", axis="N")
+                        _oc_kt.set_axis_ticks_dataset(
+                            op, gname, int(layer_idx0), axis="x", dataset_range=f"[{wb_kt.name}]{wks_kt.name}!A"
+                        )
+                        gl.activate()
+                        gl.lt_exec(
+                            "layer.x.showLabels = 0; layer.x.minorTicks = 0; layer.x.showMinorTicks = 0;"
+                        )
+                        _yf_kt = float(app.LT_evaluate("layer.y.from"))
+                        _yt_kt = float(app.LT_evaluate("layer.y.to"))
+                        _y_lbl_pos = _yf_kt - 0.068 * (_yt_kt - _yf_kt)
+                        _y_pt_kt = float(app.LT_evaluate("layer.y.label.pt") or 10.0)
+                        if not (6.0 <= _y_pt_kt <= 24.0):
+                            _y_pt_kt = 10.0
+                        for _ki, (_kpos, _klbl) in enumerate(zip(kt_pos, kt_lbls), start=1):
+                            _kl_esc = _sanitize_lt_str(_klbl)
+                            gl.lt_exec(
+                                f"if (exist(KTick{_ki}, 16)) {{ label -r KTick{_ki}; }}; "
+                                f'label -n KTick{_ki} _; KTick{_ki}.text$ = "{_kl_esc}"; '
+                                f"KTick{_ki}.attach = 2; KTick{_ki}.x = {_kpos:g}; KTick{_ki}.y = {_y_lbl_pos:.4f}; "
+                                f'KTick{_ki}.fsize = {_y_pt_kt:.2f}; KTick{_ki}.font = font("Arial"); KTick{_ki}.color = color(31, 36, 43);'
+                            )
+                if bool(x_cfg.get("k_tick_guides", True)):
+                    lo_k, hi_k = kt_pos[0], kt_pos[-1]
+                    for gi, gpos in enumerate(kt_pos, start=1):
+                        if lo_k + 1e-6 < gpos < hi_k - 1e-6:
+                            gl.lt_exec(
+                                f"if (exist(KGuide{gi}, 16)) {{ label -r KGuide{gi}; }}; "
+                                f"draw -n KGuide{gi} -l -v {gpos:g}; "
+                                f"KGuide{gi}.color = color(148, 163, 184); KGuide{gi}.lineType = 2; KGuide{gi}.width = 0.7;"
+                            )
+                applied = True
+        except Exception:
+            pass
     x_ms_raw = x_cfg.get("major_step", x_cfg.get("tick_step", x_cfg.get("step")))
     if (
         x_ms_raw is not None
@@ -1606,7 +1721,10 @@ def polish_live_project(
                                     legend_polished = True
                                 # Native wide_2x1 hero page geometry (matches physical font size of 3x 4:3 subpanels below in hero_top_1x3)
                                 canvas_aspect = str(meta.get("canvas_aspect") or "standard").strip().lower()
-                                if li == 0 and canvas_aspect == "wide_2x1" and len(gp) == 1 and (not is_multi_panel):
+                                if li == 0 and canvas_aspect == "dos_narrow" and len(gp) == 1 and (not is_multi_panel):
+                                    gl.lt_exec("layer.unit = 1; layer.left = 10.0; layer.width = 48.0; layer.x.label.pt = 13.5; if (exist(xb, 16)) { xb.fsize = 15.0; }; if (exist(Legend, 16)) { Legend.fsize = 12.5; };")
+                                    legend_polished = True
+                                elif li == 0 and canvas_aspect == "wide_2x1" and len(gp) == 1 and (not is_multi_panel):
                                     op.lt_exec(f'win -a "{gname}"; page.width = page.width * 2.15; page.height = page.height * 0.92;')
                                     gl.lt_exec("layer.unit = 1; layer.left = 15.0; layer.top = 6.0; layer.width = 81.5; layer.height = 70.0; if (exist(yl, 16)) { yl.left = page.width * 0.045; };")
                                     legend_polished = True
@@ -1631,6 +1749,46 @@ def polish_live_project(
                                 if arch != "aps_prl_serif":
                                     try:
                                         gl.activate()
+                                        # v1.6.0: Coupled right-panel Y-axis label/title hiding + TDOS fill_area
+                                        try:
+                                            _p_v16 = p_cfg_step if isinstance(p_cfg_step, dict) else {}
+                                            _y1_v16 = _p_v16.get("y1_axis") if isinstance(_p_v16.get("y1_axis"), dict) else {}
+                                            if _y1_v16.get("hide_labels"):
+                                                gl.lt_exec("layer.y.showLabels = 0;")
+                                                legend_polished = True
+                                            if _y1_v16.get("hide_title"):
+                                                gl.lt_exec("if (exist(yl, 16)) { label -r yl; };")
+                                                legend_polished = True
+                                            _f_cursor = 1
+                                            for _ly_f in (_p_v16.get("layers") or []):
+                                                if not isinstance(_ly_f, dict):
+                                                    continue
+                                                _mk_f = str(_ly_f.get("mark") or "").lower()
+                                                for _s_f in (_ly_f.get("series") or []):
+                                                    if not isinstance(_s_f, dict):
+                                                        continue
+                                                    _fa = _s_f.get("fill_area")
+                                                    if _fa:
+                                                        _fc = "#CBD5E1"
+                                                        _ft = 55
+                                                        _fdir = "left"
+                                                        if isinstance(_fa, dict):
+                                                            _fc = str(_fa.get("color") or _fc)
+                                                            _ft = max(0, min(100, int(_fa.get("transparency", _ft))))
+                                                            _fdir = str(_fa.get("direction") or _fdir).lower()
+                                                        _hx_f = _fc.strip().lstrip("#")
+                                                        if len(_hx_f) == 6:
+                                                            _rf, _gf, _bf = int(_hx_f[0:2], 16), int(_hx_f[2:4], 16), int(_hx_f[4:6], 16)
+                                                            _pf_mode = 2 if _fdir == "left" else 1
+                                                            gl.lt_exec(
+                                                                f"range __rf = !{_f_cursor}; "
+                                                                f"set __rf -pf {_pf_mode}; "
+                                                                f"set __rf -pfb color({_rf},{_gf},{_bf}); set __rf -pft {_ft};"
+                                                            )
+                                                            legend_polished = True
+                                                    _f_cursor += 2 if (bool(_s_f.get("y_err")) and _mk_f in ("line_scatter", "scatter")) else 1
+                                        except Exception:
+                                            pass
                                         # Harmonize error-bar whiskers to match parent series color & slim 0.66pt stroke
                                         try:
                                             p_err_src = p_cfg_step if isinstance(p_cfg_step, dict) else {}
@@ -1711,6 +1869,21 @@ def polish_live_project(
                                                 lt_expr = ' + char(13)$ + char(10)$ + '.join(f'"{ln}"' for ln in lines_l)
                                                 gl.lt_exec(f'if (exist(Legend, 16)) {{ Legend.text$ = {lt_expr}; }};')
                                                 legend_polished = True
+                                    except Exception:
+                                        pass
+                                if cfg_data.get("show_legend") is False or (isinstance(p_cfg_step, dict) and str(p_cfg_step.get("legend_style") or "").lower() == "none"):
+                                    gl.lt_exec("if (exist(Legend, 16)) { label -r Legend; };")
+                                    legend_polished = True
+                                elif isinstance(p_cfg_step, dict) and str(p_cfg_step.get("legend_style") or "").lower() == "interior_gap_right":
+                                    try:
+                                        _xf_g = float(app.LT_evaluate("layer.x.from"))
+                                        _xt_g = float(app.LT_evaluate("layer.x.to"))
+                                        _yf_g = float(app.LT_evaluate("layer.y.from"))
+                                        _yt_g = float(app.LT_evaluate("layer.y.to"))
+                                        _gx = _xf_g + 0.58 * (_xt_g - _xf_g)
+                                        _gy = _yf_g + 0.40 * (_yt_g - _yf_g)
+                                        gl.lt_exec(f"if (exist(Legend, 16)) {{ Legend.attach = 2; Legend.x = {_gx:.4f}; Legend.y = {_gy:.4f}; }};")
+                                        legend_polished = True
                                     except Exception:
                                         pass
                                 if _reclamp_legend_in_frame(op, app, gp, gl, li, is_ppt=is_ppt_page):

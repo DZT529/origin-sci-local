@@ -1,15 +1,15 @@
 [project]
 name = "origin-sci-local"
-version = "1.5.0"
-description = "Decoupled local OriginPro scientific plotting skill with 10 publication themes, smart layout visual QA, and 5-layer COM anti-hang guard"
+version = "1.6.0"
+description = "Decoupled local OriginPro 2025b/2026 scientific plotting, Band+PDOS physical closed-loop, publication multi-panel composer, and editable PPTX OLE skill"
 requires-python = ">=3.10"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "scripts", "postprocess", "mcp"]
+addopts = "-q"
 
 [tool.ruff]
-line-length = 120
+line-length = 160
 target-version = "py310"
 
 [tool.ruff.lint]

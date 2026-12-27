@@ -71,7 +71,7 @@ if ($RawArgs.Count -eq 0 -or $RawArgs[0] -in @("help", "--help", "-h", "/?")) {
     $helpObj = [ordered]@{
         status      = "ok"
         skill       = "origin-sci-local"
-        version     = "1.5.0"
+        version     = "1.6.0"
         python_exe  = $Py
         commands    = [ordered]@{
             workspace_and_health = @("init-workspace <dir>", "doctor [--live]", "sync-junction [-CheckOnly] [-AllAgents]", "switch-origin", "self-test [--quick|--live]")
@@ -311,11 +311,11 @@ if ($SubCmd -eq "doctor") {
     exit $ec
 }
 
-$ConfigList = if ($null -ne $PreCheckedConfigList) { $PreCheckedConfigList } else { @(Get-TargetConfigs $PassThrough $SubCmd) }
+$ConfigList = if ($null -ne $PreCheckedConfigList) { @($PreCheckedConfigList) } else { @(Get-TargetConfigs $PassThrough $SubCmd) }
 
 # Batch commands reuse one isolated worker unless --skip-origin is passed.
 $SkipOrigin = ($PassThrough -contains "--skip-origin")
-$UseIsolatedRun = ($SubCmd -in @("run", "run-batch", "plot-and-embed", "plot-and-compose")) -and (-not $SkipOrigin) -and ($ConfigList.Count -gt 0)
+$UseIsolatedRun = ($SubCmd -in @("run", "run-batch", "plot-and-embed", "plot-and-compose")) -and (-not $SkipOrigin) -and (@($ConfigList).Count -gt 0)
 $UseParallel = ($SubCmd -eq "run-parallel") -or $UseIsolatedRun
 if ($SubCmd -eq "plot-and-embed" -and $PptxTarget -and -not $UseIsolatedRun) {
     Write-Output '{"status":"error","error_code":"NATIVE_PLOT_REQUIRED","error":"plot-and-embed requires valid configs and native OPJU output from this run."}'

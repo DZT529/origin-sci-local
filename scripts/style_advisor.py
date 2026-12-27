@@ -256,6 +256,15 @@ def recommend_style(
 
     dt_hint = (data_type or "").strip().lower()
     rec_templates = list(sc.get("recommended_templates", []))
+    if dt_hint in ("band", "band_structure", "electronic_band", "band_dos", "band_pdos", "pdos", "dos_vertical"):
+        rec_templates = ["tpl_dft_band", "tpl_dft_pdos_vertical"] + [
+            t for t in rec_templates if t not in ("tpl_dft_band", "tpl_dft_pdos_vertical")
+        ]
+        notes.append(
+            "Electronic structure paradigm: pair tpl_dft_band (k_ticks + symmetry guides) with "
+            "tpl_dft_pdos_vertical (dos_narrow, hidden duplicate Y axis, focused in-gap X range) "
+            "and assemble with compose --layout band_dos."
+        )
     if dt_hint in ("mae_p90", "quantile_pair", "tail_risk", "dumbbell", "paired_delta"):
         rec_templates = ["tpl_dumbbell_delta"] + [t for t in rec_templates if t != "tpl_dumbbell_delta"]
         notes.append(

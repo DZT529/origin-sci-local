@@ -314,6 +314,49 @@ _UNIT_PAREN_RE = re.compile(
 )
 
 
+
+
+def normalize_k_tick_label(label: str) -> str:
+    """Escape bare Gamma high-symmetry labels (G/Gamma/Γ) to Origin Symbol \\g(G)."""
+    s = str(label or "").strip()
+    if s in ("G", "g", "Gamma", "GAMMA", "gamma", "Γ", "γ"):
+        return "\\g(G)"
+    return format_origin_richtext(s)
+
+
+def _nice_ceil(val: float) -> float:
+    import math as _m
+    if not _m.isfinite(val) or val <= 0.0:
+        return 10.0
+    exp = _m.floor(_m.log10(val))
+    base = 10.0 ** exp
+    frac = val / base
+    for step in (1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0):
+        if frac <= step + 1e-9:
+            return round(step * base, 6)
+    return round(10.0 * base, 6)
+
+
+def compute_ingap_focused_dos_xmax(
+    energies: List[float],
+    tdos: List[float],
+    gap_window: Tuple[float, float] = (0.35, 3.65),
+) -> Tuple[float, bool]:
+    """Compute a feature-focused DOS X upper limit when a mid-gap state is dwarfed by deep-band TDOS."""
+    if not energies or not tdos:
+        return 50.0, False
+    max_all = max((float(d) for d in tdos if isinstance(d, (int, float))), default=0.0)
+    if max_all <= 0.0:
+        return 10.0, False
+    lo_g, hi_g = min(gap_window), max(gap_window)
+    ingap = [float(d) for e, d in zip(energies, tdos) if lo_g <= float(e) <= hi_g and float(d) > 0.0]
+    if ingap:
+        peak_gap = max(ingap)
+        if 0.0 < peak_gap < 0.25 * max_all:
+            return _nice_ceil(peak_gap * 2.2), True
+    return _nice_ceil(max_all * 1.12), False
+
+
 def _sanitize_series_name(name: str) -> str:
     """Sanitize series names for Origin Col('...') while preserving non-unit qualifiers (e.g. '0Vo (Bulk)' -> '0Vo Bulk')."""
     raw = str(name or "").strip()
@@ -1074,6 +1117,16 @@ TEMPLATE_CATALOG: Dict[str, Dict[str, str]] = {
         "name": "Native 2x2 Publication Main Figure ((a)(b)(c)(d))",
         "mark": "chart_grammar 2x2 multi-panel with native (a)-(d) tags",
         "use_case": "Four-panel main figure in a single editable Origin GraphPage combining NEB, parity, thermal evolution, and diffusivity.",
+    },
+    "tpl_dft_band": {
+        "name": "Electronic Band Structure (High-Symmetry k-Ticks + Defect State)",
+        "mark": "line_scatter",
+        "use_case": "DFT electronic band structure with custom k-point ticks (\g(G), X, S, Y, Z), vertical symmetry guides, and highlighted mid-gap defect state.",
+    },
+    "tpl_dft_pdos_vertical": {
+        "name": "Vertical PDOS (Coupled Right Panel for Band+PDOS)",
+        "mark": "line_scatter (filled TDOS + foreground PDOS)",
+        "use_case": "Energy-on-Y PDOS panel with light-grey filled TDOS, high-contrast orbital PDOS, hidden duplicate Y axis, and in-gap focused X range.",
     },
     "tpl_dft_dos": {
         "name": "DFT Spin-Polarized Electronic DOS / PDOS (VASP)",
@@ -2137,6 +2190,211 @@ def _build_skeleton_config(
             ],
             "export": exp,
         }
+    if template_name == "tpl_dft_band":
+        import math
+        t = title or "m-HfO2 Oxygen-Vacancy Electronic Band Structure"
+        lw_host = 1.4 if target == "ppt" else 0.85
+        lw_hero = 2.8 if target == "ppt" else 1.75
+        k_ticks = [
+            {"pos": 0.0, "label": normalize_k_tick_label("G")},
+            {"pos": 0.30, "label": "X"},
+            {"pos": 0.60, "label": "S"},
+            {"pos": 0.92, "label": "Y"},
+            {"pos": 1.24, "label": normalize_k_tick_label("G")},
+            {"pos": 1.54, "label": "Z"},
+        ]
+        ks = [round(i * 1.54 / 76.0, 4) for i in range(77)]
+        host_col = "#3B6EA5"
+        hero_col = "#D94E34"
+        host_series = []
+        vb_offsets = [-0.14, -0.32, -0.52, -0.72, -0.92, -1.12]
+        for bi, off in enumerate(vb_offsets):
+            ys_b = [round(min(0.0, off + 0.14 * math.cos(2.0 * math.pi * (k / 0.62) + bi * 0.55) - 0.04 * math.sin(4.1 * k)), 4) for k in ks]
+            ser_b: Dict[str, Any] = {
+                "name": "Host bands" if bi == 0 else f"VB_{bi + 1}",
+                "x": ks,
+                "y": ys_b,
+                "color": host_col,
+                "line_style": "solid",
+                "line_width_pt": lw_host,
+                "marker_style": "none",
+            }
+            if bi > 0:
+                ser_b["meta"] = {"skip_legend": True}
+            host_series.append(ser_b)
+        cb_offsets = [4.16, 4.38, 4.62, 4.86, 5.08]
+        for ci, off in enumerate(cb_offsets):
+            ys_c = [round(off + 0.16 * math.sin(2.0 * math.pi * (k / 0.60) + ci * 0.7) + 0.06 * math.cos(3.3 * k), 4) for k in ks]
+            host_series.append({
+                "name": f"CB_{ci + 1}",
+                "x": ks,
+                "y": ys_c,
+                "color": host_col,
+                "line_style": "solid",
+                "line_width_pt": lw_host,
+                "marker_style": "none",
+                "meta": {"skip_legend": True},
+            })
+        defect_ys = [round(2.65 + 0.025 * math.cos(2.0 * math.pi * (k / 0.92) - 0.4), 4) for k in ks]
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "hide_title": True,
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "style_overrides": _refined_profile_overrides("nature_materials_airy", target),
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": False,
+            "coupled_peer_y_limits": [-2.0, 6.0],
+            "panels": [
+                {
+                    "panel_id": "panel_dft_band",
+                    "coupled_y_group": "band_pdos_y",
+                    "title": t,
+                    "x_axis": {
+                        "label": "",
+                        "unit": "",
+                        "limits": [0.0, 1.54],
+                        "k_ticks": k_ticks,
+                        "k_tick_guides": True,
+                    },
+                    "y1_axis": {
+                        "label": "Energy, E - E_VBM",
+                        "unit": "eV",
+                        "origin_rich_label": "Energy, \\i(E) - \\i(E)\\-(VBM) (eV)",
+                        "limits": [-2.0, 6.0],
+                        "major_step": 2.0,
+                    },
+                    "legend_style": "none",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "VBM0", "x": [0.0, 1.54], "y": [0.0, 0.0], "color": "#64748B", "line_style": "dash", "line_width_pt": 0.9, "marker_style": "none", "meta": {"skip_legend": True}},
+                            ],
+                        },
+                        {
+                            "mark": "line_scatter",
+                            "series": host_series,
+                        },
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "V_O mid-gap state", "x": ks, "y": defect_ys, "color": hero_col, "line_style": "solid", "line_width_pt": lw_hero, "marker_style": "none"},
+                            ],
+                        },
+                    ],
+                    "callouts": [
+                        {"text": "V\\-(O) Hf 5\\i(d) state (2.65 eV)", "x": 0.77, "y": 3.28, "color": "#C2410C", "box": False},
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_dft_pdos_vertical":
+        import math
+        t = title or "m-HfO2 Oxygen-Vacancy Projected DOS"
+        lw_tdos = 1.4 if target == "ppt" else 0.9
+        lw_pdos = 2.2 if target == "ppt" else 1.35
+        es = [round(-1.5 + i * 0.05, 3) for i in range(141)]  # -1.5 to 5.5 eV
+        def _g(e: float, mu: float, sig: float, amp: float) -> float:
+            return amp * math.exp(-0.5 * ((e - mu) / sig) ** 2)
+        o2p = [
+            round(
+                _g(e, -1.15, 0.24, 72.0)
+                + _g(e, -0.68, 0.22, 64.0)
+                + _g(e, -0.25, 0.14, 24.0)
+                + _g(e, 2.65, 0.075, 4.2)
+                + _g(e, 4.65, 0.30, 8.5),
+                3,
+            )
+            for e in es
+        ]
+        hf5d = [
+            round(
+                _g(e, -1.05, 0.28, 11.0)
+                + _g(e, -0.55, 0.22, 9.0)
+                + _g(e, 2.65, 0.07, 15.2)
+                + _g(e, 4.45, 0.24, 34.0)
+                + _g(e, 5.05, 0.28, 46.0),
+                3,
+            )
+            for e in es
+        ]
+        tdos = [round(a + b + _g(e, -0.95, 0.32, 32.0) + _g(e, 4.85, 0.35, 16.0), 3) for e, a, b in zip(es, o2p, hf5d)]
+        focused_xmax, _ = compute_ingap_focused_dos_xmax(es, tdos)
+        x_step = 20.0 if focused_xmax >= 40.0 else 10.0
+        return {
+            "mode": "chart_grammar",
+            "title": t,
+            "hide_title": True,
+            "canvas_aspect": "dos_narrow",
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "style_overrides": _refined_profile_overrides("nature_materials_airy", target),
+            "journal_spec": jspec,
+            "nrows": 1,
+            "ncols": 1,
+            "show_legend": True,
+            "coupled_peer_y_limits": [-2.0, 6.0],
+            "panels": [
+                {
+                    "panel_id": "panel_dft_pdos",
+                    "coupled_y_group": "band_pdos_y",
+                    "title": t,
+                    "x_axis": {
+                        "label": "DOS",
+                        "unit": "states/eV",
+                        "limits": [0.0, focused_xmax],
+                        "major_step": x_step,
+                    },
+                    "y1_axis": {
+                        "label": "Energy, E - E_VBM",
+                        "unit": "eV",
+                        "limits": [-2.0, 6.0],
+                        "major_step": 2.0,
+                        "hide_labels": True,
+                        "hide_title": True,
+                    },
+                    "legend_style": "interior_gap_right",
+                    "layers": [
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "VBM0", "x": [0.0, focused_xmax], "y": [0.0, 0.0], "color": "#64748B", "line_style": "dash", "line_width_pt": 0.9, "marker_style": "none", "meta": {"skip_legend": True}},
+                            ],
+                        },
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {
+                                    "name": "Total DOS",
+                                    "x": [0.0] + tdos + [0.0],
+                                    "y": [es[0]] + es + [es[-1]],
+                                    "color": "#94A3B8",
+                                    "line_style": "solid",
+                                    "line_width_pt": lw_tdos,
+                                    "marker_style": "none",
+                                    "fill_area": {"color": "#CBD5E1", "transparency": 55, "direction": "left"},
+                                },
+                            ],
+                        },
+                        {
+                            "mark": "line_scatter",
+                            "series": [
+                                {"name": "O 2p", "x": o2p, "y": es, "color": "#1B9E77", "line_style": "solid", "line_width_pt": lw_pdos, "marker_style": "none"},
+                                {"name": "Hf 5d", "x": hf5d, "y": es, "color": "#D94E34", "line_style": "solid", "line_width_pt": lw_pdos + 0.1, "marker_style": "none"},
+                            ],
+                        },
+                    ],
+                }
+            ],
+            "export": exp,
+        }
+
     if template_name == "tpl_dft_dos":
         import math
         t = title or "m-HfO2 Spin-Polarized Electronic DOS (Vo2+)"

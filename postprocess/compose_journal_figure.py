@@ -86,6 +86,7 @@ def _trim_whitespace(im: Image.Image, pad_px: int = 8, white_thresh: int = 248) 
 
 EXPECTED_LAYOUT_PANELS: Dict[str, int] = {
     "1x2": 2,
+    "band_dos": 2,
     "1x3": 3,
     "2x2": 4,
     "2x3": 6,
@@ -228,6 +229,96 @@ def _layout_row_specs(n: int, layout: str) -> List[int]:
     return rows
 
 
+def _compose_band_dos(
+    loaded: List[Image.Image],
+    boxes: List[Optional[Tuple[int, int, int, int]]],
+    panel_paths: List[Path],
+    canvas_w: int,
+    margin_px: int,
+    gutter_x_px: int,
+    tag_col_w: int,
+    tag_px: int,
+    tag_style: str,
+    font: ImageFont.ImageFont,
+    px_per_mm: float,
+) -> Tuple[Image.Image, List[Dict[str, Any]]]:
+    """Asymmetric shared-Y Band (left) + PDOS (right) layout with tight gutter & 0-px top/bottom frame alignment."""
+    img_l, img_r = loaded[0], loaded[1]
+    bl, br = boxes[0], boxes[1]
+    fl_top, fl_bot = (bl[1], bl[3]) if bl is not None else (0, img_l.height)
+    fr_top, fr_bot = (br[1], br[3]) if br is not None else (0, img_r.height)
+    fh_l = max(1, fl_bot - fl_top)
+    fh_r = max(1, fr_bot - fr_top)
+
+    tight_gx = min(gutter_x_px, max(4, int(round(1.6 * px_per_mm))))
+    avail_w = canvas_w - 2 * margin_px - tag_col_w - tight_gx
+
+    eff_wl = img_l.width / float(fh_l)
+    eff_wr = img_r.width / float(fh_r)
+    frame_h = avail_w / max(1e-6, (eff_wl + eff_wr))
+    s_l = frame_h / float(fh_l)
+    s_r = frame_h / float(fh_r)
+
+    w_l = max(32, int(round(img_l.width * s_l)))
+    h_l = max(32, int(round(img_l.height * s_l)))
+    w_r = max(32, int(round(img_r.width * s_r)))
+    h_r = max(32, int(round(img_r.height * s_r)))
+    if w_l + w_r > avail_w:
+        w_r = max(32, avail_w - w_l)
+
+    rl = img_l.resize((w_l, h_l), Image.Resampling.LANCZOS)
+    rr = img_r.resize((w_r, h_r), Image.Resampling.LANCZOS)
+
+    top_l = int(round(fl_top * s_l))
+    bot_l = int(round(fl_bot * s_l))
+    top_r = int(round(fr_top * s_r))
+    bot_r = int(round(fr_bot * s_r))
+
+    max_above = max(top_l, top_r, int(round(tag_px * 0.35)))
+    max_below = max(h_l - top_l, h_r - top_r)
+    canvas_h = 2 * margin_px + max_above + max_below
+
+    canvas = Image.new("RGB", (canvas_w, max(10, canvas_h)), (255, 255, 255))
+    draw = ImageDraw.Draw(canvas)
+
+    aligned_box_top_y = margin_px + max_above
+    x_l = margin_px + tag_col_w
+    y_l = aligned_box_top_y - top_l
+    x_r = x_l + w_l + tight_gx
+    y_r = aligned_box_top_y - top_r
+
+    canvas.paste(rl, (x_l, y_l))
+    canvas.paste(rr, (x_r, y_r))
+
+    tag_y = max(margin_px, aligned_box_top_y - int(round(tag_px * 0.15)))
+    draw.text((margin_px + 2, tag_y), _format_tag(0, tag_style), fill=(0, 0, 0), font=font)
+    draw.text((x_r + 2, max(2, tag_y - int(round(tag_px * 0.85)))), _format_tag(1, tag_style), fill=(0, 0, 0), font=font)
+
+    placements = [
+        {
+            "index": 0,
+            "tag": _format_tag(0, tag_style),
+            "source": str(panel_paths[0].resolve()),
+            "box_px": [x_l, y_l, x_l + w_l, y_l + h_l],
+            "plot_frame_y_px": [y_l + top_l, y_l + bot_l],
+            "size_px": [w_l, h_l],
+            "row": 0,
+            "scale": round(s_l, 4),
+        },
+        {
+            "index": 1,
+            "tag": _format_tag(1, tag_style),
+            "source": str(panel_paths[1].resolve()),
+            "box_px": [x_r, y_r, x_r + w_r, y_r + h_r],
+            "plot_frame_y_px": [y_r + top_r, y_r + bot_r],
+            "size_px": [w_r, h_r],
+            "row": 0,
+            "scale": round(s_r, 4),
+        },
+    ]
+    return canvas, placements
+
+
 def _compose_hero_left_1x2(
     loaded: List[Image.Image],
     boxes: List[Optional[Tuple[int, int, int, int]]],
@@ -356,7 +447,12 @@ def compose_journal_figure(
             loaded.append(im)
             boxes.append(_detect_plot_box(im))
 
-    if layout == "hero_left_1x2" and len(loaded) >= 2:
+    if layout == "band_dos" and len(loaded) == 2:
+        canvas, placements = _compose_band_dos(
+            loaded, boxes, panel_paths, canvas_w, margin_px, gutter_x_px, tag_col_w, tag_px, tag_style, font, px_per_mm
+        )
+        layout_label = "band_dos"
+    elif layout == "hero_left_1x2" and len(loaded) >= 2:
         canvas, placements = _compose_hero_left_1x2(
             loaded, boxes, panel_paths, canvas_w, margin_px, gutter_x_px, gutter_y_px, tag_col_w, tag_px, tag_style, font
         )
@@ -526,7 +622,7 @@ def main() -> int:
     parser.add_argument("--out-pdf", type=Path, default=None, help="Optional output composite PDF path")
     parser.add_argument(
         "--layout",
-        choices=["auto", "1x2", "1x3", "2x2", "2x3", "3x2", "hero_left_1x2", "hero_top_1x2", "hero_top_1x3", "mosaic_2plus3"],
+        choices=["auto", "1x2", "band_dos", "1x3", "2x2", "2x3", "3x2", "hero_left_1x2", "hero_top_1x2", "hero_top_1x3", "mosaic_2plus3"],
         default="auto",
     )
     parser.add_argument("--width-mm", type=float, default=183.0, help="Physical print width in mm (183=Nature double-col, 89=single-col)")

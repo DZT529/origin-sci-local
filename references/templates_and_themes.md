@@ -2,7 +2,7 @@
 
 > 本文件由 `SKILL.md` 按需引用。可通过 `invoke_local.ps1 init-preset --list` 或 `recommend-style --list` 动态查询最新 JSON 定义。
 
-## 1. 24 个科研图表模板（`init-preset <tpl_id>`）
+## 1. 26 个科研图表模板（`init-preset <tpl_id>`）
 
 > **Origin 2025b 避坑强约束**：上游 `COLUMN` 柱状图在 Origin 2025b 易触发 `OriginObject_GetTheme` COM 异常。遇到分类均值/误差对比，**优先使用 `tpl_box_jitter`、`tpl_dumbbell_delta`、`tpl_forest_ci` 或 `tpl_grouped_bar`（底层已映射为安全 `bar_dot_error`）**，勿手写裸 `COLUMN` 配置。
 
@@ -78,3 +78,8 @@
   - 不定数量：`auto`
 - **PPT 可编辑 OLE 嵌入 7 种 `--slide-mode`**：
   `one_per_slide` ｜ `grid_1x2` ｜ `grid_1x3` ｜ `grid_2x2` ｜ `hero_left_1x2` ｜ `hero_top_2x1` ｜ `both`
+
+### Band + PDOS 非对称共 Y 轴联立模板（v1.6.0 新增）
+- **`tpl_dft_band`**：电子能带结构，原生绑定 `x_axis.k_ticks` 高对称点（自动转义 `G`→`\g(G)`）+ 竖向虚线导引 + 高亮带隙缺陷平带，严禁在 X 轴出现浮点数字刻度。
+- **`tpl_dft_pdos_vertical`**：竖排能量 Y 轴 PDOS（`canvas_aspect: "dos_narrow"`），`Total DOS` 为浅灰半透明面积填充（`fill_area`），`O 2p` / `Hf 5d` 为高对比前景实线，隐藏右侧重复 Y 轴刻度与标题（`hide_labels`/`hide_title: true`），智能聚焦带隙缺陷峰量程。
+- **联立拼版**：`compose` / `plot-and-compose --layout band_dos`（约 `2.4:1` 宽度比、紧凑间距、上下框线 `0 px` 漂移对齐）。

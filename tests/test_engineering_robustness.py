@@ -405,12 +405,12 @@ def test_repo_zero_bom_zero_hardcoded_user_and_progressive_disclosure():
 def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_path: Path):
     import style_advisor
 
-    # 1. Software & version self-consistency (v1.5.0 across pyproject, local_guard, themes, scenario_rules)
+    # 1. Software & version self-consistency (v1.6.0 across pyproject, local_guard, themes, scenario_rules)
     pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.5.0"' in pyproject_txt
-    assert local_guard.SKILL_VERSION == "1.5.0"
+    assert 'version = "1.6.0"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.6.0"
     hc = local_guard.health_check()
-    assert hc["version"] == "1.5.0"
+    assert hc["version"] == "1.6.0"
     assert isinstance(hc["upstream_pipeline_ok"], bool)
     if not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
         assert hc["upstream_pipeline_ok"] is True
@@ -458,7 +458,7 @@ def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_pat
 
 
 def test_all_24_templates_distinct_and_pass_local_guard_across_journal_and_ppt(tmp_path: Path):
-    assert len(chart_templates.TEMPLATE_CATALOG) == 24
+    assert len(chart_templates.TEMPLATE_CATALOG) == 26
     seen_signatures = set()
     for tpl_id in sorted(chart_templates.TEMPLATE_CATALOG.keys()):
         for tgt in ("journal", "ppt"):
@@ -694,3 +694,91 @@ def test_v150_reviewer_aesthetic_and_data_form_upgrades(tmp_path: Path):
     p_dyadic = {"layers": [{"series": [{"x": [6.0, 12.0, 24.0], "y": [0.003, 0.012, 0.048]}]}]}
     assert opju_polish._apply_panel_major_steps(_MockAppDyadic(), m_gl_d, p_dyadic) is True
     assert any("layer.x.inc = 0.30103;" in c and "layer.x.firstTick = 6;" in c for c in m_gl_d.cmds)
+
+
+def test_v16_band_pdos_closed_loop_and_physics_guardrails(tmp_path: Path):
+    import style_advisor
+
+    # 1. SKILL.md contains the 3 mandatory v1.6.0 closed-loop gates
+    skill_txt = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    assert "物理意图简报" in skill_txt
+    assert "文献参考图品味提取" in skill_txt
+    assert "VLM 实跑视觉复盘" in skill_txt
+
+    # 2. Templates tpl_dft_band & tpl_dft_pdos_vertical build cleanly & pass local_guard
+    band_p = tmp_path / "band.json"
+    pdos_p = tmp_path / "pdos.json"
+    local_guard.init_preset("tpl_dft_band", band_p, target="journal")
+    local_guard.init_preset("tpl_dft_pdos_vertical", pdos_p, target="journal")
+    assert local_guard.validate_config(band_p, target="journal")["status"] == "ok"
+    assert local_guard.validate_config(pdos_p, target="journal")["status"] == "ok"
+
+    band_cfg = json.loads(band_p.read_text(encoding="utf-8"))
+    pdos_cfg = json.loads(pdos_p.read_text(encoding="utf-8"))
+    assert band_cfg["panels"][0]["x_axis"]["k_ticks"][0]["label"] == "\\g(G)"
+    assert pdos_cfg["canvas_aspect"] == "dos_narrow"
+    assert pdos_cfg["panels"][0]["y1_axis"]["hide_labels"] is True
+    assert pdos_cfg["panels"][0]["y1_axis"]["hide_title"] is True
+    assert pdos_cfg["panels"][0]["x_axis"]["limits"][1] <= 60.0
+
+    # 3. style_advisor routes band_dos to tpl_dft_band + tpl_dft_pdos_vertical
+    adv = style_advisor.recommend_style(data_type="band_dos", journal="nature_materials")
+    assert adv["recommended_templates"][:2] == ["tpl_dft_band", "tpl_dft_pdos_vertical"]
+
+    # 4. opju_polish legend sanitizer strips VBM0 / EF0 / skip_legend entries
+    dirty_leg = "\\l(1) VBM0\n\\l(2) Total DOS\n\\l(3) O 2p\n\\l(4) Hf 5d\n\\l(5) EF0"
+    clean_leg = opju_polish._sanitize_legend_text(dirty_leg, {"VB_2"})
+    assert "VBM0" not in clean_leg and "EF0" not in clean_leg
+    assert "Total DOS" in clean_leg and "O 2p" in clean_leg and "Hf 5d" in clean_leg
+
+    # 5. Deterministic physics guardrails + --fix auto-repair
+    bad_band = tmp_path / "bad_band.json"
+    b_obj = json.loads(band_p.read_text(encoding="utf-8"))
+    b_obj["panels"][0]["x_axis"].pop("k_ticks", None)
+    b_obj["panels"][0]["x_axis"]["label"] = "k-path: G | X | S | Y | G | Z"
+    b_obj["show_legend"] = True
+    b_obj["panels"][0]["layers"][0]["series"][0]["meta"] = {}  # VBM0 leaks into legend
+    b_obj["coupled_peer_y_limits"] = [-3.0, 7.0]  # mismatch with [-1.5, 5.5]
+    bad_band.write_text(json.dumps(b_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    v_bad = local_guard.validate_config(bad_band, target="journal")
+    bad_codes = {e["code"] for e in v_bad["blocking_errors"]}
+    assert "BAND_NUMERIC_KPATH_AXIS" in bad_codes
+    assert "LEGEND_REFERENCE_LINE_LEAK" in bad_codes
+    assert "COUPLED_Y_AXIS_MISMATCH" in bad_codes
+
+    # Test --fix on bare G in k_ticks + VBM0 leak + squashed DOS peak
+    fix_dos = tmp_path / "fix_dos.json"
+    d_obj = json.loads(pdos_p.read_text(encoding="utf-8"))
+    d_obj["panels"][0]["layers"][0]["series"][0]["meta"] = {}
+    d_obj["panels"][0]["x_axis"]["limits"] = [0.0, 200.0]  # squashes ~19.4 peak to <10%
+    fix_dos.write_text(json.dumps(d_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    v_sq = local_guard.validate_config(fix_dos, target="journal")
+    sq_codes = {e["code"] for e in v_sq["blocking_errors"]}
+    assert "LEGEND_REFERENCE_LINE_LEAK" in sq_codes
+    assert "DOS_INGAP_FEATURE_SQUASHED" in sq_codes
+    v_fixed = local_guard.validate_config(fix_dos, target="journal", fix=True)
+    assert v_fixed["status"] == "ok", f"Expected --fix to repair DOS config, got: {v_fixed}"
+
+    # 6. Asymmetric band_dos composer produces 0-px spine drift
+    img_band = Image.new("RGB", (900, 700), (255, 255, 255))
+    db = ImageDraw.Draw(img_band)
+    db.rectangle([140, 60, 860, 600], outline=(20, 20, 20), width=3)
+    img_dos = Image.new("RGB", (420, 700), (255, 255, 255))
+    dd = ImageDraw.Draw(img_dos)
+    dd.rectangle([30, 60, 390, 600], outline=(20, 20, 20), width=3)
+    p_b = tmp_path / "p_band.png"
+    p_d = tmp_path / "p_dos.png"
+    img_band.save(p_b)
+    img_dos.save(p_d)
+    comp = compose_journal_figure.compose_journal_figure(
+        [p_b, p_d],
+        out_png=tmp_path / "band_dos_comp.png",
+        layout="band_dos",
+        width_mm=183.0,
+        dpi=300,
+    )
+    assert comp["status"] == "ok" and comp["layout"] == "band_dos"
+    assert comp["visual_qa"]["max_row_spine_drift_px"] <= 1
+    w_band = comp["panels"][0]["box_px"][2] - comp["panels"][0]["box_px"][0]
+    w_dos = comp["panels"][1]["box_px"][2] - comp["panels"][1]["box_px"][0]
+    assert w_band > w_dos * 1.8

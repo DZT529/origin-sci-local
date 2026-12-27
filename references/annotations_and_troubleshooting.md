@@ -69,3 +69,7 @@
 | **`ORIGIN_CAPACITY_BLOCKED`** | 系统中存在残留 `-Embedding` 或跨会话 Origin 实例阻塞容量门禁 | 先跑 `invoke_local.ps1 doctor` 查看 `origin_processes`；绝不关闭用户的 `interactive_pids`，仅清理残留自动化进程或等待并发任务释放 |
 | **`ORIGIN_AUTOMATION_BUSY`** | 另一个 CLI 批处理或 MCP 常驻热会话占用了全局 COM 锁超过 20s | 等待前序绘图任务结束，勿并发开多终端抢占同一 Origin COM 服务 |
 | **`CIF_REQUIRES_ASE`** | `build-hybrid` 传入 `.cif` 但环境未装 `ase` | 改传 `POSCAR` / `CONTCAR` / `.vasp`（内置纯 NumPy 3D 球棍渲染器零依赖直出）或安装 `ase` |
+| **`Exit 10` / `BAND_NUMERIC_KPATH_AXIS`** | 能带图把 `k-path: G \| X` 塞进 X 标题而缺少 `x_axis.k_ticks`，或含未转义裸 `G` | 改用 `x_axis.k_ticks: [{"pos": 0.0, "label": "\\g(G)"}, ...]`，或执行 `validate --fix` 自动转义 |
+| **`Exit 10` / `LEGEND_REFERENCE_LINE_LEAK`** | `VBM0`、`EF0`、`E_F`、`Fermi`、`zero_line` 等基准参考线泄漏进图例 | 为参考线系列设置 `"meta": {"skip_legend": true}`，或执行 `validate --fix` 一键修复 |
+| **`Exit 10` / `DOS_INGAP_FEATURE_SQUASHED`** | DOS 图中带隙缺陷峰被深能带压扁至 X 轴 `< 15%` 幅面 | 收紧 `x_axis.limits` 聚焦带隙峰（或执行 `validate --fix` 自动计算聚焦上限） |
+| **`Exit 10` / `COUPLED_Y_AXIS_MISMATCH`** | 联立 Band+PDOS 面板的 Y1 `limits` 或 `major_step` 不一致 | 统一 `y1_axis.limits` 与 `major_step`，并校验 `coupled_y_group` / `coupled_peer_y_limits` |
