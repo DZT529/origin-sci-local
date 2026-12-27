@@ -329,8 +329,8 @@ def _prepare_deck_and_tasks(
             from PIL import Image  # type: ignore
             with Image.open(src_p) as im:
                 aspect = im.width / im.height
-            l, t, w, h = _fit_box(left, top, width, height, aspect=aspect, v_align=v_align)
-            s.shapes.add_picture(str(src_p.resolve()), Pt(l), Pt(t), width=Pt(w), height=Pt(h))
+            bx, t, w, h = _fit_box(left, top, width, height, aspect=aspect, v_align=v_align)
+            s.shapes.add_picture(str(src_p.resolve()), Pt(bx), Pt(t), width=Pt(w), height=Pt(h))
             if caption_text:
                 _add_pptx_textbox(
                     s,
@@ -343,7 +343,7 @@ def _prepare_deck_and_tasks(
                     bold=True,
                 )
         else:
-            l, t, w, h = _fit_box(left, top, width, height, v_align=v_align)
+            bx, t, w, h = _fit_box(left, top, width, height, v_align=v_align)
             tasks.append({
                 "slide_index": slide_idx,
                 "layout": layout_name,
@@ -363,7 +363,7 @@ def _prepare_deck_and_tasks(
                 "cap_gap": cap_gap,
                 "cap_max_w": cap_max_w,
             })
-        return l, t
+        return bx, t
 
     grid_slide_indices: List[int] = []
     if slide_mode == "grid_1x3":
@@ -748,7 +748,7 @@ def _capture_origin_graphs(jobs: List[Dict[str, Any]], visible: bool) -> None:
                                     snapshot[fmt] = clipboard.GetGlobalMemory(handle)
                             except Exception:
                                 pass
-                        sequence = clipboard.GetClipboardSequenceNumber()
+                        clipboard.GetClipboardSequenceNumber()
                     finally:
                         clipboard.CloseClipboard()
                     copy_error = None

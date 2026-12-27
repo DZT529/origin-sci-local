@@ -27,7 +27,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 BOOTSTRAP_PY = SCRIPT_DIR / "worker_bootstrap.py"

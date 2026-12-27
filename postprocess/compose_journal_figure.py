@@ -367,7 +367,7 @@ def compose_journal_figure(
         row_meta: List[Tuple[int, int]] = []  # (row_total_h, max_above_box)
 
         cursor = 0
-        for row_idx, ncols in enumerate(row_specs):
+        for _row_idx, ncols in enumerate(row_specs):
             indices = [cursor + c for c in range(ncols) if (cursor + c) < len(loaded)]
             cursor += ncols
             if not indices:

@@ -15,7 +15,10 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 LOCAL_ROOT = Path(__file__).resolve().parent.parent
 PROFILE_PATH = LOCAL_ROOT / "styles" / "vesta_hfo2_profile.json"

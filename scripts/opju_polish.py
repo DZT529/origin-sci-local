@@ -839,7 +839,6 @@ def polish_live_project(
                         for c_idx in range(ncols):
                             try:
                                 cur_l = str(wks.get_label(c_idx, "L") or "").strip()
-                                cur_u = str(wks.get_label(c_idx, "U") or "").strip()
                                 cur_c = str(wks.get_label(c_idx, "C") or "").strip()
                                 is_x = _is_x_column(wks, c_idx, cur_l)
                                 if is_x:
@@ -1264,7 +1263,6 @@ def polish_live_project(
                             tk_top = 0
                             show_grid = False
                             ink_rgb = (0, 0, 0)
-                            leg_bold = 0
                         elif arch == "semi_ref2_nature_elec":
                             lw = "2.0" if is_ppt else "1.45"
                             tk_code = 1
@@ -1397,10 +1395,10 @@ def polish_live_project(
                                     )
                                     if semi_leg_pos == "above_top_right":
                                         gl.lt_exec(
-                                            f'if (exist(GraphTitle, 16)) {{ '
-                                            f'GraphTitle.left = page.width * 0.17; '
-                                            f'GraphTitle.top = page.height * 0.08; '
-                                            f'}};'
+                                            'if (exist(GraphTitle, 16)) { '
+                                            'GraphTitle.left = page.width * 0.17; '
+                                            'GraphTitle.top = page.height * 0.08; '
+                                            '};'
                                         )
 
                                 # Optional clean plain-text frameless callout (e.g. Ref 2b family sweep — NEVER uses invalid \c(#RRGGBB) or nested \b())

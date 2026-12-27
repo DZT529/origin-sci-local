@@ -1212,7 +1212,7 @@ def _build_skeleton_config(
     palette_name: str = "academic_restrained",
     output_dir: Optional[str],
 ) -> Dict[str, Any]:
-    c0, c1, c2, c3 = pal[0], pal[1 % len(pal)], pal[2 % len(pal)], pal[3 % len(pal)]
+    c0, c1, c2 = pal[0], pal[1 % len(pal)], pal[2 % len(pal)]
     jspec = _journal_spec(target)
     exp = _export_block(target)
     out_dir = output_dir or f"./out_{template_name}"
@@ -2148,7 +2148,6 @@ def _build_skeleton_config(
         tdos_dn = [round(-v * 0.98, 3) for v in tdos_up]
         o2p_up = [round(_gauss(e, -3.4, 1.05, 13.8) + _gauss(e, -1.6, 0.70, 10.6) + _gauss(e, 3.8, 0.90, 3.2), 3) for e in es]
         hf5d_up = [round(_gauss(e, -3.2, 1.10, 3.8) + _gauss(e, 3.6, 0.85, 12.2) + _gauss(e, 5.1, 0.80, 9.4), 3) for e in es]
-        y_lim = max(tdos_up) * 1.12
         return {
             "mode": "chart_grammar",
             "title": t,

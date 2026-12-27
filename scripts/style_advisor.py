@@ -68,10 +68,10 @@ def _wcag_contrast(h1: str, h2: str) -> float:
 
 
 def _lin_rgb_to_oklab(r: float, g: float, b: float) -> Tuple[float, float, float]:
-    l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    lms_l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
     m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
     s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
-    l_ = math.copysign(abs(l) ** (1.0 / 3.0), l)
+    l_ = math.copysign(abs(lms_l) ** (1.0 / 3.0), lms_l)
     m_ = math.copysign(abs(m) ** (1.0 / 3.0), m)
     s_ = math.copysign(abs(s) ** (1.0 / 3.0), s)
     L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_
