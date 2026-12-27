@@ -458,16 +458,24 @@ if ((-not $SkipLocalGuard) -and ($SubCmd -in @("validate", "run", "run-batch", "
 $RunStartedEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 if ($SubCmd -eq "validate" -and $ConfigList.Count -ge 1) {
     $ExitCode = 0
+    $HasUpstream = Test-Path -LiteralPath $UpstreamPs1
     $NonCfgFlags = @($PassArray | Where-Object { $ConfigList -notcontains $_ })
     $UpValItems = New-Object System.Collections.Generic.List[object]
     for ($vi = 0; $vi -lt $ConfigList.Count; $vi++) {
         $cfg = $ConfigList[$vi]
-        $uOut = & $Py -B $BootstrapPy validate $cfg @NonCfgFlags
-        $uEc  = $LASTEXITCODE
-        if ($uEc -ne 0 -and $ExitCode -eq 0) { $ExitCode = $uEc }
-        $uParsed = $null; try { $uParsed = ($uOut -join "`n") | ConvertFrom-Json } catch { $uParsed = ($uOut -join "`n") }
-        $lgItem  = $(if ($vi -lt $LocalGuardReports.Count) { $LocalGuardReports[$vi]  } else { $null })
-        $UpValItems.Add([ordered]@{ config = $cfg; ok = ($uEc -eq 0); local_guard = $lgItem; upstream_validate = $uParsed })
+        $lgItem = $(if ($vi -lt $LocalGuardReports.Count) { $LocalGuardReports[$vi] } else { $null })
+        if ($HasUpstream) {
+            $uOut = & $Py -B $BootstrapPy validate $cfg @NonCfgFlags
+            $uEc  = $LASTEXITCODE
+            if ($uEc -ne 0 -and $ExitCode -eq 0) { $ExitCode = $uEc }
+            $uParsed = $null; try { $uParsed = ($uOut -join "`n") | ConvertFrom-Json } catch { $uParsed = ($uOut -join "`n") }
+            $UpValItems.Add([ordered]@{ config = $cfg; ok = ($uEc -eq 0); local_guard = $lgItem; upstream_validate = $uParsed })
+        } else {
+            $uParsed = [ordered]@{ status = "skipped"; mode = "standalone"; note = "Sibling origin-sci-pipeline not installed; validated by local_guard." }
+            $lgOk = ($null -eq $lgItem) -or ($lgItem.status -eq "ok")
+            if (-not $lgOk -and $ExitCode -eq 0) { $ExitCode = 10 }
+            $UpValItems.Add([ordered]@{ config = $cfg; ok = $lgOk; local_guard = $lgItem; upstream_validate = $uParsed })
+        }
     }
     if ($ConfigList.Count -eq 1 -and (-not $AutoFix)) {
         $single = $UpValItems[0]
