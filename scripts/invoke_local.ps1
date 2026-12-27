@@ -71,7 +71,7 @@ if ($RawArgs.Count -eq 0 -or $RawArgs[0] -in @("help", "--help", "-h", "/?")) {
     $helpObj = [ordered]@{
         status      = "ok"
         skill       = "origin-sci-local"
-        version     = "1.4.0"
+        version     = "1.5.0"
         python_exe  = $Py
         commands    = [ordered]@{
             workspace_and_health = @("init-workspace <dir>", "doctor [--live]", "sync-junction [-CheckOnly] [-AllAgents]", "switch-origin", "self-test [--quick|--live]")
@@ -199,6 +199,43 @@ if ($SubCmd -eq "build-hybrid") {
     exit $LASTEXITCODE
 }
 
+function Get-TargetConfigs([System.Collections.Generic.List[string]]$Tokens, [string]$CmdName) {
+    $cfgs = New-Object System.Collections.Generic.List[string]
+    $outputValueFlags = @("--out", "-o", "--output", "--manifest-out", "--color-lock")
+    for ($j = 0; $j -lt $Tokens.Count; $j++) {
+        $prevTok = if ($j -gt 0) { $Tokens[$j - 1] } else { "" }
+        if ($Tokens[$j] -eq "--manifest" -and ($j + 1) -lt $Tokens.Count) {
+            $mf = $Tokens[$j + 1]
+            if (-not (Test-Path -LiteralPath $mf)) {
+                [Console]::Out.WriteLine(([ordered]@{ status = "error"; error_code = "MANIFEST_NOT_FOUND"; path = $mf } | ConvertTo-Json -Compress))
+                exit 10
+            }
+            $expanded = & $Py -B $GuardPy expand-manifest $mf
+            foreach ($ep in $expanded) {
+                if ($ep -and (Test-Path -LiteralPath $ep)) { $cfgs.Add($ep) }
+            }
+            $j++
+            continue
+        }
+        if ($outputValueFlags -contains $prevTok) { continue }
+        if ($Tokens[$j] -match '\.json$') {
+            if (Test-Path -LiteralPath $Tokens[$j]) {
+                $cfgs.Add($Tokens[$j])
+            } elseif ($CmdName -in @("validate", "run", "run-batch", "run-parallel", "plot-and-compose", "plot-and-embed")) {
+                [Console]::Out.WriteLine(([ordered]@{ status = "error"; error_code = "CONFIG_NOT_FOUND"; path = $Tokens[$j] } | ConvertTo-Json -Compress))
+                exit 10
+            }
+        }
+    }
+    return $cfgs
+}
+
+$PreCheckedConfigList = $null
+if ($SubCmd -in @("run", "run-batch", "run-parallel", "plot-and-embed", "plot-and-compose")) {
+    # Fail fast with exit code 10 on missing config/manifest paths before checking heavy runtime deps.
+    $PreCheckedConfigList = @(Get-TargetConfigs $PassThrough $SubCmd)
+}
+
 if ($SubCmd -in @("run", "run-batch", "run-parallel", "plot-and-embed", "plot-and-compose", "embed-ppt")) {
     $preflightOut = & $Py -B $GuardPy preflight
     if ($LASTEXITCODE -ne 0) {
@@ -238,59 +275,43 @@ if ($SubCmd -eq "switch-origin") {
 }
 
 if ($SubCmd -eq "doctor") {
+    $locRaw = & $Py -B $GuardPy health
+    $locEc  = $LASTEXITCODE
+    $locObj = $null
+    try { $locObj = ($locRaw -join "`n") | ConvertFrom-Json -AsHashtable } catch { $locObj = ($locRaw -join "`n") }
+
     if ($PassThrough -contains "--live") {
         $upRaw = & $Py -B $BootstrapPy doctor @PassArray
-    } else {
+        $ec    = $LASTEXITCODE
+    } elseif (Test-Path -LiteralPath $UpstreamPs1) {
         $upRaw = & pwsh -NoProfile -File $UpstreamPs1 doctor @PassArray
+        $ec    = $LASTEXITCODE
+    } else {
+        $standaloneObj = [ordered]@{
+            status               = $(if ($locEc -eq 0) { "ok" } else { "error" })
+            mode                 = "standalone"
+            upstream_pipeline_ok = $false
+            upstream_note        = "Sibling origin-sci-pipeline not installed in this environment; reporting local extension health."
+            local_extension      = $locObj
+        }
+        Write-Output ($standaloneObj | ConvertTo-Json -Depth 10)
+        exit $locEc
     }
-    $ec     = $LASTEXITCODE
-    $locRaw = & $Py -B $GuardPy health
+
     try {
-        $upObj  = ($upRaw -join "`n") | ConvertFrom-Json -AsHashtable
-        $locObj = ($locRaw -join "`n") | ConvertFrom-Json -AsHashtable
+        $upObj = ($upRaw -join "`n") | ConvertFrom-Json -AsHashtable
         if (-not $upObj.ContainsKey("status")) {
             $upObj["status"] = $(if ($ec -eq 0) { "ok" } else { "error" })
         }
         $upObj["local_extension"] = $locObj
         Write-Output ($upObj | ConvertTo-Json -Depth 10)
     } catch {
-        Write-Output ([ordered]@{ status = $(if ($ec -eq 0) { "ok" } else { "error" }); upstream_raw = ($upRaw -join "`n"); local_extension = (($locRaw -join "`n") | ConvertFrom-Json) } | ConvertTo-Json -Depth 10)
+        Write-Output ([ordered]@{ status = $(if ($ec -eq 0) { "ok" } else { "error" }); upstream_raw = ($upRaw -join "`n"); local_extension = $locObj } | ConvertTo-Json -Depth 10)
     }
     exit $ec
 }
 
-function Get-TargetConfigs([System.Collections.Generic.List[string]]$Tokens, [string]$CmdName) {
-    $cfgs = New-Object System.Collections.Generic.List[string]
-    $outputValueFlags = @("--out", "-o", "--output", "--manifest-out", "--color-lock")
-    for ($j = 0; $j -lt $Tokens.Count; $j++) {
-        $prevTok = if ($j -gt 0) { $Tokens[$j - 1] } else { "" }
-        if ($Tokens[$j] -eq "--manifest" -and ($j + 1) -lt $Tokens.Count) {
-            $mf = $Tokens[$j + 1]
-            if (-not (Test-Path -LiteralPath $mf)) {
-                [Console]::Out.WriteLine(([ordered]@{ status = "error"; error_code = "MANIFEST_NOT_FOUND"; path = $mf } | ConvertTo-Json -Compress))
-                exit 10
-            }
-            $expanded = & $Py -B $GuardPy expand-manifest $mf
-            foreach ($ep in $expanded) {
-                if ($ep -and (Test-Path -LiteralPath $ep)) { $cfgs.Add($ep) }
-            }
-            $j++
-            continue
-        }
-        if ($outputValueFlags -contains $prevTok) { continue }
-        if ($Tokens[$j] -match '\.json$') {
-            if (Test-Path -LiteralPath $Tokens[$j]) {
-                $cfgs.Add($Tokens[$j])
-            } elseif ($CmdName -in @("validate", "run", "run-batch", "run-parallel", "plot-and-compose", "plot-and-embed")) {
-                [Console]::Out.WriteLine(([ordered]@{ status = "error"; error_code = "CONFIG_NOT_FOUND"; path = $Tokens[$j] } | ConvertTo-Json -Compress))
-                exit 10
-            }
-        }
-    }
-    return $cfgs
-}
-
-$ConfigList = @(Get-TargetConfigs $PassThrough $SubCmd)
+$ConfigList = if ($null -ne $PreCheckedConfigList) { $PreCheckedConfigList } else { @(Get-TargetConfigs $PassThrough $SubCmd) }
 
 # Batch commands reuse one isolated worker unless --skip-origin is passed.
 $SkipOrigin = ($PassThrough -contains "--skip-origin")
