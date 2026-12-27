@@ -254,10 +254,19 @@ def recommend_style(
     if grayscale_safe and chosen_key not in ("grayscale_print", "sequential_sweep"):
         notes.append("Grayscale-safe requested: enforce distinct line styles (solid/dash/dot) and marker shapes on every series.")
 
+    dt_hint = (data_type or "").strip().lower()
+    rec_templates = list(sc.get("recommended_templates", []))
+    if dt_hint in ("mae_p90", "quantile_pair", "tail_risk", "dumbbell", "paired_delta"):
+        rec_templates = ["tpl_dumbbell_delta"] + [t for t in rec_templates if t != "tpl_dumbbell_delta"]
+        notes.append(
+            "Data-form match: same-unit central-vs-tail pairs (e.g. MAE + P90) encode tail amplification "
+            "more cleanly with sorted range-dumbbells (tpl_dumbbell_delta) than zero-anchored grouped bars."
+        )
+
     colors = _resolve_palette_colors(theme_key, palette_key, themes, palettes)
     screen = screen_palette(colors, background="#FFFFFF", n_series=min(max(2, n_series), len(colors)))
     j_spec = journal_specs.get((journal or "nature").strip().lower(), journal_specs.get("nature", {}))
-    tpl_first = (sc.get("recommended_templates") or ["tpl_line_band"])[0]
+    tpl_first = (rec_templates or ["tpl_line_band"])[0]
     cmd = (
         f"pwsh -NoProfile -File $local init-preset {tpl_first} "
         f"--target {target} --theme {theme_key} --palette {palette_key} --out .\\fig_{chosen_key}.json"
@@ -272,7 +281,7 @@ def recommend_style(
         "recommended_palette": palette_key,
         "fallback_palettes": sc.get("fallback_palettes", []),
         "colors": colors[: max(2, min(n_series, len(colors)))],
-        "recommended_templates": sc.get("recommended_templates", []),
+        "recommended_templates": rec_templates,
         "encoding_rules": sc.get("encoding_rules", {}),
         "anti_patterns": sc.get("anti_patterns", []),
         "journal_layout_spec": j_spec,

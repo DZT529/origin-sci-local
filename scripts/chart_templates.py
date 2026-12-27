@@ -348,6 +348,62 @@ def _to_float(val: Any) -> Optional[float]:
         return None
 
 
+def snap_axis_limits(lo: float, hi: float, major_step: float) -> Tuple[float, float]:
+    """Snap quantitative linear axis [lo, hi] to clean multiples of 0.5 * major_step to prevent ragged spine stubs."""
+    import math
+    if not (math.isfinite(lo) and math.isfinite(hi) and math.isfinite(major_step)) or major_step <= 0 or hi <= lo:
+        return (lo, hi)
+    half = 0.5 * major_step
+    q_lo = lo / half
+    s_lo = round(round(q_lo) * half, 10) if abs(q_lo - round(q_lo)) <= 1e-6 else round(math.floor(q_lo + 1e-9) * half, 10)
+    q_hi = hi / half
+    s_hi = round(round(q_hi) * half, 10) if abs(q_hi - round(q_hi)) <= 1e-6 else round(math.ceil(q_hi - 1e-9) * half, 10)
+    return (s_lo, s_hi)
+
+
+def _pchip_interpolate(xs: List[float], ys: List[float], n_dense: int = 73) -> Tuple[List[float], List[float]]:
+    """Shape-preserving monotone cubic Hermite (PCHIP) interpolation for NEB minimum-energy pathways (zero overshoot)."""
+    n = len(xs)
+    if n < 3 or len(ys) != n:
+        return list(xs), list(ys)
+    pairs = sorted(zip(xs, ys), key=lambda p: p[0])
+    ux: List[float] = []
+    uy: List[float] = []
+    for xv, yv in pairs:
+        if not ux or xv > ux[-1] + 1e-12:
+            ux.append(float(xv))
+            uy.append(float(yv))
+    m = len(ux)
+    if m < 3:
+        return ux, uy
+    h = [ux[i + 1] - ux[i] for i in range(m - 1)]
+    delta = [(uy[i + 1] - uy[i]) / h[i] for i in range(m - 1)]
+    d = [0.0] * m
+    d[0] = delta[0]
+    d[-1] = delta[-1]
+    for i in range(1, m - 1):
+        if delta[i - 1] * delta[i] > 0.0:
+            w1 = 2.0 * h[i] + h[i - 1]
+            w2 = h[i] + 2.0 * h[i - 1]
+            d[i] = (w1 + w2) / (w1 / delta[i - 1] + w2 / delta[i])
+    out_x: List[float] = []
+    out_y: List[float] = []
+    x0, x1 = ux[0], ux[-1]
+    for k in range(n_dense):
+        xk = x0 + (x1 - x0) * (k / max(1, n_dense - 1))
+        seg = m - 2
+        for i in range(m - 1):
+            if xk <= ux[i + 1]:
+                seg = i
+                break
+        t = (xk - ux[seg]) / h[seg]
+        t2, t3 = t * t, t * t * t
+        yk = (2 * t3 - 3 * t2 + 1) * uy[seg] + (t3 - 2 * t2 + t) * h[seg] * d[seg] + (-2 * t3 + 3 * t2) * uy[seg + 1] + (t3 - t2) * h[seg] * d[seg + 1]
+        out_x.append(round(xk, 5))
+        out_y.append(round(yk, 5))
+    return out_x, out_y
+
+
 def load_table_from_file(data_path: Path, sheet: Optional[str] = None) -> Tuple[List[str], List[List[Any]]]:
     p = Path(data_path)
     if not p.is_file():
@@ -513,20 +569,35 @@ def _apply_real_data(
 
     if template_name == "tpl_dumbbell_delta" and len(y_indices) >= 2:
         b_idx, a_idx = y_indices[0], y_indices[1]
-        cats, xb, xa = [], [], []
+        triples: List[Tuple[str, float, float]] = []
         for r in rows:
             if x_idx >= len(r) or b_idx >= len(r) or a_idx >= len(r):
                 continue
             vb, va = _to_float(r[b_idx]), _to_float(r[a_idx])
             if vb is not None and va is not None:
-                cats.append(format_unicode_label(str(r[x_idx])))
-                xb.append(vb); xa.append(va)
-        if cats:
+                triples.append((format_unicode_label(str(r[x_idx])), vb, va))
+        if triples:
+            # When encoding central-vs-tail quantile pairs (e.g. MAE <= P90 across all rows), sort by central error descending so best model sits cleanly at bottom/top
+            is_quantile_range = len(triples) >= 3 and all(t[2] >= t[1] for t in triples) and any(t[2] > t[1] for t in triples)
+            if is_quantile_range:
+                triples.sort(key=lambda t: t[1], reverse=True)
+            cats = [t[0] for t in triples]
+            xb = [t[1] for t in triples]
+            xa = [t[2] for t in triples]
             cfg["categories"] = cats
             cfg["x_before"] = xb
             cfg["x_after"] = xa
             cfg["before_label"] = format_unicode_label(_sanitize_series_name(headers[b_idx]))
             cfg["after_label"] = format_unicode_label(_sanitize_series_name(headers[a_idx]))
+            _, bu = _split_label_unit(headers[b_idx])
+            bu = bu.replace("meV/A", "meV/Å").replace("eV/A", "eV/Å")
+            if bu:
+                base_xl = "Holdout error" if is_quantile_range else "Metric"
+                cfg["x_label"] = f"{base_xl} ({bu})"
+            if is_quantile_range:
+                pal_off_d = 1 if (len(pal) > 2 and str(pal[0]).lower() in ("#1a1a1a", "#111111", "#000000", "#222222")) else 0
+                cfg["before_color"] = pal[pal_off_d % len(pal)]
+                cfg["after_color"] = pal[(pal_off_d + 1) % len(pal)]
         return cfg
 
     if template_name == "tpl_forest_ci" and len(y_indices) >= 3:
@@ -652,6 +723,7 @@ def _apply_real_data(
                     "y": ys,
                     "y_err": es,
                     "color": pal[si % len(pal)],
+                    "meta": {"error_bar_type": "SD"},
                 }
                 if len(y_indices) >= 3:
                     s_entry["marker_style"] = markers[si % len(markers)]
@@ -663,10 +735,21 @@ def _apply_real_data(
         if series_list:
             y_lbl, y_unit = _split_label_unit(headers[y_indices[0]])
             if y_lbl:
-                lbl_with_sd = y_lbl if "±" in y_lbl or "sd" in y_lbl.lower() else f"{y_lbl} (mean ± SD)"
+                lbl_with_sd = y_lbl if ("±" in y_lbl or "sd" in y_lbl.lower() or len(y_lbl) > 16) else f"{y_lbl} (mean ± SD)"
                 panel["y1_axis"] = {"label": lbl_with_sd, "unit": y_unit}
             if len(series_list) >= 3:
                 panel["layers"][0]["mark"] = "line_scatter"
+                # Auto micro-dodge shared X coordinates across >=3 error-bar series to prevent overlapping barbed-wire error caps
+                x_sets = [set(s["x"]) for s in series_list if s.get("x")]
+                all_bx = [xv for s in series_list for xv in (s.get("x") or [])]
+                if len(x_sets) >= 3 and all_bx and max(all_bx) > min(all_bx):
+                    common_ratio = len(set.intersection(*x_sets)) / max(1, max(len(xs_i) for xs_i in x_sets))
+                    if common_ratio >= 0.6:
+                        x_span_b = max(all_bx) - min(all_bx)
+                        k_s = len(series_list)
+                        for si_d, s_d in enumerate(series_list):
+                            dx = (si_d - (k_s - 1) / 2.0) * (0.010 * x_span_b)
+                            s_d["x"] = [round(xv + dx, 5) for xv in s_d["x"]]
             panel["layers"][0]["series"] = series_list
         return cfg
 
@@ -803,9 +886,72 @@ def _apply_real_data(
             if len(panel["layers"]) > 2:
                 panel["layers"] = panel["layers"][:2]
         else:
-            panel["layers"][0]["series"] = series_list
-            if len(panel["layers"]) > 1:
-                panel["layers"] = [panel["layers"][0]]
+            has_true_sparse_neb_ref = (
+                template_name == "tpl_neb_barrier"
+                and len(panel.get("layers") or []) >= 2
+                and len(rows) >= 6
+                and any(
+                    bool(re.search(r"\b(dft|ref|truth|bench)\b", str(s_chk.get("name") or ""), re.I))
+                    and len(s_chk.get("x") or []) <= len(rows) - 2
+                    for s_chk in series_list
+                )
+            )
+            if has_true_sparse_neb_ref:
+                # Preserve 2-layer NEB architecture: Layer 0 smooth PCHIP MEP curves + Layer 1 discrete nodes & hollow-circle DFT references
+                mep_series: List[Dict[str, Any]] = []
+                scatter_series: List[Dict[str, Any]] = []
+                is_ppt_neb = str(cfg.get("journal_spec") or "").startswith("presentation")
+                mk_node = 8.5 if is_ppt_neb else 4.8
+                mk_ref = 11.0 if is_ppt_neb else 6.4
+                for s_it in series_list:
+                    sx = list(s_it.get("x") or [])
+                    sy = list(s_it.get("y") or [])
+                    is_ref_s = bool(re.search(r"\b(dft|ref|truth|bench)\b", str(s_it.get("name") or ""), re.I))
+                    is_sparse_ref = is_ref_s and len(sx) <= len(rows) - 2
+                    if is_sparse_ref:
+                        scatter_series.append({
+                            "name": s_it["name"],
+                            "x": sx,
+                            "y": sy,
+                            "color": "#1A1A1A",
+                            "marker_style": "circle_open",
+                            "line_style": "none",
+                            "marker_size_pt": mk_ref,
+                        })
+                    else:
+                        if 5 <= len(sx) <= 25:
+                            dense_x, dense_y = _pchip_interpolate(sx, sy, n_dense=73)
+                        else:
+                            dense_x, dense_y = sx, sy
+                        c_use = "#1A1A1A" if is_ref_s else s_it["color"]
+                        mep_it = dict(s_it)
+                        mep_it["x"] = dense_x
+                        mep_it["y"] = dense_y
+                        mep_it["color"] = c_use
+                        mep_it["marker_style"] = "none"
+                        mep_series.append(mep_it)
+                        scatter_series.append({
+                            "name": f"{s_it['name']} nodes",
+                            "x": sx,
+                            "y": sy,
+                            "color": c_use,
+                            "marker_style": "circle_open" if is_ref_s else (s_it.get("marker_style") or "circle_solid"),
+                            "line_style": "none",
+                            "marker_size_pt": mk_node,
+                            "meta": {"skip_legend": True},
+                        })
+                if mep_series:
+                    panel["layers"][0]["series"] = mep_series
+                    panel["layers"][1]["mark"] = "scatter"
+                    panel["layers"][1]["series"] = scatter_series
+                    panel["layers"] = panel["layers"][:2]
+                else:
+                    panel["layers"][0]["series"] = series_list
+                    panel["layers"] = [panel["layers"][0]]
+            else:
+                panel["layers"][0]["series"] = series_list
+                if len(panel["layers"]) > 1:
+                    panel["layers"] = [panel["layers"][0]]
             if all_y and isinstance(panel.get("y1_axis"), dict):
                 y_lo, y_hi = min(all_y), max(all_y)
                 y_span = max(y_hi - y_lo, 1e-3)
@@ -829,7 +975,7 @@ def _apply_real_data(
                     if peak_xs:
                         pk_norm = (sum(peak_xs) / len(peak_xs) - x_lo_a) / (x_hi_a - x_lo_a)
                         is_central_peak = 0.25 <= pk_norm <= 0.75
-                top_pad = 0.56 if (has_upper_leg and is_central_peak) else (0.26 if has_upper_leg else 0.15)
+                top_pad = 0.42 if (has_upper_leg and is_central_peak) else (0.26 if has_upper_leg else 0.15)
                 bot_lim = 0.0 if (y_lo == 0.0 and template_name not in ("tpl_neb_barrier", "tpl_dft_defect_formation")) else round(y_lo - 0.07 * y_span, 4)
                 panel["y1_axis"]["limits"] = [bot_lim, round(y_hi + top_pad * y_span, 4)]
     return cfg

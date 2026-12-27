@@ -86,18 +86,44 @@ _UNICODE_SUB_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎�
 _UNICODE_SUP_MAP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ", "0123456789+-=()ni")
 _UNICODE_SUB_RE = re.compile(r"[₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₕₖₗₘₙₚₛₜ]+")
 _UNICODE_SUP_RE = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ]+")
+_UNICODE_GREEK_TO_ORIGIN: Tuple[Tuple[str, str], ...] = (
+    ("\u0394", r"\g(D)"),
+    ("\u2206", r"\g(D)"),
+    ("\u03b4", r"\g(d)"),
+    ("\u03bc", r"\g(m)"),
+    ("\u00b5", r"\g(m)"),
+    ("\u03b1", r"\g(a)"),
+    ("\u03b2", r"\g(b)"),
+    ("\u03b3", r"\g(g)"),
+    ("\u03b5", r"\g(e)"),
+    ("\u03b8", r"\g(q)"),
+    ("\u03bb", r"\g(l)"),
+    ("\u03c0", r"\g(p)"),
+    ("\u03c1", r"\g(r)"),
+    ("\u03c3", r"\g(s)"),
+    ("\u03c4", r"\g(t)"),
+    ("\u03c6", r"\g(f)"),
+    ("\u03c9", r"\g(w)"),
+    ("\u03a9", r"\g(W)"),
+    ("\u2126", r"\g(W)"),
+    ("\u2212", "-"),
+    ("\u221d", "~"),
+)
 
 
 def _convert_unicode_scripts_to_origin(text: str) -> str:
-    """Convert Unicode sub/superscript runs (e.g. r₁, Å², cm⁻³) to native Origin \\-(...) / \\+(...).
+    """Convert Unicode sub/superscript runs and Greek/math symbols to native 7-bit-safe Origin escapes.
 
-    Windows Arial lacks several Unicode subscript glyphs (like '₁' U+2081), causing missing-glyph
-    tofu boxes '□' in exported PDF/PNG unless converted to Origin native rich-text escapes.
+    Windows Arial lacks several Unicode subscript/math glyphs (like '₁' U+2081, '∝' U+221D) and exports
+    subsetted CID fonts without ToUnicode CMaps for raw Greek symbols unless mapped to \\-(...), \\+(...), \\g(...).
     """
     if not text:
         return text
     s = _UNICODE_SUB_RE.sub(lambda m: f"\\-({m.group(0).translate(_UNICODE_SUB_MAP)})", text)
     s = _UNICODE_SUP_RE.sub(lambda m: f"\\+({m.group(0).translate(_UNICODE_SUP_MAP)})", s)
+    for uc_ch, orig_esc in _UNICODE_GREEK_TO_ORIGIN:
+        if uc_ch in s:
+            s = s.replace(uc_ch, orig_esc)
     return s
 
 

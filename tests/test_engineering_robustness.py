@@ -403,12 +403,12 @@ def test_repo_zero_bom_zero_hardcoded_user_and_progressive_disclosure():
 def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_path: Path):
     import style_advisor
 
-    # 1. Software & version self-consistency (v1.4.2 across pyproject, local_guard, themes, scenario_rules)
+    # 1. Software & version self-consistency (v1.5.0 across pyproject, local_guard, themes, scenario_rules)
     pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.4.2"' in pyproject_txt
-    assert local_guard.SKILL_VERSION == "1.4.2"
+    assert 'version = "1.5.0"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.5.0"
     hc = local_guard.health_check()
-    assert hc["version"] == "1.4.2" and hc["upstream_pipeline_ok"] is True
+    assert hc["version"] == "1.5.0" and hc["upstream_pipeline_ok"] is True
 
     # 2. All 10 themes & 3 newly absorbed grand editorial themes route and pass WCAG contrast screening
     themes = chart_templates.load_themes()
@@ -607,7 +607,7 @@ def test_v142_real_data_typography_grouped_bar_subdecade_log_and_neb_headroom(tm
     assert cfg_lc["panels"][0]["x_axis"].get("scale") != "log10"
     assert cfg_lc["panels"][0]["y1_axis"].get("scale") == "log10"
 
-    # 5. tpl_neb_barrier gives DFT Ref semantic charcoal styling & >=38% headroom for central peak
+    # 5. tpl_neb_barrier preserves 2-layer smooth PCHIP MEP + hollow-circle charcoal DFT Ref & central-peak headroom
     csv_neb = tmp_path / "neb.csv"
     csv_neb.write_text(
         "Reaction coordinate,ML Fixed-EP,DFT Ref [DEV]\n"
@@ -615,9 +615,11 @@ def test_v142_real_data_typography_grouped_bar_subdecade_log_and_neb_headroom(tm
         encoding="utf-8",
     )
     cfg_neb = chart_templates.build_template_config("tpl_neb_barrier", target="journal", data_path=csv_neb)
-    s_dft = cfg_neb["panels"][0]["layers"][0]["series"][1]
-    assert s_dft["color"] == "#1A1A1A" and s_dft["marker_style"] == "diamond_solid" and s_dft["line_style"] == "none"
-    assert cfg_neb["panels"][0]["y1_axis"]["limits"][1] >= 2.50
+    assert len(cfg_neb["panels"][0]["layers"]) == 2
+    assert len(cfg_neb["panels"][0]["layers"][0]["series"][0]["x"]) == 73
+    s_dft = [s for s in cfg_neb["panels"][0]["layers"][1]["series"] if "DFT" in s["name"]][0]
+    assert s_dft["color"] == "#1A1A1A" and s_dft["marker_style"] == "circle_open" and s_dft["line_style"] == "none"
+    assert cfg_neb["panels"][0]["y1_axis"]["limits"][1] >= 2.45
 
     # 6. Sub-decade log-axis guard in opju_polish._apply_panel_major_steps
     class _MockAppLog:
@@ -637,3 +639,53 @@ def test_v142_real_data_typography_grouped_bar_subdecade_log_and_neb_headroom(tm
     assert opju_polish._apply_panel_major_steps(m_app, m_gl, {}, is_dual_overlay=False) is True
     assert any("layer.x.inc = 1; layer.x.minorTicks = 0;" in c for c in m_gl.cmds)
     assert not any("layer.y.inc = 1;" in c for c in m_gl.cmds)
+
+
+def test_v150_reviewer_aesthetic_and_data_form_upgrades(tmp_path: Path):
+    import opju_polish
+    import style_advisor
+
+    # 1. Strip 2-edge 1px Origin page-export grey border rim so whitespace trimming works seamlessly
+    im_rim = Image.new("RGB", (420, 320), (255, 255, 255))
+    dr_rim = ImageDraw.Draw(im_rim)
+    dr_rim.line([(0, 319), (419, 319)], fill=(160, 160, 160), width=1)
+    dr_rim.line([(419, 0), (419, 319)], fill=(160, 160, 160), width=1)
+    dr_rim.line([(80, 40), (80, 240)], fill=(31, 36, 43), width=2)
+    dr_rim.line([(80, 240), (340, 240)], fill=(31, 36, 43), width=2)
+    trimmed = compose_journal_figure._trim_whitespace(im_rim, pad_px=6)
+    assert trimmed.width < 300 and trimmed.height < 230
+
+    # 2. Multi-series shared-X error-bar curves auto-apply x_dodge to eliminate black barbed-wire overlap
+    csv_band = tmp_path / "force.csv"
+    csv_band.write_text(
+        "T (K),0Vo,0Vo_sd,1Vo,1Vo_sd,2Vo,2Vo_sd\n300,1.6,0.4,2.2,0.5,2.5,0.4\n1500,4.3,1.2,5.1,1.1,5.6,0.9\n3000,8.7,2.1,9.9,1.8,9.4,1.5\n",
+        encoding="utf-8",
+    )
+    cfg_band = chart_templates.build_template_config("tpl_line_band", target="journal", data_path=csv_band)
+    xs_per_series = [s["x"][0] for s in cfg_band["panels"][0]["layers"][0]["series"]]
+    assert len(set(xs_per_series)) == 3 and xs_per_series[0] < 300.0 < xs_per_series[2]
+
+    # 3. Quantile-pair (MAE <= P90) CSV routes cleanly into sorted range-dumbbell & style_advisor recommends tpl_dumbbell_delta
+    csv_db = tmp_path / "d4_qeq.csv"
+    csv_db.write_text("Model,D4 MAE (meV),D4 P90 (meV)\nS3,111.18,166.89\nS4,49.52,74.80\nS7a,202.54,358.86\n", encoding="utf-8")
+    cfg_db = chart_templates.build_template_config("tpl_dumbbell_delta", target="journal", data_path=csv_db)
+    assert cfg_db["categories"] == ["S7a", "S3", "S4"]
+    assert "meV" in cfg_db["x_label"]
+    adv = style_advisor.recommend_style(journal="nature_materials", data_type="mae_p90", n_series=2)
+    assert adv["recommended_templates"][0] == "tpl_dumbbell_delta"
+
+    # 4. Dyadic step-halving sub-decade log X axis keeps Log10 scale with dyadic major tick stepping & Greek rich-text
+    import sci_typography
+    assert sci_typography.format_origin_richtext("ΔE = −0.51 eV") == r"\g(D)E = -0.51 eV"
+    assert sci_typography.format_origin_richtext("O(δ²)") == r"O(\g(d)\+(2))"
+
+    class _MockAppDyadic:
+        def LT_evaluate(self, expr):
+            return {"layer.x.type": 2, "layer.x.from": 4.8, "layer.x.to": 28.0}.get(expr, 1.0)
+    class _MockLayerDyadic:
+        def __init__(self): self.cmds = []
+        def lt_exec(self, cmd): self.cmds.append(cmd)
+    m_gl_d = _MockLayerDyadic()
+    p_dyadic = {"layers": [{"series": [{"x": [6.0, 12.0, 24.0], "y": [0.003, 0.012, 0.048]}]}]}
+    assert opju_polish._apply_panel_major_steps(_MockAppDyadic(), m_gl_d, p_dyadic) is True
+    assert any("layer.x.inc = 0.30103;" in c and "layer.x.firstTick = 6;" in c for c in m_gl_d.cmds)

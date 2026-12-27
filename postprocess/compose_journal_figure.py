@@ -45,8 +45,33 @@ def _load_arial_bold(size_px: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFo
     return ImageFont.load_default()
 
 
+def _strip_page_border_rim(rgb: Image.Image, white_thresh: int = 248) -> Image.Image:
+    """Remove thin 1-2 px Origin page-export border lines along any perimeter side so subpanels sit seamlessly on pure white."""
+    arr = np.asarray(rgb)
+    h, w, _ = arr.shape
+    if h < 48 or w < 48:
+        return rgb
+    cleaned = arr.copy()
+    changed = False
+    rim_th = max(white_thresh, 253)
+    # If inner moat (3..8 px) is >=96% pure white while outer 0..2 px rim contains uniform border ink, whiten that 2-px rim
+    if (np.min(arr[3:8, 6 : w - 6], axis=2) >= white_thresh).mean() >= 0.96 and np.any(arr[0:2, :] < rim_th):
+        cleaned[0:2, :] = 255
+        changed = True
+    if (np.min(arr[h - 8 : h - 3, 6 : w - 6], axis=2) >= white_thresh).mean() >= 0.96 and np.any(arr[h - 2 : h, :] < rim_th):
+        cleaned[h - 2 : h, :] = 255
+        changed = True
+    if (np.min(arr[6 : h - 6, 3:8], axis=2) >= white_thresh).mean() >= 0.96 and np.any(arr[:, 0:2] < rim_th):
+        cleaned[:, 0:2] = 255
+        changed = True
+    if (np.min(arr[6 : h - 6, w - 8 : w - 3], axis=2) >= white_thresh).mean() >= 0.96 and np.any(arr[:, w - 2 : w] < rim_th):
+        cleaned[:, w - 2 : w] = 255
+        changed = True
+    return Image.fromarray(cleaned) if changed else rgb
+
+
 def _trim_whitespace(im: Image.Image, pad_px: int = 8, white_thresh: int = 248) -> Image.Image:
-    rgb = im.convert("RGB")
+    rgb = _strip_page_border_rim(im.convert("RGB"), white_thresh=white_thresh)
     arr = np.asarray(rgb)
     mask = np.any(arr < white_thresh, axis=2)
     ys, xs = np.where(mask)

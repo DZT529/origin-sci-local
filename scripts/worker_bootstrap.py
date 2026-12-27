@@ -205,25 +205,49 @@ def _install_multi_instance_patch() -> None:
         with Image.open(path_str) as image:
             if image.mode != "RGB" or min(image.size) < 32:
                 return
-            pixels = np.asarray(image)
-            outer = np.concatenate((pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1]))
-            inner = pixels[1:-1, 1:-1]
-            rim = np.concatenate((inner[0], inner[-1], inner[:, 0], inner[:, -1]))
-            border = outer[0].astype(np.int16)
-            background = np.median(rim, axis=0)
-            if not (np.all(outer == border) and np.max(np.abs(border - background)) >= 32
-                    and (np.max(np.abs(rim - background), axis=1) <= 15).mean() > 0.9):
+            pixels = np.asarray(image).copy()
+            h, w, _ = pixels.shape
+            moat = np.concatenate((
+                pixels[2, 2 : w - 2],
+                pixels[h - 3, 2 : w - 2],
+                pixels[2 : h - 2, 2],
+                pixels[2 : h - 2, w - 3],
+            ))
+            background = np.median(moat, axis=0).astype(np.int16)
+            changed = False
+            # Inspect each 1-px perimeter edge independently (Origin 2025b often draws a 1-px frame on only 2 edges)
+            edge_specs = (
+                (pixels[0, 1 : w - 1], pixels[1, 1 : w - 1], "top"),
+                (pixels[h - 1, 1 : w - 1], pixels[h - 2, 1 : w - 1], "bottom"),
+                (pixels[1 : h - 1, 0], pixels[1 : h - 1, 1], "left"),
+                (pixels[1 : h - 1, w - 1], pixels[1 : h - 1, w - 2], "right"),
+            )
+            for outer_e, adj_e, side in edge_specs:
+                med_e = np.median(outer_e, axis=0).astype(np.int16)
+                is_uniform_line = (np.max(np.abs(outer_e.astype(np.int16) - med_e), axis=1) <= 12).mean() >= 0.92
+                differs_from_bg = int(np.max(np.abs(med_e - background))) >= 3
+                adj_is_bg = (np.max(np.abs(adj_e.astype(np.int16) - background), axis=1) <= 4).mean() >= 0.92
+                if is_uniform_line and differs_from_bg and adj_is_bg:
+                    if side == "top":
+                        pixels[0, :] = pixels[1, :]
+                    elif side == "bottom":
+                        pixels[h - 1, :] = pixels[h - 2, :]
+                    elif side == "left":
+                        pixels[:, 0] = pixels[:, 1]
+                    else:
+                        pixels[:, w - 1] = pixels[:, w - 2]
+                    changed = True
+            if not changed:
                 return
             options = {key: image.info[key] for key in ("dpi", "icc_profile") if key in image.info}
         if is_tif:
             comp_l = str(tif_compression or "lzw").strip().lower()
             options["compression"] = "tiff_lzw" if comp_l in ("lzw", "tiff_lzw") else comp_l
-        # Remove Origin's single-pixel export frame without changing physical size or hiding clipped ink.
-        Image.fromarray(np.pad(inner, ((1, 1), (1, 1), (0, 0)), mode="edge")).save(path_str, **options)
+        Image.fromarray(pixels).save(path_str, **options)
 
     def _export_clean_page(*args: Any, **kwargs: Any) -> Any:
         result = native_raster_export(*args, **kwargs)
-        if kwargs.get("margin_mode") != 2 or not isinstance(result, dict):
+        if not isinstance(result, dict):
             return result
         if result.get("png"):
             _strip_single_px_export_frame(str(result["png"]), is_tif=False)

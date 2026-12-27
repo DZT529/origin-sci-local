@@ -162,6 +162,62 @@ int sciorigin_local_style_callout(string strGraph, int nLayer0, string strName, 
     }
     return 0;
 }
+
+int sciorigin_local_harmonize_dataplot_labels(string strGraph, int nLayer0, int nBold)
+{
+    GraphPage gp(strGraph);
+    if(!gp.IsValid()) return 0;
+    if(nLayer0 < 0) return 0;
+    GraphLayer gl = gp.Layers(nLayer0);
+    if(!gl.IsValid()) return 0;
+
+    int nFace = 0;
+    GraphObject goRef = gl.GraphObjects("xb");
+    if(!goRef.IsValid()) goRef = gl.GraphObjects("yl");
+    if(goRef.IsValid())
+    {
+        Tree trRef;
+        trRef = goRef.GetFormat(FPB_ALL, FOB_ALL, TRUE, TRUE);
+        TreeNode tnRefFont = trRef.Root.GetNode("Font");
+        if(tnRefFont.IsValid() && tnRefFont.GetNode("Face").IsValid())
+            nFace = tnRefFont.GetNode("Face").nVal;
+    }
+    if(nFace == 0) return 0;
+
+    int nFixed = 0;
+    foreach(DataPlot dp in gl.DataPlots)
+    {
+        Tree trDp;
+        trDp = dp.GetFormat(FPB_ALL, FOB_ALL, TRUE, TRUE);
+        BOOL bChanged = FALSE;
+        TreeNode tnFace = trDp.Root.GetNode("Face");
+        if(tnFace.IsValid() && tnFace.nVal != 0 && tnFace.nVal != nFace)
+        {
+            tnFace.nVal = nFace;
+            TreeNode tnBold = trDp.Root.GetNode("Bold");
+            if(tnBold.IsValid()) tnBold.nVal = nBold;
+            bChanged = TRUE;
+        }
+        TreeNode tnLbl = trDp.Root.GetNode("Label");
+        if(tnLbl.IsValid())
+        {
+            TreeNode tnLF = tnLbl.GetNode("Face");
+            if(tnLF.IsValid() && tnLF.nVal != 0 && tnLF.nVal != nFace)
+            {
+                tnLF.nVal = nFace;
+                TreeNode tnLB = tnLbl.GetNode("Bold");
+                if(tnLB.IsValid()) tnLB.nVal = nBold;
+                bChanged = TRUE;
+            }
+        }
+        if(bChanged && 0 == dp.UpdateThemeIDs(trDp.Root))
+        {
+            if(dp.ApplyFormat(trDp, TRUE, TRUE))
+                nFixed++;
+        }
+    }
+    return nFixed;
+}
 """
 
 
@@ -246,7 +302,16 @@ def _frac_to_axis_raw(frac: float, a_from: float, a_to: float, is_log: bool = Fa
     return a_from + f * (a_to - a_from)
 
 
-def _apply_panel_major_steps(app: Any, gl: Any, p_cfg: Dict[str, Any], *, is_dual_overlay: bool = False) -> bool:
+def _apply_panel_major_steps(
+    app: Any,
+    gl: Any,
+    p_cfg: Dict[str, Any],
+    *,
+    is_dual_overlay: bool = False,
+    op: Any = None,
+    gname: str = "",
+    layer_idx0: int = 0,
+) -> bool:
     """Honor explicit quantitative linear major_step on X/Y1/Y2 axes and un-tilt <=6 clean X ticks."""
     if not isinstance(p_cfg, dict):
         return False
@@ -310,6 +375,20 @@ def _apply_panel_major_steps(app: Any, gl: Any, p_cfg: Dict[str, Any], *, is_dua
                 applied = True
         except Exception:
             pass
+    # Extract sorted unique positive X data values to detect dyadic (x2) step-halving sequences on sub-decade log axes
+    dyadic_xs: List[float] = []
+    try:
+        xs_uniq = sorted({
+            float(xv)
+            for ly_it in (p_cfg.get("layers") or []) if isinstance(ly_it, dict)
+            for s_it in (ly_it.get("series") or []) if isinstance(s_it, dict)
+            for xv in (s_it.get("x") or [])
+            if isinstance(xv, (int, float)) and float(xv) > 0
+        })
+        if 3 <= len(xs_uniq) <= 6 and all(1.92 <= (xs_uniq[k + 1] / xs_uniq[k]) <= 2.08 for k in range(len(xs_uniq) - 1)):
+            dyadic_xs = xs_uniq
+    except Exception:
+        dyadic_xs = []
     # Sub-decade log-axis tick safeguard: prevent Origin from spawning 15+ colliding sub-decade tick labels
     for ax_tok, ax_is_overlay in (("x", False), ("y", False), ("y2", True)):
         if ax_is_overlay and not is_dual_overlay:
@@ -325,7 +404,42 @@ def _apply_panel_major_steps(app: Any, gl: Any, p_cfg: Dict[str, Any], *, is_dua
                 if math.isfinite(lo_a) and math.isfinite(hi_a) and lo_a > 0.0 and hi_a > lo_a:
                     decades = math.log10(hi_a / lo_a)
                     if decades < 1.35:
-                        gl.lt_exec(f"layer.{ax_tok}.inc = 1; layer.{ax_tok}.minorTicks = 0;")
+                        if ax_tok == "x" and dyadic_xs:
+                            dyadic_x0 = dyadic_xs[0]
+                            gl.lt_exec(
+                                f"layer.x.firstTick = {dyadic_x0:g}; layer.x.inc = 0.30103; layer.x.minorTicks = 0; "
+                                "layer.x.showMinorTicks = 0; layer.x.label.numFormat = 1; layer.x.label.rotate = 0;"
+                            )
+                            if op is not None and gname:
+                                try:
+                                    import origin_compat as _oc_tk  # type: ignore
+                                    wb_tk = None
+                                    for _wi in range(int(app.WorksheetPages.Count)):
+                                        _cand = op.find_book("w", app.WorksheetPages(_wi).Name)
+                                        if _cand is not None:
+                                            wb_tk = _cand
+                                            break
+                                    if wb_tk is not None:
+                                        sh_nm = f"XTkL{int(layer_idx0) + 1}"
+                                        wks_tk = None
+                                        for _ws in wb_tk:
+                                            if str(getattr(_ws, "name", "")).lower() == sh_nm.lower():
+                                                wks_tk = _ws
+                                                break
+                                        if wks_tk is None:
+                                            wks_tk = wb_tk.add_sheet(sh_nm)
+                                        tk_vals = [int(round(v)) if abs(v - round(v)) < 1e-7 else round(v, 8) for v in dyadic_xs]
+                                        wks_tk.cols = 1
+                                        wks_tk.from_list(0, tk_vals, lname="MajorTicks", axis="N")
+                                        _oc_tk.set_axis_ticks_dataset(
+                                            op, gname, int(layer_idx0), axis="x", dataset_range=f"[{wb_tk.name}]{wks_tk.name}!A"
+                                        )
+                                        gl.activate()
+                                        gl.lt_exec("layer.x.minorTicks = 0; layer.x.showMinorTicks = 0; layer.x.label.numFormat = 1; layer.x.label.rotate = 0;")
+                                except Exception:
+                                    pass
+                        else:
+                            gl.lt_exec(f"layer.{ax_tok}.inc = 1; layer.{ax_tok}.minorTicks = 0;")
                         applied = True
         except Exception:
             pass
@@ -714,6 +828,8 @@ def polish_live_project(
                     non_empty_books.append(wb_name)
                     for wks in wb:
                         sname = str(getattr(wks, "name", "") or f"sheet_{global_sheet_idx}")
+                        if sname.lower().startswith(("xtk", "ytk", "dblbl", "lollbl", "bublbl", "repdots")):
+                            continue
                         pmeta = _match_panel_for_sheet(sname, global_sheet_idx, meta)
                         global_sheet_idx += 1
                         polished_sheets.append(f"{wb_name}!{sname}")
@@ -1414,7 +1530,10 @@ def polish_live_project(
                                     if (is_dual_y_graph and len(raw_p_list) == 1 and isinstance(raw_p_list[0], dict))
                                     else (raw_p_list[li] if (li < len(raw_p_list) and isinstance(raw_p_list[li], dict)) else {})
                                 )
-                                if _apply_panel_major_steps(app, gl, p_cfg_step, is_dual_overlay=(is_dual_y_graph and li == 1)):
+                                if _apply_panel_major_steps(
+                                    app, gl, p_cfg_step, is_dual_overlay=(is_dual_y_graph and li == 1),
+                                    op=op, gname=gname, layer_idx0=li,
+                                ):
                                     legend_polished = True
                                 if (not (is_dual_y_graph and li == 1)) and _harmonize_axis_tick_label_pt(app, gl):
                                     legend_polished = True
@@ -1517,17 +1636,67 @@ def polish_live_project(
                                 if arch != "aps_prl_serif":
                                     try:
                                         gl.activate()
+                                        # Harmonize error-bar whiskers to match parent series color & slim 0.66pt stroke
+                                        try:
+                                            p_err_src = p_cfg_step if isinstance(p_cfg_step, dict) else {}
+                                            plot_cursor = 1
+                                            for _ly_e in (p_err_src.get("layers") or []):
+                                                if not isinstance(_ly_e, dict):
+                                                    continue
+                                                _mk_e = str(_ly_e.get("mark") or "").lower()
+                                                for _s_e in (_ly_e.get("series") or []):
+                                                    if not isinstance(_s_e, dict):
+                                                        continue
+                                                    _has_ye = bool(_s_e.get("y_err")) and _mk_e in ("line_scatter", "scatter")
+                                                    if _has_ye:
+                                                        _err_idx = plot_cursor + 1
+                                                        _hx_e = str(_s_e.get("color") or "").strip().lstrip("#")
+                                                        if len(_hx_e) == 6:
+                                                            _re, _ge, _be = int(_hx_e[0:2], 16), int(_hx_e[2:4], 16), int(_hx_e[4:6], 16)
+                                                            gl.lt_exec(f"range __re = !{_err_idx}; set __re -c color({_re},{_ge},{_be}); set __re -w 330;")
+                                                        plot_cursor += 2
+                                                    else:
+                                                        plot_cursor += 1
+                                        except Exception:
+                                            pass
+                                        want_bold_axis = is_ppt_page or (meta.get("cfg_font_weight") == "bold" and arch not in _open_l_archs)
+                                        # Harmonize DataPlot XYL label overlays (e.g. dumbbell +delta labels) from Times New Roman to Arial via Origin C (avoiding PyOrigin Theme C-API)
+                                        try:
+                                            if _ensure_origin_c_helpers(app):
+                                                app.LT_evaluate(
+                                                    f'sciorigin_local_harmonize_dataplot_labels("{_sanitize_lt_str(gname)}", {int(li)}, {1 if want_bold_axis else 0})'
+                                                )
+                                        except Exception:
+                                            pass
                                         ax_objs = ("yr",) if (is_dual_y_graph and li == 1) else ("xb", "yl")
                                         for obj_nm in ax_objs:
                                             cur_t = str(op.get_lt_str(f"{obj_nm}.text$") or "").strip()
                                             if cur_t:
                                                 rt_t = format_origin_richtext(cur_t)
                                                 esc_t = rt_t.replace('"', "'")
-                                                if not esc_t.startswith("\\b("):
+                                                if want_bold_axis and not esc_t.startswith("\\b("):
                                                     esc_t = f"\\b({esc_t})"
-                                                if esc_t != cur_t:
-                                                    gl.lt_exec(f'if (exist({obj_nm}, 16)) {{ {obj_nm}.text$ = "{esc_t}"; }};')
+                                                elif (not want_bold_axis) and esc_t.startswith("\\b(") and esc_t.endswith(")"):
+                                                    inner_t = esc_t[3:-1]
+                                                    if inner_t.count("(") == inner_t.count(")"):
+                                                        esc_t = inner_t
+                                                fs_guard = "" if is_ppt_page else f"if ({obj_nm}.fsize < 9.6) {{ {obj_nm}.fsize = 10.0; }}; "
+                                                if esc_t != cur_t or fs_guard:
+                                                    gl.lt_exec(f'if (exist({obj_nm}, 16)) {{ {obj_nm}.text$ = "{esc_t}"; {fs_guard}}};')
                                                     legend_polished = True
+                                        # Prevent premature Y-axis title auto-shrink so X and Y axis titles share identical pt size across subpanels
+                                        if not is_ppt_page and not (is_dual_y_graph and li == 1):
+                                            try:
+                                                xb_fs_cur = float(app.LT_evaluate("xb.fsize") or 0.0)
+                                                yl_fs_cur = float(app.LT_evaluate("yl.fsize") or 0.0)
+                                                if xb_fs_cur >= 10.0 and 0.0 < yl_fs_cur < (xb_fs_cur - 0.15):
+                                                    yl_vis = re.sub(r"\\[A-Za-z+-]+\(([^()]*)\)", r"\1", str(op.get_lt_str("yl.text$") or ""))
+                                                    if len(yl_vis) <= 30:
+                                                        gl.lt_exec(f"yl.fsize = {xb_fs_cur:.2f};")
+                                                    elif len(yl_vis) <= 38:
+                                                        gl.lt_exec(f"if (yl.fsize < {xb_fs_cur * 0.90:.2f}) {{ yl.fsize = {xb_fs_cur * 0.90:.2f}; }};")
+                                            except Exception:
+                                                pass
                                         cur_leg = str(op.get_lt_str("Legend.text$") or "")
                                         want_bold_leg = is_ppt_page or (meta.get("cfg_font_weight") == "bold" and arch not in _open_l_archs and arch != "science_crisp_box")
                                         if cur_leg and want_bold_leg:
@@ -1690,7 +1859,7 @@ def polish_live_project(
                                     band_ok = math.isfinite(rc_b) and int(round(rc_b)) == 1
                                 if not band_ok:
                                     continue
-                                lbl_esc = _sanitize_lt_str(hb.get("label") or "")
+                                lbl_esc = _sanitize_lt_str(format_origin_richtext(hb.get("label") or ""))
                                 if lbl_esc:
                                     yfrac = float(hb.get("label_y_frac", 0.92))
                                     fsz = float(hb.get("fsize", 14.0 if is_ppt_ann else base_j_fs))
@@ -1746,7 +1915,7 @@ def polish_live_project(
                         for ci, co in enumerate(c_outs, start=1):
                             if not isinstance(co, dict):
                                 continue
-                            txt_esc = _sanitize_lt_str(co.get("text") or "")
+                            txt_esc = _sanitize_lt_str(format_origin_richtext(co.get("text") or ""))
                             if not txt_esc or "x" not in co or "y" not in co:
                                 continue
                             try:
