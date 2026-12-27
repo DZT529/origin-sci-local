@@ -335,7 +335,7 @@ def _prepare_deck_and_tasks(
                 _add_pptx_textbox(
                     s,
                     caption_text,
-                    l,
+                    bx,
                     max(header_floor, t - cap_h - cap_gap),
                     cap_max_w or w,
                     cap_h,

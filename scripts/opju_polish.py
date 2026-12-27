@@ -1278,7 +1278,6 @@ def polish_live_project(
                             tk_top = 5
                             show_grid = False
                             ink_rgb = (0, 0, 0)
-                            leg_bold = 0
                         else:
                             lw = "2.0" if is_ppt else "1.0"
                             tk_code = 5
