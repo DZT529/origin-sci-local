@@ -318,7 +318,7 @@ def _strip_origin_markup(text: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def _sanitize_legend_text(cur_leg: str, skip_names: Optional[Set[str]] = None) -> str:
+def _sanitize_legend_text(cur_leg: str, skip_names: Optional[set[str]] = None) -> str:
     """Remove reference/baseline or meta.skip_legend entries from Origin Legend.text$."""
     if not cur_leg:
         return cur_leg

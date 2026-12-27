@@ -1121,7 +1121,7 @@ TEMPLATE_CATALOG: Dict[str, Dict[str, str]] = {
     "tpl_dft_band": {
         "name": "Electronic Band Structure (High-Symmetry k-Ticks + Defect State)",
         "mark": "line_scatter",
-        "use_case": "DFT electronic band structure with custom k-point ticks (\g(G), X, S, Y, Z), vertical symmetry guides, and highlighted mid-gap defect state.",
+        "use_case": r"DFT electronic band structure with custom k-point ticks (\g(G), X, S, Y, Z), vertical symmetry guides, and highlighted mid-gap defect state.",
     },
     "tpl_dft_pdos_vertical": {
         "name": "Vertical PDOS (Coupled Right Panel for Band+PDOS)",
