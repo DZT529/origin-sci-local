@@ -403,12 +403,12 @@ def test_repo_zero_bom_zero_hardcoded_user_and_progressive_disclosure():
 def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_path: Path):
     import style_advisor
 
-    # 1. Software & version self-consistency (v1.4.1 across pyproject, local_guard, themes, scenario_rules)
+    # 1. Software & version self-consistency (v1.4.2 across pyproject, local_guard, themes, scenario_rules)
     pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.4.1"' in pyproject_txt
-    assert local_guard.SKILL_VERSION == "1.4.1"
+    assert 'version = "1.4.2"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.4.2"
     hc = local_guard.health_check()
-    assert hc["version"] == "1.4.1" and hc["upstream_pipeline_ok"] is True
+    assert hc["version"] == "1.4.2" and hc["upstream_pipeline_ok"] is True
 
     # 2. All 10 themes & 3 newly absorbed grand editorial themes route and pass WCAG contrast screening
     themes = chart_templates.load_themes()
@@ -576,3 +576,64 @@ def test_v141_template_element_matching_tick_bitmask_and_lifecycle():
     dl, dt, dr_x, db = detected
     assert abs(dl - 80) <= 2 and abs(dt - 30) <= 2 and abs(dr_x - 450) <= 2 and abs(db - 300) <= 2
 
+
+def test_v142_real_data_typography_grouped_bar_subdecade_log_and_neb_headroom(tmp_path: Path):
+    import opju_polish
+    import sci_typography
+
+    # 1. Unicode sub/superscripts (r₁, Å², cm⁻³) convert to Origin rich-text to prevent Arial tofu boxes
+    assert sci_typography.format_origin_richtext("Hessian residual r₁ (eV/Å²)") == r"Hessian residual r\-(1) (eV/Å\+(2))"
+    assert sci_typography.format_origin_richtext(r"\b(Residual r₁)") == r"\b(Residual r\-(1))"
+
+    # 2. _sanitize_series_name strips trailing unit parens but keeps non-unit qualifiers & replaces '_'
+    assert chart_templates._sanitize_series_name("D4 MAE (meV)") == "D4 MAE"
+    assert chart_templates._sanitize_series_name("0Vo (Bulk)") == "0Vo Bulk"
+    assert chart_templates._sanitize_series_name("ev_02 (O79)") == "ev-02 O79"
+
+    # 3. tpl_grouped_bar routes multi-metric categorical CSV to bar_grouped_gradient with show_legend=True
+    csv_bar = tmp_path / "d4.csv"
+    csv_bar.write_text("Model,D4 MAE (meV),D4 P90 (meV)\nS3,111.18,166.89\nS4,49.52,74.80\n", encoding="utf-8")
+    cfg_bar = chart_templates.build_template_config("tpl_grouped_bar", target="journal", data_path=csv_bar)
+    assert cfg_bar["show_legend"] is True
+    ly_bar = cfg_bar["panels"][0]["layers"][0]
+    assert ly_bar["mark"] == "bar_grouped_gradient"
+    assert [s["name"] for s in ly_bar["series"]] == ["D4 MAE", "D4 P90"]
+    assert ly_bar["categories"] == ["S3", "S4"]
+
+    # 4. tpl_mlip_learning_curve keeps sub-decade X (ratio 4.0 < 8.0) linear while log10 Y (>= 8.0)
+    csv_lc = tmp_path / "lc.csv"
+    csv_lc.write_text("delta (Å),ev_02 (O79)\n0.006,0.00382\n0.012,0.01365\n0.024,0.04727\n", encoding="utf-8")
+    cfg_lc = chart_templates.build_template_config("tpl_mlip_learning_curve", target="journal", data_path=csv_lc)
+    assert cfg_lc["panels"][0]["x_axis"].get("scale") != "log10"
+    assert cfg_lc["panels"][0]["y1_axis"].get("scale") == "log10"
+
+    # 5. tpl_neb_barrier gives DFT Ref semantic charcoal styling & >=38% headroom for central peak
+    csv_neb = tmp_path / "neb.csv"
+    csv_neb.write_text(
+        "Reaction coordinate,ML Fixed-EP,DFT Ref [DEV]\n"
+        "0.0,0.0,0.0\n0.17,0.31,\n0.33,0.95,\n0.5,1.34,1.85\n0.67,0.91,\n0.83,0.35,\n1.0,0.30,0.26\n",
+        encoding="utf-8",
+    )
+    cfg_neb = chart_templates.build_template_config("tpl_neb_barrier", target="journal", data_path=csv_neb)
+    s_dft = cfg_neb["panels"][0]["layers"][0]["series"][1]
+    assert s_dft["color"] == "#1A1A1A" and s_dft["marker_style"] == "diamond_solid" and s_dft["line_style"] == "none"
+    assert cfg_neb["panels"][0]["y1_axis"]["limits"][1] >= 2.50
+
+    # 6. Sub-decade log-axis guard in opju_polish._apply_panel_major_steps
+    class _MockAppLog:
+        def __init__(self, vals):
+            self._vals = vals
+        def LT_evaluate(self, expr):
+            return self._vals.get(expr, 1.0)
+
+    class _MockLayerLog:
+        def __init__(self):
+            self.cmds = []
+        def lt_exec(self, cmd):
+            self.cmds.append(cmd)
+
+    m_app = _MockAppLog({"layer.x.type": 2, "layer.x.from": 0.0045, "layer.x.to": 0.032, "layer.y.type": 2, "layer.y.from": 0.001, "layer.y.to": 0.1})
+    m_gl = _MockLayerLog()
+    assert opju_polish._apply_panel_major_steps(m_app, m_gl, {}, is_dual_overlay=False) is True
+    assert any("layer.x.inc = 1; layer.x.minorTicks = 0;" in c for c in m_gl.cmds)
+    assert not any("layer.y.inc = 1;" in c for c in m_gl.cmds)

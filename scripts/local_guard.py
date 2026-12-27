@@ -27,7 +27,7 @@ RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
 LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
 SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
-SKILL_VERSION = "1.4.1"
+SKILL_VERSION = "1.4.2"
 SHARED_STATE_DIR = Path(os.path.expanduser("~")) / ".origin_sci_local"
 SHARED_YIELD_FILE = SHARED_STATE_DIR / "com.yield"
 

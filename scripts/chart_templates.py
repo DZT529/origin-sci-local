@@ -308,9 +308,22 @@ def resolve_palette(palette_name: Optional[str]) -> Tuple[str, List[str]]:
     return fallback_key, [str(c) for c in pals[fallback_key].get("colors", DEFAULT_PALETTE_COLORS)]
 
 
+_UNIT_PAREN_RE = re.compile(
+    r"\s*\((?:eV|meV|eV/Å|meV/Å|eV/A|meV/A|eV/Å²|eV/A\^2|eV/atom|meV/atom|Å|A|nm|μm|um|cm|mm|K|°C|s|ms|ns|ps|fs|%|a\.u\.|norm\.|arb\.|cm\^?-?\d*(?:/s)?|V|mV|A|mA|μA|uA|GPa|MPa)\)\s*$",
+    re.I,
+)
+
+
 def _sanitize_series_name(name: str) -> str:
-    # Origin LabTalk Col("...") breaks when series names contain parentheses or slashes
-    s = re.sub(r"\([^)]*\)", "", str(name)).replace("/", " ")
+    """Sanitize series names for Origin Col('...') while preserving non-unit qualifiers (e.g. '0Vo (Bulk)' -> '0Vo Bulk')."""
+    raw = str(name or "").strip()
+    # Strip trailing physical unit parentheses like '(meV)', '(eV/Å)', '(K)'
+    s = _UNIT_PAREN_RE.sub("", raw)
+    # Keep non-unit parenthetical qualifiers like '(Bulk)' or '(O79)' without parentheses so Col('...') never breaks
+    s = re.sub(r"\(([^)]+)\)", r" \1 ", s)
+    s = s.replace("/", " ")
+    # Avoid accidental Origin subscript rendering on identifier underscores like 'ev_02' -> 'ev-02'
+    s = re.sub(r"(?<=[A-Za-z0-9])_(?=[A-Za-z0-9])", "-", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s or "Series"
 
@@ -443,14 +456,34 @@ def _apply_real_data(
         cats: List[str] = []
         pal_off = 1 if (len(pal) > 1 and str(pal[0]).lower() in ("#1a1a1a", "#111111", "#000000", "#222222")) else 0
         if x_is_categorical:
-            for ri, r in enumerate(rows):
-                if x_idx >= len(r) or not str(r[x_idx]).strip():
-                    continue
-                vals = [v for ci in y_indices if ci < len(r) and (v := _to_float(r[ci])) is not None]
-                if vals:
-                    cname = format_unicode_label(_sanitize_series_name(str(r[x_idx])))
-                    cats.append(cname)
-                    series_list.append({"name": cname, "y": vals, "color": pal[(ri + pal_off) % len(pal)]})
+            is_replicate_cols = len(y_indices) >= 3 and all(
+                re.match(r"^(?:rep|r|trial|run|sample)[-_ ]?\d+$", headers[ci].strip(), re.I)
+                for ci in y_indices
+            )
+            if len(y_indices) >= 2 and not is_replicate_cols:
+                # Multi-metric grouped bar chart: each numeric Y column is a grouped bar series across X categories
+                valid_rows = [r for r in rows if x_idx < len(r) and str(r[x_idx]).strip()]
+                cats = [format_unicode_label(_sanitize_series_name(str(r[x_idx]))) for r in valid_rows]
+                for si, ci in enumerate(y_indices):
+                    vals = [(_to_float(r[ci]) if ci < len(r) else None) for r in valid_rows]
+                    clean_vals = [v if v is not None else 0.0 for v in vals]
+                    if any(v is not None for v in vals):
+                        sname = format_unicode_label(_sanitize_series_name(headers[ci]))
+                        series_list.append({"name": sname, "y": clean_vals, "color": pal[(si + pal_off) % len(pal)]})
+                panel["layers"][0]["mark"] = "bar_grouped_gradient"
+                cfg["show_legend"] = True
+                _, yu0 = _split_label_unit(headers[y_indices[0]])
+                if yu0:
+                    panel["y1_axis"]["unit"] = yu0.replace("meV/A", "meV/Å").replace("eV/A", "eV/Å")
+            else:
+                for ri, r in enumerate(rows):
+                    if x_idx >= len(r) or not str(r[x_idx]).strip():
+                        continue
+                    vals = [v for ci in y_indices if ci < len(r) and (v := _to_float(r[ci])) is not None]
+                    if vals:
+                        cname = format_unicode_label(_sanitize_series_name(str(r[x_idx])))
+                        cats.append(cname)
+                        series_list.append({"name": cname, "y": vals, "color": pal[(ri + pal_off) % len(pal)]})
             if x_lbl:
                 panel["x_axis"]["label"] = x_lbl
             if len(y_indices) == 1:
@@ -613,12 +646,27 @@ def _apply_real_data(
                 ev = (_to_float(r[ei]) if (ei is not None and ei < len(r)) else None)
                 xs.append(xv); ys.append(yv); es.append(ev if ev is not None else round(abs(yv) * 0.08, 4))
             if xs:
-                series_list.append({"name": _sanitize_series_name(headers[ci]), "x": xs, "y": ys, "y_err": es, "color": pal[si % len(pal)]})
+                s_entry: Dict[str, Any] = {
+                    "name": _sanitize_series_name(headers[ci]),
+                    "x": xs,
+                    "y": ys,
+                    "y_err": es,
+                    "color": pal[si % len(pal)],
+                }
+                if len(y_indices) >= 3:
+                    s_entry["marker_style"] = markers[si % len(markers)]
+                    s_entry["line_style"] = "solid"
+                else:
+                    s_entry["y_low"] = [round(yv - ev, 5) for yv, ev in zip(ys, es)]
+                    s_entry["y_high"] = [round(yv + ev, 5) for yv, ev in zip(ys, es)]
+                series_list.append(s_entry)
         if series_list:
             y_lbl, y_unit = _split_label_unit(headers[y_indices[0]])
             if y_lbl:
                 lbl_with_sd = y_lbl if "±" in y_lbl or "sd" in y_lbl.lower() else f"{y_lbl} (mean ± SD)"
                 panel["y1_axis"] = {"label": lbl_with_sd, "unit": y_unit}
+            if len(series_list) >= 3:
+                panel["layers"][0]["mark"] = "line_scatter"
             panel["layers"][0]["series"] = series_list
         return cfg
 
@@ -675,6 +723,11 @@ def _apply_real_data(
             }
             if template_name in ("tpl_neb_barrier", "tpl_dft_dos", "tpl_dft_defect_formation", "tpl_mlip_learning_curve", "tpl_mlip_error_cdf", "tpl_md_rdf"):
                 entry["line_style"] = lines[si % len(lines)]
+            if template_name == "tpl_neb_barrier" and re.search(r"\b(dft|ref|truth|bench)\b", sname, re.I):
+                # Semantic DFT/Reference anchor in NEB profiles: charcoal ink + distinct open-circle or diamond marker
+                entry["color"] = "#1A1A1A"
+                entry["marker_style"] = "diamond_solid" if len(xs) <= 4 else "circle_open"
+                entry["line_style"] = "none" if (len(xs) <= 4 and len(rows) >= 5) else "dash"
             if template_name == "tpl_parity_scatter":
                 m = _compute_parity_metrics(xs, ys)
                 if m:
@@ -695,12 +748,12 @@ def _apply_real_data(
             eff_y_lbl = y_lbl if len(y_indices) == 1 else default_multi_ylabel.get(template_name, panel.get("y1_axis", {}).get("label") or y_lbl)
             panel["y1_axis"] = {"label": eff_y_lbl or y_lbl, "unit": y_unit}
             if template_name == "tpl_mlip_learning_curve":
-                if all_x and min(all_x) > 0 and (max(all_x) / min(all_x)) >= 3.0:
+                if all_x and min(all_x) > 0 and (max(all_x) / min(all_x)) >= 8.0:
                     panel["x_axis"]["scale"] = "log10"
                     panel["x_axis"]["limits"] = [round(min(all_x) * 0.75, 4), round(max(all_x) * 1.25, 4)]
                 else:
                     panel["x_axis"].pop("scale", None)
-                if all_y and min(all_y) > 0 and (max(all_y) / min(all_y)) >= 3.0:
+                if all_y and min(all_y) > 0 and (max(all_y) / min(all_y)) >= 8.0:
                     panel["y1_axis"]["scale"] = "log10"
                 else:
                     panel["y1_axis"].pop("scale", None)
@@ -769,7 +822,14 @@ def _apply_real_data(
                         elif cur_leg == "interior_upper_left" and (l_peak - r_peak) > 0.16 * y_span:
                             panel["legend_style"] = "interior_upper_right"
                 has_upper_leg = bool(cfg.get("show_legend", True)) and ("upper" in str(panel.get("legend_style") or "") or "top" in str(panel.get("legend_style") or ""))
-                top_pad = 0.26 if has_upper_leg else 0.15
+                is_central_peak = False
+                if all_x and max(all_x) > min(all_x):
+                    x_lo_a, x_hi_a = min(all_x), max(all_x)
+                    peak_xs = [xv for s_it in series_list for xv, yv in zip(s_it.get("x") or [], s_it.get("y") or []) if yv >= (y_hi - 0.05 * y_span)]
+                    if peak_xs:
+                        pk_norm = (sum(peak_xs) / len(peak_xs) - x_lo_a) / (x_hi_a - x_lo_a)
+                        is_central_peak = 0.25 <= pk_norm <= 0.75
+                top_pad = 0.56 if (has_upper_leg and is_central_peak) else (0.26 if has_upper_leg else 0.15)
                 bot_lim = 0.0 if (y_lo == 0.0 and template_name not in ("tpl_neb_barrier", "tpl_dft_defect_formation")) else round(y_lo - 0.07 * y_span, 4)
                 panel["y1_axis"]["limits"] = [bot_lim, round(y_hi + top_pad * y_span, 4)]
     return cfg

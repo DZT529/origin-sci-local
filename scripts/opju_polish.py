@@ -310,6 +310,25 @@ def _apply_panel_major_steps(app: Any, gl: Any, p_cfg: Dict[str, Any], *, is_dua
                 applied = True
         except Exception:
             pass
+    # Sub-decade log-axis tick safeguard: prevent Origin from spawning 15+ colliding sub-decade tick labels
+    for ax_tok, ax_is_overlay in (("x", False), ("y", False), ("y2", True)):
+        if ax_is_overlay and not is_dual_overlay:
+            continue
+        if (not ax_is_overlay) and is_dual_overlay:
+            continue
+        try:
+            ax_type = int(round(float(app.LT_evaluate(f"layer.{ax_tok}.type") or 1.0)))
+            if ax_type == 2:
+                af = float(app.LT_evaluate(f"layer.{ax_tok}.from"))
+                at = float(app.LT_evaluate(f"layer.{ax_tok}.to"))
+                lo_a, hi_a = min(af, at), max(af, at)
+                if math.isfinite(lo_a) and math.isfinite(hi_a) and lo_a > 0.0 and hi_a > lo_a:
+                    decades = math.log10(hi_a / lo_a)
+                    if decades < 1.35:
+                        gl.lt_exec(f"layer.{ax_tok}.inc = 1; layer.{ax_tok}.minorTicks = 0;")
+                        applied = True
+        except Exception:
+            pass
     return applied
 
 
@@ -1483,15 +1502,15 @@ def polish_live_project(
                                     legend_polished = True
                                 if li == 0 and (not is_multi_panel) and len(gp) in (1, 2):
                                     if cfg_y_rich:
-                                        yr_esc = cfg_y_rich.replace('"', "'")
+                                        yr_esc = format_origin_richtext(cfg_y_rich).replace('"', "'")
                                         gl.lt_exec(f'if (exist(yl, 16)) {{ yl.text$ = "{yr_esc}"; }};')
                                         legend_polished = True
                                     elif full_y_title and ("_" not in full_y_title) and ("^" not in full_y_title):
-                                        yt_esc = full_y_title.replace('"', "'")
+                                        yt_esc = format_origin_richtext(full_y_title).replace('"', "'")
                                         gl.lt_exec(f'if (exist(yl, 16)) {{ yl.text$ = "{yt_esc}"; }};')
                                         legend_polished = True
                                     if cfg_x_rich:
-                                        xr_esc = cfg_x_rich.replace('"', "'")
+                                        xr_esc = format_origin_richtext(cfg_x_rich).replace('"', "'")
                                         gl.lt_exec(f'if (exist(xb, 16)) {{ xb.text$ = "{xr_esc}"; }};')
                                         legend_polished = True
                                 # Apply native Origin \b(...) bold markup to xb/yl/yr on all non-serif themes (and Legend in PPT/bold mode)
@@ -1501,10 +1520,14 @@ def polish_live_project(
                                         ax_objs = ("yr",) if (is_dual_y_graph and li == 1) else ("xb", "yl")
                                         for obj_nm in ax_objs:
                                             cur_t = str(op.get_lt_str(f"{obj_nm}.text$") or "").strip()
-                                            if cur_t and not cur_t.startswith("\\b("):
-                                                esc_t = cur_t.replace('"', "'")
-                                                gl.lt_exec(f'if (exist({obj_nm}, 16)) {{ {obj_nm}.text$ = "\\b({esc_t})"; }};')
-                                                legend_polished = True
+                                            if cur_t:
+                                                rt_t = format_origin_richtext(cur_t)
+                                                esc_t = rt_t.replace('"', "'")
+                                                if not esc_t.startswith("\\b("):
+                                                    esc_t = f"\\b({esc_t})"
+                                                if esc_t != cur_t:
+                                                    gl.lt_exec(f'if (exist({obj_nm}, 16)) {{ {obj_nm}.text$ = "{esc_t}"; }};')
+                                                    legend_polished = True
                                         cur_leg = str(op.get_lt_str("Legend.text$") or "")
                                         want_bold_leg = is_ppt_page or (meta.get("cfg_font_weight") == "bold" and arch not in _open_l_archs and arch != "science_crisp_box")
                                         if cur_leg and want_bold_leg:

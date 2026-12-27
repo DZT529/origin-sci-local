@@ -82,16 +82,42 @@ _UNICODE_RULES: Tuple[Tuple[str, str], ...] = (
 )
 
 
+_UNICODE_SUB_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₕₖₗₘₙₚₛₜ", "0123456789+-=()aeoxhklmnpst")
+_UNICODE_SUP_MAP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ", "0123456789+-=()ni")
+_UNICODE_SUB_RE = re.compile(r"[₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₕₖₗₘₙₚₛₜ]+")
+_UNICODE_SUP_RE = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ]+")
+
+
+def _convert_unicode_scripts_to_origin(text: str) -> str:
+    """Convert Unicode sub/superscript runs (e.g. r₁, Å², cm⁻³) to native Origin \\-(...) / \\+(...).
+
+    Windows Arial lacks several Unicode subscript glyphs (like '₁' U+2081), causing missing-glyph
+    tofu boxes '□' in exported PDF/PNG unless converted to Origin native rich-text escapes.
+    """
+    if not text:
+        return text
+    s = _UNICODE_SUB_RE.sub(lambda m: f"\\-({m.group(0).translate(_UNICODE_SUB_MAP)})", text)
+    s = _UNICODE_SUP_RE.sub(lambda m: f"\\+({m.group(0).translate(_UNICODE_SUP_MAP)})", s)
+    return s
+
+
 def format_origin_richtext(text: str) -> str:
-    """Convert common physics/materials ASCII shorthand into OriginPro rich text."""
+    """Convert physics/materials ASCII shorthand and Unicode sub/superscripts into OriginPro rich text."""
     s = str(text or "")
     if not s:
         return s
-    if any(tok in s for tok in (r"\-(", r"\+(", r"\i(", r"\b(", r"\g(")):
+    has_origin_rt = any(tok in s for tok in (r"\-(", r"\+(", r"\i(", r"\b(", r"\g("))
+    # Always convert Unicode sub/superscript glyphs (e.g. r₁ -> r\-(1), Å² -> Å\+(2)) to avoid Arial tofu boxes
+    s = _convert_unicode_scripts_to_origin(s)
+    if has_origin_rt:
         return s
     s = s.replace("+-", "±").replace("+/-", "±").replace("->", "→")
     for pat, repl in _RICHTEXT_RULES:
         s = re.sub(pat, lambda _, r=repl: r, s)
+    # Convert generic ASCII letter_digit shorthand (e.g. r_1 -> r\-(1)) when not already formatted
+    if not any(tok in s for tok in (r"\-(", r"\+(")):
+        s = re.sub(r"(?<![A-Za-z0-9\\])([A-Za-z])_([0-9]+)\b", r"\1\-(\2)", s)
+    s = _convert_unicode_scripts_to_origin(s)
     return s
 
 

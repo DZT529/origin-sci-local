@@ -1,6 +1,6 @@
 [project]
 name = "origin-sci-local"
-version = "1.4.1"
+version = "1.4.2"
 description = "Decoupled local OriginPro scientific plotting skill with 10 publication themes, smart layout visual QA, and 5-layer COM anti-hang guard"
 requires-python = ">=3.10"
 
