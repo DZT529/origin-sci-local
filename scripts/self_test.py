@@ -28,6 +28,7 @@ sys.path.insert(0, str(POST_DIR))
 import chart_templates  # noqa: E402
 import data_adapter  # noqa: E402
 import local_guard  # noqa: E402
+import physics_intent  # noqa: E402
 import style_advisor  # noqa: E402
 
 
@@ -113,6 +114,19 @@ def run_quick_checks() -> dict:
         m = data_adapter.compute_error_metrics([1.0, 2.0, 3.0], [1.1, 1.9, 3.0])
         assert m["n"] == 3.0 and m["mae"] > 0
         report["checks"]["data_adapter"] = {"ok": True, "formats_verified": ["csv_dirty", "vasp_neb", "lammps_log"]}
+
+        # 4b. Physics-intent & column-role engine quick check (v1.7.0)
+        pi_def = physics_intent.analyze_physics_intent(
+            ["E_F - E_VBM (eV)", "Envelope", "Vo2+", "Vo+"],
+            rows=[[0.0, -1.2, -1.2, 2.15], [3.35, 5.5, 5.5, 5.5], [5.6, 6.1, 10.0, 7.75]],
+        )
+        assert pi_def["scene_id"] == "dft_defect_formation"
+        assert any(c["role"] == "primary_hero" and c["column"] == "Envelope" for c in pi_def["column_roles"])
+        report["checks"]["physics_intent"] = {
+            "ok": True,
+            "scenes_loaded": len(physics_intent.load_physics_scenes()),
+            "sample_scene": pi_def["scene_id"],
+        }
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 

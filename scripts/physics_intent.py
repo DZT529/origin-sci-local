@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""Physics-intent & column-role inference engine for origin-sci-local (v1.7.0).
+
+Pure Python stdlib (uses sibling data_adapter.py when given a file path):
+1. Jointly analyzes table headers, numeric distribution fingerprints (range, sign,
+   dynamic range max/min, monotonicity, paired y=x residual, piecewise kinks),
+   and optional natural-language intent hints.
+2. Classifies into 8 core physical scenes (+ general_scientific fallback):
+   - band_pdos
+   - dft_defect_formation
+   - phonon_dispersion_phdos
+   - mlip_parity
+   - neb_pathway
+   - arrhenius_transport
+   - device_iv_transfer
+   - md_rdf
+3. Assigns every column an explicit semantic role (inspired by EditaPlot):
+   x_domain | truth_anchor | primary_hero | baseline_peer | uncertainty_or_fit | reference_or_dropped
+4. Emits a structured 4-line Physical Intent Brief, recommended template/theme/layout,
+   axis/range suggestions, and anti-mechanical plotting warnings.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+LOCAL_ROOT = Path(__file__).resolve().parent.parent
+SCENES_PATH = LOCAL_ROOT / "styles" / "physics_scenes.json"
+
+_REF_COL_RE = re.compile(
+    r"^(?:vbm\s*0?|ef\s*0?|e_?f|fermi|zero(?:_line)?|baseline|ref_?line|y\s*=\s*x|ideal\s*y\s*=\s*x|diagonal|identity|p90(?:_?ref)?|g\s*=\s*1|kguide\d*)$",
+    re.IGNORECASE,
+)
+_DROP_AUX_COL_RE = re.compile(
+    r"^(?:id|idx|index|frame|image_?idx|config_?id|weight|sample_?weight|split|tag|note|comment)$",
+    re.IGNORECASE,
+)
+_TRUTH_COL_RE = re.compile(
+    r"\b(?:dft|aimd|exp|experiment|experimental|truth|ground_?truth|reference|hse06|pbe|ccsd|qmc)\b",
+    re.IGNORECASE,
+)
+_UNC_FIT_COL_RE = re.compile(
+    r"(?:(?:^|[_\s\-])(?:std|sd|err|error|sigma|ci|ci95|sem|upper|lower|lo|hi|fit|fitted|arrhenius|pchip|spline|smooth|resid|residual)(?:$|[_\s\-]))",
+    re.IGNORECASE,
+)
+_HERO_COL_RE = re.compile(
+    r"\b(?:our|ours|proposed|hero|envelope|hull|convex_?hull|defect|v_?o|vo|hf[\s_-]*5d|dpa[\s_-]*3|les|soft_?mode)\b",
+    re.IGNORECASE,
+)
+
+
+def load_physics_scenes() -> Dict[str, Any]:
+    with SCENES_PATH.open("r", encoding="utf-8-sig") as fh:
+        return json.load(fh).get("scenes") or {}
+
+
+def _to_float(val: Any) -> Optional[float]:
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        fv = float(val)
+        return fv if math.isfinite(fv) else None
+    s = str(val).strip()
+    if not s or s.lower() in {"nan", "+nan", "-nan", "inf", "+inf", "-inf", "none", "null", "na", "n/a", "--"}:
+        return None
+    try:
+        fv = float(s)
+        return fv if math.isfinite(fv) else None
+    except ValueError:
+        return None
+
+
+def _extract_unit(header: str) -> str:
+    m = re.search(r"\(([^()]{1,24})\)", header or "")
+    return m.group(1).strip() if m else ""
+
+
+def _column_numeric_stats(values: Sequence[Any]) -> Dict[str, Any]:
+    nums = [v for v in (_to_float(x) for x in values) if v is not None]
+    if not nums:
+        return {"numeric_count": 0, "is_numeric": False}
+    vmin = min(nums)
+    vmax = max(nums)
+    pos = [v for v in nums if v > 0.0]
+    neg = [v for v in nums if v < 0.0]
+    pos_min = min(pos) if pos else None
+    dyn_ratio = (vmax / pos_min) if (pos_min is not None and pos_min > 0.0 and vmax > 0.0) else None
+    is_mono_inc = len(nums) >= 2 and all(nums[i + 1] >= nums[i] - 1e-12 for i in range(len(nums) - 1))
+    is_mono_dec = len(nums) >= 2 and all(nums[i + 1] <= nums[i] + 1e-12 for i in range(len(nums) - 1))
+    return {
+        "numeric_count": len(nums),
+        "is_numeric": True,
+        "min": round(vmin, 6),
+        "max": round(vmax, 6),
+        "has_negative": len(neg) > 0,
+        "min_negative": round(min(neg), 6) if neg else None,
+        "positive_min": pos_min,
+        "dynamic_range_ratio": dyn_ratio,
+        "monotonic": "increasing" if is_mono_inc else ("decreasing" if is_mono_dec else "non_monotonic"),
+    }
+
+
+def _paired_identity_metrics(xs: Sequence[float], ys: Sequence[float]) -> Optional[Dict[str, float]]:
+    n = min(len(xs), len(ys))
+    if n < 3:
+        return None
+    x_s = list(xs[:n])
+    y_s = list(ys[:n])
+    mean_x = sum(x_s) / n
+    ss_tot = sum((a - mean_x) ** 2 for a in x_s)
+    if ss_tot <= 1e-18:
+        return None
+    ss_res = sum((b - a) ** 2 for a, b in zip(x_s, y_s))
+    r2_id = 1.0 - ss_res / ss_tot
+    span_x = max(x_s) - min(x_s)
+    span_y = max(y_s) - min(y_s)
+    mae = sum(abs(b - a) for a, b in zip(x_s, y_s)) / n
+    rmse = math.sqrt(ss_res / n)
+    return {
+        "r2_identity": round(r2_id, 4),
+        "span_ratio": round(span_y / max(span_x, 1e-12), 4),
+        "mae": round(mae, 6),
+        "rmse": round(rmse, 6),
+    }
+
+
+def _count_piecewise_lower_hull_kinks(xs: Sequence[float], ys_list: List[Sequence[float]]) -> int:
+    """Count charge-state winner switches along the lower envelope of multiple series."""
+    if len(xs) < 3 or len(ys_list) < 2:
+        return 0
+    winners: List[int] = []
+    for i in range(len(xs)):
+        vals = [(ys[i], idx) for idx, ys in enumerate(ys_list) if i < len(ys)]
+        if vals:
+            winners.append(min(vals, key=lambda t: t[0])[1])
+    kinks = 0
+    for i in range(1, len(winners)):
+        if winners[i] != winners[i - 1]:
+            kinks += 1
+    return kinks
+
+
+def _score_scenes(
+    headers: List[str],
+    col_stats: List[Dict[str, Any]],
+    col_nums: List[List[float]],
+    intent_hint: str,
+    format_detected: str,
+) -> Tuple[str, float, List[str], Dict[str, Any]]:
+    h_low = [h.strip().lower() for h in headers]
+    h_join = " | ".join(h_low)
+    hint_low = (intent_hint or "").strip().lower()
+    combined = f"{h_join} || {hint_low}"
+
+    scores: Dict[str, float] = {
+        "band_pdos": 0.0,
+        "dft_defect_formation": 0.0,
+        "phonon_dispersion_phdos": 0.0,
+        "mlip_parity": 0.0,
+        "neb_pathway": 0.0,
+        "arrhenius_transport": 0.0,
+        "device_iv_transfer": 0.0,
+        "md_rdf": 0.0,
+    }
+    reasons: Dict[str, List[str]] = {k: [] for k in scores}
+    extra: Dict[str, Any] = {}
+
+    x_hdr = h_low[0] if h_low else ""
+    y_hdrs = h_low[1:] if len(h_low) > 1 else []
+    x_st = col_stats[0] if col_stats else {}
+
+    # 1. Phonon dispersion + PhDOS
+    if any(tok in combined for tok in ("phonon", "phdos", "声子", "虚频", "软模", "thz", "cm^-1", "cm-1")):
+        scores["phonon_dispersion_phdos"] += 4.5
+        reasons["phonon_dispersion_phdos"].append("Header/intent matches phonon frequency or PhDOS keywords.")
+    if any(tok in combined for tok in ("thz", "cm^-1", "cm-1")) and any(st.get("has_negative") for st in col_stats[1:]):
+        scores["phonon_dispersion_phdos"] += 2.5
+        reasons["phonon_dispersion_phdos"].append("Detected negative frequency values (imaginary/soft modes).")
+
+    # 2. Electronic Band + PDOS
+    if any(tok in combined for tok in ("pdos", "tdos", "dos", "band_structure", "band structure", "k-path", "k_path", "kpath", "能带", "态密度", "o 2p", "hf 5d")):
+        scores["band_pdos"] += 4.0
+        reasons["band_pdos"].append("Header/intent matches electronic band / DOS / orbital PDOS.")
+    if any(tok in x_hdr for tok in ("k_path", "k-path", "kpath", "k_dist", "e - e_vbm", "e-e_vbm", "e_f", "dos")):
+        if any(tok in combined for tok in ("dos", "pdos", "band", "vbm", "2p", "5d", "3d", "能带", "态密度")):
+            scores["band_pdos"] += 2.5
+            reasons["band_pdos"].append(f"Primary axis '{headers[0]}' matches electronic structure coordinate.")
+    if scores["phonon_dispersion_phdos"] >= 4.5:
+        scores["band_pdos"] -= 2.0  # Phonon takes precedence over electronic band when THz/phonon is explicit
+
+    # 3. Charged defect formation energy E_f(q, E_F)
+    if any(tok in combined for tok in ("formation energy", "defect formation", "e_f(", "ef(q", "形成能", "电荷态", "转变能级", "transition level", "vo2+", "vo+", "vo0", "vo²⁺", "vo⁺", "vo⁰", "q=+2", "q=+1", "q=0")):
+        scores["dft_defect_formation"] += 4.5
+        reasons["dft_defect_formation"].append("Header/intent matches charged defect formation energy E_f(q, E_F).")
+    if ("e_f" in x_hdr or "fermi" in x_hdr or "vbm" in x_hdr) and len(col_nums) >= 3:
+        kinks = _count_piecewise_lower_hull_kinks(col_nums[0], col_nums[1:])
+        if kinks >= 1:
+            scores["dft_defect_formation"] += 3.0
+            reasons["dft_defect_formation"].append(f"Detected {kinks} lower-envelope charge-state transition kink(s) along E_F.")
+            extra["defect_transition_kinks"] = kinks
+        if x_st.get("is_numeric") and -0.2 <= float(x_st.get("min", -1.0)) <= 0.2 and 0.5 <= float(x_st.get("max", 0.0)) <= 10.0:
+            extra["inferred_band_gap_ev"] = round(float(x_st["max"]), 3)
+
+    # 4. MLIP vs DFT Parity
+    if any(tok in combined for tok in ("parity", "对角", "predicted vs", "mlip vs dft", "dft vs mlip", "y=x")):
+        scores["mlip_parity"] += 4.5
+        reasons["mlip_parity"].append("Header/intent explicitly requests DFT vs MLIP parity validation.")
+    if len(col_nums) >= 2 and col_nums[0] and col_nums[1]:
+        x_has_ref = bool(_TRUTH_COL_RE.search(headers[0])) or "true" in x_hdr or "ref" in x_hdr
+        y_has_pred = any(
+            tok in yh for yh in y_hdrs for tok in ("mlip", "pred", "dpa", "mace", "nep", "chgnet", "model", "nn")
+        )
+        pm = _paired_identity_metrics(col_nums[0], col_nums[1])
+        if pm is not None:
+            extra["parity_metrics"] = pm
+        if x_has_ref and y_has_pred:
+            scores["mlip_parity"] += 4.0
+            reasons["mlip_parity"].append(f"Paired reference X ('{headers[0]}') vs predicted Y columns detected.")
+        if pm is not None and pm["r2_identity"] >= 0.85 and 0.7 <= pm["span_ratio"] <= 1.35:
+            if x_has_ref or y_has_pred or _extract_unit(headers[0]) == _extract_unit(headers[1]):
+                scores["mlip_parity"] += 2.0
+                reasons["mlip_parity"].append(f"Strong y=x identity correlation (R2_id={pm['r2_identity']}, MAE={pm['mae']}).")
+
+    # 5. NEB / Migration pathway
+    if format_detected == "vasp_neb" or any(tok in combined for tok in ("neb", "reaction coord", "reaction_coord", "migration", "barrier", "saddle", "势垒", "迁移", "过渡态", "mep")):
+        scores["neb_pathway"] += 5.0
+        reasons["neb_pathway"].append("Detected VASP NEB format or reaction-coordinate migration barrier keywords.")
+    if x_st.get("is_numeric") and -0.05 <= float(x_st.get("min", -1.0)) <= 0.05 and 0.95 <= float(x_st.get("max", 0.0)) <= 1.05:
+        if any("energy" in yh or "e (" in yh or "barrier" in yh for yh in y_hdrs):
+            scores["neb_pathway"] += 1.5
+            reasons["neb_pathway"].append("Normalized [0, 1] reaction coordinate paired with energy columns.")
+
+    # 6. Arrhenius thermal transport
+    if any(tok in combined for tok in ("arrhenius", "1000/t", "1/t", "inv_t", "diffusiv", "conductivity", "扩散", "电导", "阿伦尼乌斯", "激活能")):
+        scores["arrhenius_transport"] += 4.5
+        reasons["arrhenius_transport"].append("Header/intent matches Arrhenius 1000/T transport/diffusivity.")
+    if any(tok in x_hdr for tok in ("1000/t", "1/t", "inv_t", "k^-1", "k-1")):
+        scores["arrhenius_transport"] += 2.5
+        reasons["arrhenius_transport"].append(f"Inverse-temperature X axis ('{headers[0]}') detected.")
+    for st in col_stats[1:]:
+        dr = st.get("dynamic_range_ratio")
+        if dr is not None and dr >= 100.0 and scores["arrhenius_transport"] > 0:
+            scores["arrhenius_transport"] += 1.5
+            reasons["arrhenius_transport"].append(f"Y observable spans {dr:.1e}x dynamic range (requires log10).")
+            break
+
+    # 7. Semiconductor device I_DS-V_GS / I_DS-V_DS
+    has_gate = any(tok in x_hdr for tok in ("v_gs", "vgs", "v_g", "vg", "gate", "v_ds", "vds", "drain"))
+    has_curr = any(tok in yh for yh in y_hdrs for tok in ("i_ds", "ids", "i_d", "id (", "drain current", "current", "g_m", "gm"))
+    if any(tok in combined for tok in ("transfer", "subthreshold", "mosfet", "fet", "i_ds", "ids", "v_gs", "vgs", "转移特性", "亚阈值", "器件")):
+        scores["device_iv_transfer"] += 4.5
+        reasons["device_iv_transfer"].append("Header/intent matches semiconductor I-V transfer/output characteristics.")
+    if has_gate and has_curr:
+        scores["device_iv_transfer"] += 3.0
+        reasons["device_iv_transfer"].append("Gate/drain voltage X paired with drain-current/transconductance Y.")
+    max_curr_dr = max(
+        (float(st["dynamic_range_ratio"]) for st in col_stats[1:] if st.get("dynamic_range_ratio") is not None),
+        default=1.0,
+    )
+    if max_curr_dr >= 1e3 and scores["device_iv_transfer"] > 0:
+        scores["device_iv_transfer"] += 2.0
+        reasons["device_iv_transfer"].append(f"Current spans >=10^3 dynamic range ({max_curr_dr:.1e}x); log10 Y required for subthreshold region.")
+        extra["max_current_dynamic_range"] = max_curr_dr
+
+    # 8. MD RDF g(r)
+    has_gr_pat = bool(re.search(r"\bg(?:_[a-z0-9\-]+)?\s*\(\s*r\s*\)", combined))
+    if format_detected == "lammps_rdf" or has_gr_pat or any(tok in combined for tok in ("rdf", "g(r)", "g_1(r)", "pair correlation", "radial distribution", "径向分布")):
+        scores["md_rdf"] += 5.0
+        reasons["md_rdf"].append("Detected LAMMPS RDF format or g(r) pair-correlation keywords.")
+    if x_hdr in ("r", "r (a)", "r (å)", "r(a)", "r(å)", "distance", "pair distance") and (has_gr_pat or any("g(" in yh or "rdf" in yh for yh in y_hdrs)):
+        scores["md_rdf"] += 2.5
+        reasons["md_rdf"].append("Pair distance r paired with g(r) intensity.")
+
+    best_scene = max(scores, key=lambda k: scores[k])
+    best_score = scores[best_scene]
+    if best_score < 3.0:
+        return "general_scientific", 0.45, ["No domain-specific physical signature exceeded threshold; falling back to general_scientific."], extra
+    conf = round(min(0.99, 0.55 + 0.07 * best_score), 2)
+    return best_scene, conf, reasons[best_scene], extra
+
+
+def classify_column_roles(
+    headers: List[str],
+    col_stats: List[Dict[str, Any]],
+    scene_id: str,
+) -> List[Dict[str, Any]]:
+    """Classify each column into an explicit scientific plotting role."""
+    roles: List[Dict[str, Any]] = []
+    hero_assigned = False
+
+    for idx, hdr in enumerate(headers):
+        h_clean = hdr.strip()
+        h_low = h_clean.lower()
+        st = col_stats[idx] if idx < len(col_stats) else {"is_numeric": False}
+        unit = _extract_unit(h_clean)
+
+        if idx == 0:
+            role = "x_domain"
+            action = "Bind as primary X axis (or shared Energy Y axis for vertical PDOS)."
+        elif _REF_COL_RE.match(h_clean) or _DROP_AUX_COL_RE.match(h_clean):
+            role = "reference_or_dropped"
+            action = "Draw as dashed guide with meta.skip_legend=true, or keep out of plot."
+        elif _UNC_FIT_COL_RE.search(h_clean):
+            role = "uncertainty_or_fit"
+            action = "Bind as y_err band or smooth markerless fit line (do not mix with raw symbols)."
+        elif _TRUTH_COL_RE.search(h_clean) and scene_id not in ("band_pdos", "dft_defect_formation"):
+            role = "truth_anchor"
+            action = "Lock to pure black #000000 open-circle reference anchor."
+        elif (not hero_assigned) and (
+            _HERO_COL_RE.search(h_clean)
+            or (scene_id == "dft_defect_formation" and any(t in h_low for t in ("env", "hull", "min")))
+            or (scene_id == "mlip_parity" and idx == 1)
+        ):
+            role = "primary_hero"
+            hero_assigned = True
+            action = "Render as foreground physical hero with bold stroke / high-contrast accent color."
+        else:
+            role = "baseline_peer"
+            action = "Render as comparison peer / secondary orbital / metastable charge state."
+
+        roles.append({
+            "column": h_clean,
+            "index": idx,
+            "role": role,
+            "unit_hint": unit,
+            "plot_action": action,
+            "stats": {
+                k: st.get(k)
+                for k in ("numeric_count", "min", "max", "has_negative", "dynamic_range_ratio", "monotonic")
+                if k in st
+            },
+        })
+
+    # Promote first baseline_peer to primary_hero if no explicit hero was matched
+    if not hero_assigned:
+        for item in roles:
+            if item["role"] == "baseline_peer":
+                item["role"] = "primary_hero"
+                item["plot_action"] = "Promoted to primary foreground observable (no explicit hero column name)."
+                break
+
+    return roles
+
+
+def analyze_physics_intent(
+    source: Union[Path, str, List[str]],
+    *,
+    rows: Optional[List[List[Any]]] = None,
+    intent_hint: str = "",
+    journal: str = "nature",
+    sheet: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Infer physical scene, column semantic roles, 4-line Physical Intent Brief, and axis/range suggestions."""
+    format_detected = "in_memory"
+    source_label = "<in_memory>"
+    if isinstance(source, (Path, str)):
+        if str(LOCAL_ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
+        import data_adapter  # type: ignore
+
+        ing = data_adapter.ingest_table(Path(source), sheet=sheet)
+        headers = list(ing["headers"])
+        table_rows = list(ing["rows"])
+        format_detected = str(ing.get("format") or "csv")
+        source_label = str(ing.get("source") or source)
+    else:
+        headers = [str(h) for h in source]
+        table_rows = list(rows or [])
+
+    col_values: List[List[Any]] = [[] for _ in headers]
+    for r in table_rows:
+        for ci in range(len(headers)):
+            if ci < len(r):
+                col_values[ci].append(r[ci])
+    col_stats = [_column_numeric_stats(vals) for vals in col_values]
+    col_nums = [[v for v in (_to_float(x) for x in vals) if v is not None] for vals in col_values]
+
+    scene_id, confidence, evidence, extra = _score_scenes(
+        headers, col_stats, col_nums, intent_hint, format_detected
+    )
+    scenes = load_physics_scenes()
+    scene_spec = scenes.get(scene_id) or scenes["general_scientific"]
+    col_roles = classify_column_roles(headers, col_stats, scene_id)
+
+    hero_cols = [c["column"] for c in col_roles if c["role"] == "primary_hero"]
+    truth_cols = [c["column"] for c in col_roles if c["role"] == "truth_anchor"]
+    ref_cols = [c["column"] for c in col_roles if c["role"] == "reference_or_dropped"]
+
+    axis_suggestions: Dict[str, Any] = {}
+    anti_warnings: List[str] = list(scene_spec.get("anti_patterns") or [])
+
+    if scene_id == "dft_defect_formation":
+        eg = extra.get("inferred_band_gap_ev")
+        if eg is not None:
+            axis_suggestions["x_limits"] = [0.0, eg]
+            axis_suggestions["band_gap_ev"] = eg
+        if not any("env" in c["column"].lower() or "hull" in c["column"].lower() for c in col_roles):
+            anti_warnings.append("No explicit Envelope/Convex Hull column detected: compute thermodynamic lower envelope and demote metastable charge-state extensions to dashed lines.")
+    elif scene_id == "phonon_dispersion_phdos":
+        neg_mins = [st["min_negative"] for st in col_stats[1:] if st.get("min_negative") is not None]
+        if neg_mins:
+            lo_neg = min(neg_mins)
+            axis_suggestions["y_min_preserve_imaginary"] = round(lo_neg * 1.15 - 0.1, 2)
+            anti_warnings.append(f"Detected imaginary phonon modes down to {lo_neg:g}; keep Y axis lower limit <= {axis_suggestions['y_min_preserve_imaginary']} and highlight soft-mode region.")
+    elif scene_id == "mlip_parity":
+        all_xy = [v for nums in col_nums[:2] for v in nums]
+        if all_xy:
+            lo, hi = min(all_xy), max(all_xy)
+            pad = max(1e-6, 0.04 * (hi - lo))
+            sym = [round(lo - pad, 4), round(hi + pad, 4)]
+            axis_suggestions["symmetric_xy_limits"] = sym
+            axis_suggestions["equal_aspect_1_to_1"] = True
+        if extra.get("parity_metrics"):
+            axis_suggestions["computed_parity_metrics"] = extra["parity_metrics"]
+    elif scene_id == "arrhenius_transport":
+        axis_suggestions["y_scale"] = "log10"
+        axis_suggestions["separate_obs_and_fit"] = True
+    elif scene_id == "device_iv_transfer":
+        if extra.get("max_current_dynamic_range", 1.0) >= 1e3:
+            axis_suggestions["y1_scale"] = "log10"
+            axis_suggestions["dual_y_optional_linear"] = True
+    elif scene_id == "md_rdf" and col_nums and len(col_nums) >= 2:
+        nz = [x for x, y in zip(col_nums[0], col_nums[1]) if y > 0.02]
+        if nz and min(nz) > 0.6:
+            axis_suggestions["x_min_trim_dead_zone"] = round(max(0.0, min(nz) - 0.3), 2)
+
+    hero_desc = ", ".join(hero_cols) if hero_cols else (headers[1] if len(headers) > 1 else "主观测量")
+    if truth_cols:
+        hero_desc += f"（基准真值锚点：{', '.join(truth_cols)}）"
+    ref_desc = (
+        f"检测到辅助/参考列 {', '.join(ref_cols)}，一律设 meta.skip_legend=true 或不绘制；"
+        if ref_cols else ""
+    ) + str(scene_spec.get("ref_boundary_rule") or "")
+
+    brief = {
+        "physical_hero": f"{scene_spec.get('label_zh')} — 核心主角：{hero_desc}",
+        "domain_schema": str(scene_spec.get("domain_schema") or ""),
+        "range_focus": str(scene_spec.get("range_focus_rule") or ""),
+        "ref_boundary": ref_desc,
+    }
+    brief_lines = [
+        f"1. 物理主角（Physical Hero）：{brief['physical_hero']}",
+        f"2. 学科标准范式（Domain Schema）：{brief['domain_schema']}",
+        f"3. 量程聚焦策略（Range Focus）：{brief['range_focus']}",
+        f"4. 参考线图例边界（Ref Boundary）：{brief['ref_boundary']}",
+    ]
+
+    return {
+        "status": "ok",
+        "source": source_label,
+        "format": format_detected,
+        "journal": journal,
+        "scene_id": scene_id,
+        "scene_label_zh": scene_spec.get("label_zh"),
+        "confidence": confidence,
+        "evidence": evidence,
+        "recommended_templates": list(scene_spec.get("recommended_templates") or []),
+        "recommended_theme": scene_spec.get("recommended_theme"),
+        "recommended_layout": scene_spec.get("recommended_layout", "1x1"),
+        "guardrail_codes": list(scene_spec.get("guardrail_codes") or []),
+        "column_roles": col_roles,
+        "axis_and_range_suggestions": axis_suggestions,
+        "physical_intent_brief": brief,
+        "physical_intent_brief_lines": brief_lines,
+        "anti_mechanical_warnings": anti_warnings,
+    }
+
+
+def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(description="Infer physical plotting scene, column roles, and 4-line Physical Intent Brief.")
+    parser.add_argument("input", type=Path, help="Input scientific data file (CSV/Excel/VASP/LAMMPS)")
+    parser.add_argument("--intent", default="", help="Optional natural-language plotting intent hint")
+    parser.add_argument("--journal", default="nature", help="Target journal style hint")
+    parser.add_argument("--sheet", default=None, help="Optional Excel sheet name")
+    args = parser.parse_args()
+    try:
+        res = analyze_physics_intent(args.input, intent_hint=args.intent, journal=args.journal, sheet=args.sheet)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    except FileNotFoundError as exc:
+        print(json.dumps({"status": "error", "error_code": "DATA_FILE_NOT_FOUND", "path": str(args.input), "message": str(exc)}, ensure_ascii=False, indent=2))
+        return 10
+    except Exception as exc:
+        print(json.dumps({"status": "error", "error_code": "INTENT_ANALYSIS_FAILED", "path": str(args.input), "message": str(exc)}, ensure_ascii=False, indent=2))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

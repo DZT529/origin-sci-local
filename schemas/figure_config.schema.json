@@ -63,6 +63,11 @@
       ],
       "default": "standard"
     },
+    "band_gap_ev": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Semiconductor/insulator band gap E_g (eV) used to bound defect formation energy E_F - E_VBM in [0, E_g]."
+    },
     "color_lock": {
       "oneOf": [
         {

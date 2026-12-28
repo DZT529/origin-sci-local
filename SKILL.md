@@ -1,9 +1,9 @@
 ---
 name: origin-sci-local
-description: 本机首选 OriginPro 2025b/2026 科研绘图、顶刊多图拼版与 PowerPoint 可编辑 OLE 装配技能（v1.6.0，解耦构建于 origin-sci-pipeline v9.6 之上，新图制作优先调用本技能）。内置“主模型物理意图指挥 + 文献参考图品味提取 + 确定性物理护栏 + VLM 实跑视觉复盘”闭环、非对称共 Y 轴 Band+PDOS 联立机制、VASP/LAMMPS/脏 CSV 数据适配器、全论文跨图实体锁色、10 套顶刊出版级主题、智能空角图例避让与框内防越界门禁、原生 Origin C 高亮带/标注卡、5 层防卡死单会话 COM 队列、180/183mm 零漂移拼版大图与 16:9 可编辑 OLE PPTX。触发词：科研绘图、论文出图、Origin出图、OriginPro、.opju、Nature配色、NC/npj风格、Joule/Cell风格、论文拼图、能带图、Band+PDOS、NEB势垒图、DFT/MLIP对比图、LAMMPS/RDF/CDF/DOS绘图、图表嵌入PPT、可编辑OLE图表。
+description: 本机首选 OriginPro 2025b/2026 科研绘图、顶刊多图拼版与 PowerPoint 可编辑 OLE 装配技能（v1.7.0，解耦构建于 origin-sci-pipeline v9.6 之上，新图制作优先调用本技能）。内置物理意图与逐列语义角色识别引擎（8 大物理场景 + 6 类列角色）、9 项确定性物理护栏（能带/DOS/缺陷形成能/声子虚频/Parity 等轴/Arrhenius/器件亚阈值）、“主模型物理意图指挥 + 文献参考图品味提取 + VLM 实跑视觉复盘”闭环、非对称共 Y 轴 Band+PDOS 联立机制、VASP/LAMMPS/脏 CSV 数据适配器、全论文跨图实体锁色、10 套顶刊出版级主题、智能空角图例避让与框内防越界门禁、原生 Origin C 高亮带/标注卡、5 层防卡死单会话 COM 队列、180/183mm 零漂移拼版大图与 16:9 可编辑 OLE PPTX。触发词：科研绘图、论文出图、Origin出图、OriginPro、.opju、Nature配色、NC/npj风格、Joule/Cell风格、论文拼图、能带图、Band+PDOS、缺陷形成能、声子谱、Parity对角图、NEB势垒图、Arrhenius、器件转移特性、DFT/MLIP对比图、LAMMPS/RDF/CDF/DOS绘图、图表嵌入PPT、可编辑OLE图表。
 ---
 
-# OriginSci Local (`origin-sci-local` v1.6.0) — 物理意图驱动闭环工作流
+# OriginSci Local (`origin-sci-local` v1.7.0) — 物理意图驱动闭环工作流
 
 > **统一入口（`<LOCAL>`）**：`$local = Join-Path $env:USERPROFILE '.claude\skills\origin-sci-local\scripts\invoke_local.ps1'`，一律通过 `pwsh -NoProfile -File $local <subcommand> ...` 调用（自动绑定 `hfo2-plot` Python 环境与 UTF-8 管道，**所有子命令 `stdout` 均输出单一合法 JSON**，进度日志仅输出至 `stderr`）。
 
@@ -34,9 +34,10 @@ pwsh -NoProfile -File $local init-workspace <论文绘图目录>   # 生成 00_r
 pwsh -NoProfile -File $local doctor                          # 检查 Origin COM 绑定、桌面/后台进程及 4 端 Junction 健康
 ```
 
-### 第 2 步：数据探查与主题/模板路由
-1. **探查与清洗原始数据**（兼容 UTF-8 BOM/GB18030、`#` 注释、`NaN/inf`、VASP `neb.dat`、LAMMPS `log.lammps`/`rdf.dat`）：
+### 第 2 步：物理意图识别、数据探查与主题/模板路由
+1. **自动识别物理场景与逐列语义角色**（覆盖 8 大物理场景：`band_pdos`、`dft_defect_formation`、`phonon_dispersion_phdos`、`mlip_parity`、`neb_pathway`、`arrhenius_transport`、`device_iv_transfer`、`md_rdf`，输出 6 类列角色 `x_domain / truth_anchor / primary_hero / baseline_peer / uncertainty_or_fit / reference_or_dropped`、4 行《物理意图简报》与量程/变换建议；MCP `origin_inspect` 亦自动附带 `physics_intent_plan`）：
    ```powershell
+   pwsh -NoProfile -File $local inspect-intent .\00_raw\defect_ef.csv --intent "HSE06 oxygen vacancy formation energy" --journal nature_materials
    pwsh -NoProfile -File $local ingest-data .\00_raw\neb.dat --metrics --convert-unit eV_to_meV
    ```
 2. **选定 10 套出版级主题与 26 套 `tpl_*` 模板**（拿不准时调 `recommend-style` + `audit-palette`）：
@@ -54,7 +55,7 @@ pwsh -NoProfile -File $local init-preset tpl_dft_band --target journal --theme n
 pwsh -NoProfile -File $local validate .\01_configs\fig_band.json .\01_configs\fig_pdos.json --target journal --fix
 ```
 - **全论文跨图锁色（`--color-lock`）**：按实体名锁定 `DFT/Exp`、`DPA-3`、`MACE`、`NEP4`、`CHGNet`、`Control`，缺项不串色。
-- **确定性物理护栏（`validate --fix`）**：除大小写、字号下限、`log10` 非正值与标注格式外，自动拦截并辅助修复 4 类物理绘图缺陷：`BAND_NUMERIC_KPATH_AXIS`、`LEGEND_REFERENCE_LINE_LEAK`、`DOS_INGAP_FEATURE_SQUASHED`、`COUPLED_Y_AXIS_MISMATCH`。详见 [references/annotations_and_troubleshooting.md](references/annotations_and_troubleshooting.md)。
+- **确定性物理护栏（`validate --fix`）**：除大小写、字号下限、`log10` 非正值与标注格式外，自动拦截并辅助修复 9 类物理绘图缺陷：`BAND_NUMERIC_KPATH_AXIS`、`LEGEND_REFERENCE_LINE_LEAK`、`DOS_INGAP_FEATURE_SQUASHED`、`COUPLED_Y_AXIS_MISMATCH`、`DEFECT_EF_OUTSIDE_BANDGAP`、`PHONON_IMAGINARY_MODE_CLIPPED`、`PARITY_ASYMMETRIC_AXES`、`ARRHENIUS_LINEAR_Y_OR_ZIGZAG`、`DEVICE_SUBTHRESHOLD_SQUASHED`。详见 [references/annotations_and_troubleshooting.md](references/annotations_and_troubleshooting.md)。
 
 ### 第 4 步：防卡死出图、顶刊拼版或 PPT OLE 装配（按交付物选一）
 - **A. 单图/批量出图（支持 `--resume` 增量续跑）**：

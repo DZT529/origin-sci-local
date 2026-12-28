@@ -1345,7 +1345,7 @@ def _build_skeleton_config(
                         {
                             "mark": "line_scatter",
                             "series": [
-                                {"name": "Ideal y=x", "x": [-9.62, -8.98], "y": [-9.62, -8.98], "color": "#222222", "line_style": "dash", "line_width_pt": lw_ref, "marker_style": "none"},
+                                {"name": "Ideal y=x", "x": [-9.62, -8.98], "y": [-9.62, -8.98], "color": "#222222", "line_style": "dash", "line_width_pt": lw_ref, "marker_style": "none", "meta": {"skip_legend": True}},
                             ],
                         },
                         {
@@ -2142,7 +2142,7 @@ def _build_skeleton_config(
                         {
                             "mark": "line_scatter",
                             "series": [
-                                {"name": "y = x", "x": [0.0, 1.2], "y": [0.0, 1.2], "color": "#555555", "line_style": "dash", "line_width_pt": 1.1, "marker_style": "none"},
+                                {"name": "y = x", "x": [0.0, 1.2], "y": [0.0, 1.2], "color": "#555555", "line_style": "dash", "line_width_pt": 1.1, "marker_style": "none", "meta": {"skip_legend": True}},
                             ],
                         },
                         {
@@ -2458,6 +2458,7 @@ def _build_skeleton_config(
         return {
             "mode": "chart_grammar",
             "title": t,
+            "band_gap_ev": 5.6,
             "output_dir": out_dir,
             "style_preset": "style_arial_clean",
             "style_overrides": _refined_profile_overrides("nature_open_l", target),
@@ -2469,9 +2470,14 @@ def _build_skeleton_config(
                 {
                     "panel_id": "panel_defect_ef",
                     "title": t,
-                    "x_axis": {"label": "E_F - E_VBM", "unit": "eV", "origin_rich_label": "\\i(E)\\-(F) − \\i(E)\\-(VBM) (eV)"},
+                    "band_gap_ev": 5.6,
+                    "x_axis": {"label": "E_F - E_VBM", "unit": "eV", "limits": [0.0, 5.6], "origin_rich_label": "\\i(E)\\-(F) − \\i(E)\\-(VBM) (eV)"},
                     "y1_axis": {"label": "Formation energy E_f", "unit": "eV", "limits": [-2.0, 16.5], "origin_rich_label": "Formation energy \\i(E)\\-(f) (eV)"},
                     "legend_style": "interior_upper_left",
+                    "callouts": [
+                        {"text": "(+2/+1) = 3.35 eV", "x": 3.35, "y": 4.2, "color": "#1E293B", "box": False},
+                        {"text": "(+1/0) = 3.95 eV", "x": 4.55, "y": 6.8, "color": "#1E293B", "box": False},
+                    ],
                     "layers": [
                         {
                             "mark": "line_scatter",

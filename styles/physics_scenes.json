@@ -1,0 +1,171 @@
+{
+  "_meta": {
+    "description": "Physical scene registry for origin-sci-local v1.7.0: maps scientific observables, column semantics, and numeric fingerprints to domain-authentic templates, axis contracts, and deterministic physics guardrails.",
+    "version": "1.7.0"
+  },
+  "scenes": {
+    "band_pdos": {
+      "label_zh": "电子能带 + 投影态密度联立（Band + PDOS）",
+      "domain": "electronic_structure",
+      "recommended_templates": ["tpl_dft_band", "tpl_dft_pdos_vertical"],
+      "recommended_theme": "nature_materials_airy",
+      "recommended_layout": "band_dos",
+      "domain_schema": "Band+PDOS 非对称共 Y 轴联立（~2.3:1 宽度比）；左图绑定高对称点 k_ticks 与竖向对称虚线，右图隐藏冗余 Y 轴刻度/标题，Total DOS 浅灰半透明底填充，前景高亮关键轨道 PDOS。",
+      "range_focus_rule": "聚焦带隙与核心价/导带边（如 [-2, 6] eV），DOS 横轴按带隙缺陷峰峰值聚焦，严禁被深能带全局最大值压扁至 <15% 幅面。",
+      "ref_boundary_rule": "VBM0、EF0、E_F、Fermi、KGuide 等参考线一律设置 meta.skip_legend=true，图例仅保留 2-4 个物理轨道/总态密度项并置于空带隙区。",
+      "guardrail_codes": [
+        "BAND_NUMERIC_KPATH_AXIS",
+        "LEGEND_REFERENCE_LINE_LEAK",
+        "DOS_INGAP_FEATURE_SQUASHED",
+        "COUPLED_Y_AXIS_MISMATCH"
+      ],
+      "anti_patterns": [
+        "严禁把 k-path: G | X | S 拼在 X 标题里并保留浮点刻度",
+        "严禁左右双图保留两套重复 Energy 纵轴刻度或 Y 范围不一致"
+      ]
+    },
+    "dft_defect_formation": {
+      "label_zh": "带电缺陷形成能相图（E_f vs E_F - E_VBM）",
+      "domain": "defect_physics",
+      "recommended_templates": ["tpl_dft_defect_formation"],
+      "recommended_theme": "nature_editorial_open",
+      "recommended_layout": "1x1",
+      "domain_schema": "横轴严格锚定带隙区间 [0, E_gap]（VBM 至 CBM），热力学最低能量下凸包（Convex Hull / Envelope）用粗实线高亮，亚稳态电荷延长线用细虚线/点线退居背景，并标注电荷态转变能级拐点 ε(q1/q2)。",
+      "range_focus_rule": "X 轴锁定 [0, E_gap]，Y 轴聚焦凸包主体与转变能级附近，避免高能非物理延长线把低能主导电荷态压平。",
+      "ref_boundary_rule": "VBM/CBM 边界虚线、零形成能基准线设 meta.skip_legend=true；图例区分下凸包与各电荷态斜率。",
+      "guardrail_codes": [
+        "DEFECT_EF_OUTSIDE_BANDGAP",
+        "LEGEND_REFERENCE_LINE_LEAK"
+      ],
+      "anti_patterns": [
+        "严禁横轴超出带隙 [0, E_gap] 画出无物理意义的费米能级外推区",
+        "严禁把所有电荷态画成同等粗细实线而不突出最低能量下凸包"
+      ]
+    },
+    "phonon_dispersion_phdos": {
+      "label_zh": "声子色散谱 + 声子态密度（Phonon + PhDOS）",
+      "domain": "lattice_dynamics",
+      "recommended_templates": ["tpl_dft_band", "tpl_dft_pdos_vertical"],
+      "recommended_theme": "aps_prl_serif",
+      "recommended_layout": "band_dos",
+      "domain_schema": "复用 Band+PDOS 非对称共 Y 轴联立，纵轴为频率（THz 或 cm^-1），固定 0 频水平虚线；若存在虚频（负频软模），必须完整保留负频区并高亮动力学失稳模式。",
+      "range_focus_rule": "存在虚频（omega < -0.05）时 Y 轴下限必须留出负频呼吸空间，严禁截断至 >= 0。",
+      "ref_boundary_rule": "0 THz / 0 cm^-1 零频线与高对称竖向导引线一律设 meta.skip_legend=true。",
+      "guardrail_codes": [
+        "PHONON_IMAGINARY_MODE_CLIPPED",
+        "BAND_NUMERIC_KPATH_AXIS",
+        "LEGEND_REFERENCE_LINE_LEAK",
+        "COUPLED_Y_AXIS_MISMATCH"
+      ],
+      "anti_patterns": [
+        "严禁将含虚频的声子谱 Y 轴下限截断到 0 导致铁电软模/失稳特征消失",
+        "严禁声子谱与 PhDOS 纵轴频率刻度不一致"
+      ]
+    },
+    "mlip_parity": {
+      "label_zh": "MLIP vs DFT 对角精度校验（Parity Plot）",
+      "domain": "mlip_benchmark",
+      "recommended_templates": ["tpl_parity_scatter"],
+      "recommended_theme": "dft_mlip_nature",
+      "recommended_layout": "1x1",
+      "domain_schema": "1:1 等比例正方形坐标框架（X/Y limits 与 major_step 严格对称），灰色虚线 y=x 对角基准不进图例，左上角或右下角空区标注实测 MAE / RMSE / P90；含高能过渡态或缺陷子集时分层着色置顶。",
+      "range_focus_rule": "X 与 Y1 必须共享同一 [min, max] 边界与步长，防止对角线偏离 45° 造成视觉误判。",
+      "ref_boundary_rule": "Ideal y=x / diagonal 基准线设 meta.skip_legend=true。",
+      "guardrail_codes": [
+        "PARITY_ASYMMETRIC_AXES",
+        "LEGEND_REFERENCE_LINE_LEAK"
+      ],
+      "anti_patterns": [
+        "严禁 X/Y 轴范围或主刻度步长不一致导致 y=x 不呈 45°",
+        "严禁让大量平衡态散点覆盖少量高能鞍点/缺陷尾部点"
+      ]
+    },
+    "neb_pathway": {
+      "label_zh": "NEB / 多跳迁移势垒剖面（MEP / Barrier）",
+      "domain": "kinetics_neb",
+      "recommended_templates": ["tpl_neb_barrier", "tpl_energy_pathway"],
+      "recommended_theme": "dft_mlip_nature",
+      "recommended_layout": "1x1",
+      "domain_schema": "初态能量锚定 E_IS = 0；平滑 PCHIP 连续曲线表达 MLIP 势能面，DFT 真值锁定纯黑 #000000 空心圆；顶部留足 15-22% 标注呼吸空间以清晰标出鞍点势垒 E_a。",
+      "range_focus_rule": "Y 轴从略低于最小能量起，顶部预留 15-22% 留白给势垒高度/不对称度标注，防止鞍点撞顶框。",
+      "ref_boundary_rule": "E=0 初态基准虚线与过渡态阴影带标签不进图例。",
+      "guardrail_codes": [
+        "LEGEND_REFERENCE_LINE_LEAK"
+      ],
+      "anti_patterns": [
+        "严禁用三次样条对稀疏 NEB 节点强行过冲拟合产生虚假双峰",
+        "严禁把 DFT 真值画成彩色细线与 MLIP 曲线视觉混战"
+      ]
+    },
+    "arrhenius_transport": {
+      "label_zh": "Arrhenius 热激活输运与扩散（log D vs 1000/T）",
+      "domain": "transport_kinetics",
+      "recommended_templates": ["tpl_arrhenius_fit"],
+      "recommended_theme": "science_aaas_grand",
+      "recommended_layout": "1x1",
+      "domain_schema": "横轴为 1000/T (K^-1)，纵轴强制启用 log10 对数标度；离散 MD/实验观测点采用纯符号（空心/实心），Arrhenius 线性拟合用无符号平滑直线并直接标注激活能 E_a。",
+      "range_focus_rule": "Y 轴按 log10 完整整数量级对齐，严禁用线性 Y 轴把低温扩散数据压死在零轴附近。",
+      "ref_boundary_rule": "拟合辅助斜率线与误差参考线避免污染离散实测图例，实体颜色跨温区锁色。",
+      "guardrail_codes": [
+        "ARRHENIUS_LINEAR_Y_OR_ZIGZAG",
+        "LOCAL_LOG10_NONPOSITIVE"
+      ],
+      "anti_patterns": [
+        "严禁在 Arrhenius 图上使用线性 Y 轴，导致低温区指数衰减完全不可读",
+        "严禁把含噪 MD 离散观测点用折线硬连冒充平滑 Arrhenius 拟合"
+      ]
+    },
+    "device_iv_transfer": {
+      "label_zh": "半导体器件转移/输出特性（I_DS-V_GS / I_DS-V_DS）",
+      "domain": "semiconductor_device",
+      "recommended_templates": ["tpl_device_dual_y", "tpl_family_sweep"],
+      "recommended_theme": "dft_mlip_nature",
+      "recommended_layout": "1x1",
+      "domain_schema": "转移特性 I_DS-V_GS 跨 >= 3 个数量级时左 Y 轴强制 log10（读亚阈值摆幅 SS 与开关比），右 Y 轴可选线性 I_DS 或跨导 g_m（读 V_th），左右轴与曲线严格对称绑色。",
+      "range_focus_rule": "亚阈值区电流跨 3+ 数量级必须用 log10 轴展开，避免纯线性坐标将关态漏电与亚阈值区压平。",
+      "ref_boundary_rule": "关态阈值/漏电红线基准设 meta.skip_legend=true；双 Y 图严格控制在 2-3 条主曲线内。",
+      "guardrail_codes": [
+        "DEVICE_SUBTHRESHOLD_SQUASHED",
+        "LOCAL_LOG10_NONPOSITIVE",
+        "LEGEND_REFERENCE_LINE_LEAK"
+      ],
+      "anti_patterns": [
+        "严禁对跨 4-8 个数量级的转移电流使用单一线性 Y 轴",
+        "严禁双 Y 轴左右保持纯黑导致曲线归属不明"
+      ]
+    },
+    "md_rdf": {
+      "label_zh": "径向分布函数 g(r) 结构对关联校验",
+      "domain": "atomistic_structure",
+      "recommended_templates": ["tpl_md_rdf"],
+      "recommended_theme": "dft_mlip_nature",
+      "recommended_layout": "1x1",
+      "domain_schema": "MLMD 连续实线对比 AIMD 纯黑空心圆真值，保留 g(r)=1 水平渐近虚线；自动裁去首峰前无物理信息的近核零值死区（如 0-1.0 Å），突出第一/第二配位壳层峰位。",
+      "range_focus_rule": "X 轴起点聚焦至首峰起跳前 ~0.3 Å，避免大片空白零区压缩配位峰细节。",
+      "ref_boundary_rule": "g(r)=1 渐近基准线必须设置 meta.skip_legend=true。",
+      "guardrail_codes": [
+        "LEGEND_REFERENCE_LINE_LEAK"
+      ],
+      "anti_patterns": [
+        "严禁将 g(r)=1 水平参考线放进图例",
+        "严禁保留大段 0-1.2 Å 空白死区稀释第一配位壳峰分辨率"
+      ]
+    },
+    "general_scientific": {
+      "label_zh": "通用科研定量对比/统计分布",
+      "domain": "general",
+      "recommended_templates": ["tpl_line_band", "tpl_box_jitter", "tpl_dumbbell_delta"],
+      "recommended_theme": "nature_editorial_open",
+      "recommended_layout": "1x1",
+      "domain_schema": "按数据形态择优（离散分布用盒须+抖动/小提琴，配对前后差值用哑铃图，误差带演化用均值±SD 阴影带），严禁裸柱状图掩盖分布。",
+      "range_focus_rule": "依据核心效应与置信区间聚焦量程，留足图例空角与顶部标注空间。",
+      "ref_boundary_rule": "零线、阈值线与显著性基准线一律设 meta.skip_legend=true。",
+      "guardrail_codes": [
+        "LEGEND_REFERENCE_LINE_LEAK"
+      ],
+      "anti_patterns": [
+        "严禁把辅助权重列、索引列或参考线直接当作数据曲线绘制"
+      ]
+    }
+  }
+}

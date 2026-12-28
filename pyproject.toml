@@ -1,7 +1,7 @@
 [project]
 name = "origin-sci-local"
-version = "1.6.0"
-description = "Decoupled local OriginPro 2025b/2026 scientific plotting, Band+PDOS physical closed-loop, publication multi-panel composer, and editable PPTX OLE skill"
+version = "1.7.0"
+description = "Decoupled local OriginPro 2025b/2026 scientific plotting, physics-intent & column-role engine, 9 deterministic physics guardrails, Band+PDOS closed-loop, publication multi-panel composer, and editable PPTX OLE skill"
 requires-python = ">=3.10"
 
 [tool.pytest.ini_options]

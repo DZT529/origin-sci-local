@@ -27,7 +27,7 @@ RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
 LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
 SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
-SKILL_VERSION = "1.6.0"
+SKILL_VERSION = "1.7.0"
 SHARED_STATE_DIR = Path(os.path.expanduser("~")) / ".origin_sci_local"
 SHARED_YIELD_FILE = SHARED_STATE_DIR / "com.yield"
 
@@ -511,6 +511,227 @@ def validate_config(
                     "code": "COUPLED_Y_AXIS_MISMATCH",
                     "message": f"{p_id}.y1_axis.limits {y1_ax['limits']} does not match coupled_peer_y_limits {peer_lims}.",
                 })
+
+        # 5. DEFECT_EF_OUTSIDE_BANDGAP (v1.7.0)
+        is_defect_panel = (
+            "defect" in p_id.lower()
+            or "defect" in p_title.lower()
+            or ("formation" in y1_lbl.lower() and ("e_f" in x_lbl.lower() or "fermi" in x_lbl.lower() or "vbm" in x_lbl.lower()))
+        )
+        if is_defect_panel:
+            band_gap_ev = panel.get("band_gap_ev") if isinstance(panel.get("band_gap_ev"), (int, float)) else cfg.get("band_gap_ev")
+            x_lims_def = x_ax.get("limits")
+            def_series = [
+                ser
+                for lyr in (panel.get("layers") or [])
+                if isinstance(lyr, dict)
+                for ser in (lyr.get("series") or [])
+                if isinstance(ser, dict)
+            ]
+            all_def_xs = [float(xv) for ser in def_series for xv in (ser.get("x") or []) if isinstance(xv, (int, float))]
+            ef_issues: List[str] = []
+            if isinstance(band_gap_ev, (int, float)) and float(band_gap_ev) > 0:
+                eg_val = float(band_gap_ev)
+                if not (isinstance(x_lims_def, list) and len(x_lims_def) == 2):
+                    ef_issues.append(f"missing x_axis.limits for band_gap_ev={eg_val:g}")
+                else:
+                    if float(x_lims_def[0]) < -0.25 or float(x_lims_def[1]) > eg_val + 0.25:
+                        ef_issues.append(f"x_axis.limits {x_lims_def} extends outside [0, {eg_val:g}] eV bandgap")
+            elif isinstance(x_lims_def, list) and len(x_lims_def) == 2 and float(x_lims_def[0]) < -0.25:
+                ef_issues.append(f"x_axis.limits {x_lims_def} starts below VBM (0 eV)")
+
+            env_sers = [s for s in def_series if any(k in str(s.get("name") or "").lower() for k in ("envelope", "hull", "lower"))]
+            charge_sers = [s for s in def_series if s not in env_sers and not (isinstance(s.get("meta"), dict) and s["meta"].get("skip_legend"))]
+            solid_charges = [s for s in charge_sers if str(s.get("line_style") or "solid").lower() == "solid"]
+            if len(charge_sers) >= 2 and env_sers and solid_charges:
+                ef_issues.append("metastable charge-state extensions use solid lines alongside Envelope (should be dashed/dotted)")
+            if ef_issues:
+                if fix:
+                    if isinstance(band_gap_ev, (int, float)) and float(band_gap_ev) > 0:
+                        x_ax["limits"] = [0.0, round(float(band_gap_ev), 3)]
+                    elif all_def_xs:
+                        x_ax["limits"] = [0.0, round(max(all_def_xs), 3)]
+                    if env_sers and solid_charges:
+                        for sc in solid_charges:
+                            sc["line_style"] = "dash"
+                    physics_fixed = True
+                    applied_fixes.append(f"{p_id}: clamped defect E_F axis to bandgap and demoted metastable charge states to dashed")
+                else:
+                    blocking.append({
+                        "code": "DEFECT_EF_OUTSIDE_BANDGAP",
+                        "message": f"{p_id}: {'; '.join(ef_issues)}. Set x_axis.limits=[0, E_g] and dashed metastable extensions, or run validate --fix.",
+                    })
+
+        # 6. PHONON_IMAGINARY_MODE_CLIPPED (v1.7.0)
+        y1_unit = str(y1_ax.get("unit") or "")
+        is_phonon_panel = (
+            "phonon" in p_id.lower()
+            or "phonon" in p_title.lower()
+            or "phdos" in p_id.lower()
+            or "phdos" in p_title.lower()
+            or ("frequency" in y1_lbl.lower() and ("thz" in y1_unit.lower() or "cm" in y1_unit.lower() or "thz" in y1_lbl.lower()))
+        )
+        if is_phonon_panel:
+            ph_ys = [
+                float(yv)
+                for lyr in (panel.get("layers") or [])
+                if isinstance(lyr, dict)
+                for ser in (lyr.get("series") or [])
+                if isinstance(ser, dict)
+                and not (isinstance(ser.get("meta"), dict) and ser["meta"].get("skip_legend"))
+                for yv in (ser.get("y") or [])
+                if isinstance(yv, (int, float))
+            ]
+            y1_lims_ph = y1_ax.get("limits")
+            if ph_ys and min(ph_ys) < -0.05 and isinstance(y1_lims_ph, list) and len(y1_lims_ph) == 2 and float(y1_lims_ph[0]) >= 0.0:
+                min_y = min(ph_ys)
+                new_lo = round(min_y - max(0.3, abs(min_y) * 0.15), 2)
+                if fix:
+                    y1_ax["limits"] = [new_lo, y1_lims_ph[1]]
+                    physics_fixed = True
+                    applied_fixes.append(f"{p_id}.y1_axis.limits[0]: extended from {y1_lims_ph[0]} to {new_lo} to preserve imaginary phonon modes (min={min_y:.2f})")
+                else:
+                    blocking.append({
+                        "code": "PHONON_IMAGINARY_MODE_CLIPPED",
+                        "message": f"{p_id}: phonon data has imaginary/negative frequencies down to {min_y:.2f}, but y1_axis.limits[0]={y1_lims_ph[0]} clips them; lower Y min to <= {new_lo} or run validate --fix.",
+                    })
+
+        # 7. PARITY_ASYMMETRIC_AXES (v1.7.0)
+        parity_ref_re = re.compile(r"^(?:ideal\s+)?y\s*=\s*x$|^diagonal$|^identity$", re.IGNORECASE)
+        panel_all_series = [
+            ser
+            for lyr in (panel.get("layers") or [])
+            if isinstance(lyr, dict)
+            for ser in (lyr.get("series") or [])
+            if isinstance(ser, dict)
+        ]
+        parity_diag_sers = [s for s in panel_all_series if parity_ref_re.match(str(s.get("name") or "").strip())]
+        is_parity_panel = ("parity" in p_id.lower() or "parity" in p_title.lower() or bool(parity_diag_sers))
+        if is_parity_panel:
+            x_lims_p = x_ax.get("limits")
+            y_lims_p = y1_ax.get("limits")
+            x_step_p = x_ax.get("major_step")
+            y_step_p = y1_ax.get("major_step")
+            parity_issues: List[str] = []
+            lim_mismatch = False
+            if isinstance(x_lims_p, list) and len(x_lims_p) == 2 and isinstance(y_lims_p, list) and len(y_lims_p) == 2:
+                if abs(float(x_lims_p[0]) - float(y_lims_p[0])) > 1e-6 or abs(float(x_lims_p[1]) - float(y_lims_p[1])) > 1e-6:
+                    lim_mismatch = True
+                    parity_issues.append(f"X limits {x_lims_p} != Y limits {y_lims_p}")
+            elif (isinstance(x_lims_p, list) and len(x_lims_p) == 2) != (isinstance(y_lims_p, list) and len(y_lims_p) == 2):
+                lim_mismatch = True
+                parity_issues.append("only one of X/Y axis limits is set on parity plot")
+            step_mismatch = (
+                x_step_p is not None and y_step_p is not None and abs(float(x_step_p) - float(y_step_p)) > 1e-6
+            ) or ((x_step_p is not None) != (y_step_p is not None))
+            if step_mismatch:
+                parity_issues.append(f"X major_step ({x_step_p}) != Y major_step ({y_step_p})")
+            leaked_diag = [
+                s for s in parity_diag_sers
+                if cfg.get("show_legend", True) and not (isinstance(s.get("meta"), dict) and s["meta"].get("skip_legend"))
+            ]
+            if leaked_diag:
+                parity_issues.append("y=x diagonal reference series missing meta.skip_legend=True")
+            if parity_issues:
+                if fix:
+                    if lim_mismatch:
+                        if isinstance(x_lims_p, list) and len(x_lims_p) == 2 and isinstance(y_lims_p, list) and len(y_lims_p) == 2:
+                            uni = [min(float(x_lims_p[0]), float(y_lims_p[0])), max(float(x_lims_p[1]), float(y_lims_p[1]))]
+                        else:
+                            uni = list(x_lims_p) if (isinstance(x_lims_p, list) and len(x_lims_p) == 2) else list(y_lims_p)
+                        x_ax["limits"] = list(uni)
+                        y1_ax["limits"] = list(uni)
+                    if step_mismatch:
+                        sync_step = x_step_p if x_step_p is not None else y_step_p
+                        x_ax["major_step"] = sync_step
+                        y1_ax["major_step"] = sync_step
+                    for s in leaked_diag:
+                        s.setdefault("meta", {})["skip_legend"] = True
+                    physics_fixed = True
+                    applied_fixes.append(f"{p_id}: unified symmetric parity X/Y limits & major_step and hid y=x from legend")
+                else:
+                    blocking.append({
+                        "code": "PARITY_ASYMMETRIC_AXES",
+                        "message": f"{p_id}: {'; '.join(parity_issues)}. Unify X/Y limits & steps and set meta.skip_legend=True on y=x, or run validate --fix.",
+                    })
+
+        # 8. ARRHENIUS_LINEAR_Y_OR_ZIGZAG (v1.7.0)
+        is_arrhenius_panel = (
+            "arrhenius" in p_id.lower()
+            or "arrhenius" in p_title.lower()
+            or "1000/t" in x_lbl.lower()
+            or "1000 / t" in x_lbl.lower()
+            or "1/t" in x_lbl.lower()
+        )
+        if is_arrhenius_panel:
+            y_is_prelogged = any(tok in y1_lbl.lower() for tok in ("ln(", "log10(", "log(", "ln "))
+            arr_issues: List[str] = []
+            need_log = (not y_is_prelogged) and (str(y1_ax.get("scale") or "linear").lower() != "log10")
+            if need_log:
+                arr_issues.append("y1_axis.scale is not 'log10' for Arrhenius 1000/T observable")
+            fit_sers = [
+                s for s in panel_all_series
+                if any(tok in str(s.get("name") or "").lower() for tok in ("fit", "arrhenius", "reg"))
+            ]
+            obs_sers = [
+                s for s in panel_all_series
+                if s not in fit_sers and not (isinstance(s.get("meta"), dict) and s["meta"].get("skip_legend"))
+            ]
+            bad_fit_markers = [s for s in fit_sers if str(s.get("marker_style") or "none").lower() not in ("", "none")]
+            bad_obs_zigzag = [
+                s for s in obs_sers
+                if fit_sers
+                and str(s.get("line_style") or "").lower() not in ("", "none")
+                and str(s.get("marker_style") or "none").lower() not in ("", "none")
+            ]
+            if bad_fit_markers:
+                arr_issues.append("explicit Arrhenius fit series should not draw discrete markers")
+            if bad_obs_zigzag:
+                arr_issues.append("discrete Arrhenius data points mixed with zigzag connecting lines alongside fit curve")
+            if arr_issues:
+                if fix:
+                    if need_log:
+                        y1_ax["scale"] = "log10"
+                    for s in bad_fit_markers:
+                        s["marker_style"] = "none"
+                    for s in bad_obs_zigzag:
+                        s["line_style"] = "none"
+                    physics_fixed = True
+                    applied_fixes.append(f"{p_id}: enforced Arrhenius log10 Y axis and separated scatter observations from markerless fit line")
+                else:
+                    blocking.append({
+                        "code": "ARRHENIUS_LINEAR_Y_OR_ZIGZAG",
+                        "message": f"{p_id}: {'; '.join(arr_issues)}. Use y1_axis.scale='log10', markerless fit line, and scatter-only observations, or run validate --fix.",
+                    })
+
+        # 9. DEVICE_SUBTHRESHOLD_SQUASHED (v1.7.0)
+        is_device_transfer = (
+            any(tok in p_id.lower() or tok in p_title.lower() or tok in x_lbl.lower() for tok in ("transfer", "subthreshold", "v_gs", "vgs", "v_g"))
+            and any(tok in y1_lbl.lower() for tok in ("i_d", "ids", "drain", "current"))
+        )
+        if is_device_transfer:
+            y1_pos_vals = [
+                float(yv)
+                for lyr in (panel.get("layers") or [])
+                if isinstance(lyr, dict) and str(lyr.get("y_axis") or "y1").lower() != "y2"
+                for ser in (lyr.get("series") or [])
+                if isinstance(ser, dict)
+                for yv in (ser.get("y") or [])
+                if isinstance(yv, (int, float)) and float(yv) > 0.0
+            ]
+            if len(y1_pos_vals) >= 2 and (max(y1_pos_vals) / min(y1_pos_vals)) >= 1e3:
+                y_is_prelogged_dev = any(tok in y1_lbl.lower() for tok in ("log10(", "log(", "ln("))
+                if (not y_is_prelogged_dev) and str(y1_ax.get("scale") or "linear").lower() != "log10":
+                    dr_val = max(y1_pos_vals) / min(y1_pos_vals)
+                    if fix:
+                        y1_ax["scale"] = "log10"
+                        physics_fixed = True
+                        applied_fixes.append(f"{p_id}.y1_axis.scale: switched to 'log10' for transfer current spanning {dr_val:.1e}x")
+                    else:
+                        blocking.append({
+                            "code": "DEVICE_SUBTHRESHOLD_SQUASHED",
+                            "message": f"{p_id}: transfer current spans {dr_val:.1e}x (>=1e3) on linear Y1, squashing the subthreshold region; set y1_axis.scale='log10' or run validate --fix.",
+                        })
 
     if band_panels_y and dos_panels_y and "band_pdos_y" not in coupled_groups:
         coupled_groups["_implicit_band_dos"] = band_panels_y + dos_panels_y
@@ -1773,6 +1994,12 @@ def main() -> int:
     p_pal.add_argument("--n-series", type=int, default=None)
     p_pal.add_argument("--background", default="#FFFFFF")
 
+    p_intent = sub.add_parser("inspect-intent")
+    p_intent.add_argument("input", type=Path)
+    p_intent.add_argument("--intent", default="")
+    p_intent.add_argument("--journal", default="nature")
+    p_intent.add_argument("--sheet", default=None)
+
     args = parser.parse_args()
     if args.cmd == "validate":
         res = validate_config(args.config, target=args.target, fix=args.fix, default_journal_spec=args.default_journal_spec)
@@ -1890,6 +2117,21 @@ def main() -> int:
             return 2
         res = style_advisor.screen_palette(cols, background=args.background, n_series=args.n_series)
         print(json.dumps({"status": "ok", **res}, ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "inspect-intent":
+        if str(LOCAL_ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
+        import physics_intent  # type: ignore
+        if not args.input.is_file():
+            print(json.dumps({"status": "error", "error_code": "FILE_NOT_FOUND", "path": str(args.input)}, ensure_ascii=False, indent=2))
+            return 10
+        res = physics_intent.analyze_physics_intent(
+            args.input,
+            intent_hint=args.intent,
+            journal=args.journal,
+            sheet=args.sheet,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     return 1
 

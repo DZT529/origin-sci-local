@@ -73,3 +73,8 @@
 | **`Exit 10` / `LEGEND_REFERENCE_LINE_LEAK`** | `VBM0`、`EF0`、`E_F`、`Fermi`、`zero_line` 等基准参考线泄漏进图例 | 为参考线系列设置 `"meta": {"skip_legend": true}`，或执行 `validate --fix` 一键修复 |
 | **`Exit 10` / `DOS_INGAP_FEATURE_SQUASHED`** | DOS 图中带隙缺陷峰被深能带压扁至 X 轴 `< 15%` 幅面 | 收紧 `x_axis.limits` 聚焦带隙峰（或执行 `validate --fix` 自动计算聚焦上限） |
 | **`Exit 10` / `COUPLED_Y_AXIS_MISMATCH`** | 联立 Band+PDOS 面板的 Y1 `limits` 或 `major_step` 不一致 | 统一 `y1_axis.limits` 与 `major_step`，并校验 `coupled_y_group` / `coupled_peer_y_limits` |
+| **`Exit 10` / `DEFECT_EF_OUTSIDE_BANDGAP`** | 缺陷形成能 X 轴超出 `[0, E_g]` 带隙边界，或亚稳态价态支线与下凸包 `Envelope` 同为实线 | 声明 `band_gap_ev` 并钳位 `x_axis.limits=[0, E_g]`，亚稳态改虚线，或执行 `validate --fix` |
+| **`Exit 10` / `PHONON_IMAGINARY_MODE_CLIPPED`** | 声子谱/PhDOS 含负频虚频（`< -0.05`）但 `y1_axis.limits[0] >= 0` 将其裁切 | 下调 `y1_axis.limits[0]` 至最低虚频以下（并标注软模区），或执行 `validate --fix` |
+| **`Exit 10` / `PARITY_ASYMMETRIC_AXES`** | Parity 对角图 X/Y `limits` 或 `major_step` 不对称，或 `y=x` 辅助线泄漏进图例 | 统一对称 X/Y `limits` 与 `major_step`，为 `y=x` 设 `meta.skip_legend=true`，或执行 `validate --fix` |
+| **`Exit 10` / `ARRHENIUS_LINEAR_Y_OR_ZIGZAG`** | Arrhenius (`1000/T`) 纵轴未用 `log10`，或拟合线带点 / 观测点连折线 | 设 `y1_axis.scale="log10"`、拟合线无点、观测点仅散点，或执行 `validate --fix` |
+| **`Exit 10` / `DEVICE_SUBTHRESHOLD_SQUASHED`** | 器件转移特性 (`I_DS–V_GS`) 跨 `>= 10^3` 量级仍用线性纵轴压扁亚阈值区 | 设 `y1_axis.scale="log10"`（线性 `I_DS` 或 `g_m` 放右 Y2 轴），或执行 `validate --fix` |

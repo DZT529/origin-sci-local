@@ -405,12 +405,12 @@ def test_repo_zero_bom_zero_hardcoded_user_and_progressive_disclosure():
 def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_path: Path):
     import style_advisor
 
-    # 1. Software & version self-consistency (v1.6.0 across pyproject, local_guard, themes, scenario_rules)
+    # 1. Software & version self-consistency (v1.7.0 across pyproject, local_guard, themes, scenario_rules)
     pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.6.0"' in pyproject_txt
-    assert local_guard.SKILL_VERSION == "1.6.0"
+    assert 'version = "1.7.0"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.7.0"
     hc = local_guard.health_check()
-    assert hc["version"] == "1.6.0"
+    assert hc["version"] == "1.7.0"
     assert isinstance(hc["upstream_pipeline_ok"], bool)
     if not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
         assert hc["upstream_pipeline_ok"] is True
@@ -782,3 +782,141 @@ def test_v16_band_pdos_closed_loop_and_physics_guardrails(tmp_path: Path):
     w_band = comp["panels"][0]["box_px"][2] - comp["panels"][0]["box_px"][0]
     w_dos = comp["panels"][1]["box_px"][2] - comp["panels"][1]["box_px"][0]
     assert w_band > w_dos * 1.8
+
+
+def test_v17_physics_intent_engine_and_five_guardrails(tmp_path: Path):
+    import physics_intent
+    sys.path.insert(0, str(REPO_ROOT / "mcp"))
+    import server as mcp_server  # noqa: E402
+
+    assert local_guard.SKILL_VERSION == "1.7.0"
+
+    # 1. All 8 physical scenes + fallback classification + column role assignment
+    cases = [
+        ("band_pdos", ["k_path", "Total_DOS", "Hf-5d", "O-2p", "VBM0"], [[0.0, 12.0, 2.0, 8.0, 0.0], [0.5, 4.0, 3.5, 0.5, 0.0]], "Band+PDOS"),
+        ("dft_defect_formation", ["E_F - E_VBM (eV)", "Envelope", "Vo2+", "Vo+", "Vo0"], [[0.0, -1.2, -1.2, 2.15, 6.1], [3.35, 5.5, 5.5, 5.5, 6.1], [5.6, 6.1, 10.0, 7.75, 6.1]], ""),
+        ("phonon_dispersion_phdos", ["k-path", "Soft_Mode (THz)", "Acoustic (THz)"], [[0.0, -1.8, 0.0], [0.5, -0.4, 3.2], [1.0, 2.1, 6.5]], "phonon dispersion"),
+        ("mlip_parity", ["DFT energy (eV/atom)", "DPA-3 energy (eV/atom)", "Ideal y=x"], [[-9.5, -9.49, -9.5], [-9.2, -9.21, -9.2], [-9.0, -8.99, -9.0]], ""),
+        ("neb_pathway", ["Reaction coordinate", "DFT Ref", "DPA-3"], [[0.0, 0.0, 0.0], [0.5, 1.18, 1.15], [1.0, 0.14, 0.13]], ""),
+        ("arrhenius_transport", ["1000/T (K^-1)", "D_exp (cm^2/s)", "Arrhenius_fit"], [[0.5, 1e-4, 1.02e-4], [1.0, 1e-7, 9.8e-8], [1.5, 1e-10, 1.05e-10]], ""),
+        ("device_iv_transfer", ["V_GS (V)", "I_DS (A)", "g_m (S)"], [[-0.5, 1e-11, 1e-9], [0.0, 1e-8, 1e-6], [0.5, 1e-4, 1e-3]], "MOSFET transfer"),
+        ("md_rdf", ["r (A)", "g_Hf-O(r)", "g=1"], [[1.5, 0.0, 1.0], [2.1, 4.8, 1.0], [3.5, 1.05, 1.0]], ""),
+    ]
+    for expected_scene, hdrs, rows_data, hint in cases:
+        plan = physics_intent.analyze_physics_intent(hdrs, rows=rows_data, intent_hint=hint)
+        assert plan["scene_id"] == expected_scene, f"Expected {expected_scene}, got {plan['scene_id']} ({plan['evidence']})"
+        assert len(plan["physical_intent_brief_lines"]) == 4
+        assert plan["column_roles"][0]["role"] == "x_domain"
+
+    # Specific role checks: VBM0 / Ideal y=x / g=1 -> reference_or_dropped; Arrhenius_fit -> uncertainty_or_fit; DFT Ref -> truth_anchor
+    p_neb = physics_intent.analyze_physics_intent(["Reaction coordinate", "DFT Ref", "DPA-3", "DPA-3_sd"], rows=[[0.0, 0.0, 0.0, 0.01], [0.5, 1.18, 1.15, 0.04], [1.0, 0.14, 0.13, 0.02]])
+    role_map = {c["column"]: c["role"] for c in p_neb["column_roles"]}
+    assert role_map["DFT Ref"] == "truth_anchor"
+    assert role_map["DPA-3"] == "primary_hero"
+    assert role_map["DPA-3_sd"] == "uncertainty_or_fit"
+
+    # 2. MCP server exposes band_dos layout and intent_hint on origin_inspect
+    tool_by_name = {t["name"]: t for t in mcp_server.TOOLS}
+    assert "band_dos" in tool_by_name["origin_run_batch"]["inputSchema"]["properties"]["compose_layout"]["enum"]
+    assert "intent_hint" in tool_by_name["origin_inspect"]["inputSchema"]["properties"]
+
+    # 3. Guardrail 5: DEFECT_EF_OUTSIDE_BANDGAP block + --fix
+    def_p = tmp_path / "defect_bad.json"
+    local_guard.init_preset("tpl_dft_defect_formation", def_p, target="journal")
+    assert local_guard.validate_config(def_p, target="journal")["status"] == "ok"
+    d_cfg = json.loads(def_p.read_text(encoding="utf-8"))
+    d_cfg["panels"][0]["x_axis"]["limits"] = [-1.0, 7.5]
+    d_cfg["panels"][0]["layers"][0]["series"][1]["line_style"] = "solid"
+    def_p.write_text(json.dumps(d_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    v_def = local_guard.validate_config(def_p, target="journal")
+    assert "DEFECT_EF_OUTSIDE_BANDGAP" in {e["code"] for e in v_def["blocking_errors"]}
+    assert local_guard.validate_config(def_p, target="journal", fix=True)["status"] == "ok"
+
+    # 4. Guardrail 6: PHONON_IMAGINARY_MODE_CLIPPED block + --fix
+    ph_p = tmp_path / "phonon_bad.json"
+    ph_cfg = {
+        "mode": "chart_grammar",
+        "title": "Phonon Dispersion with Soft Mode",
+        "output_dir": str(tmp_path / "out_ph"),
+        "journal_spec": "nature_single_89mm",
+        "panels": [{
+            "panel_id": "panel_phonon",
+            "title": "Phonon Dispersion",
+            "x_axis": {"label": "Wavevector", "k_ticks": [{"pos": 0.0, "label": "\\g(G)"}, {"pos": 1.0, "label": "X"}]},
+            "y1_axis": {"label": "Frequency", "unit": "THz", "limits": [0.0, 15.0]},
+            "layers": [{"mark": "line_scatter", "series": [{"name": "Soft mode", "x": [0.0, 0.5, 1.0], "y": [-2.1, -0.5, 4.0], "color": "#0072B2"}]}],
+        }],
+    }
+    ph_p.write_text(json.dumps(ph_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    v_ph = local_guard.validate_config(ph_p, target="journal")
+    assert "PHONON_IMAGINARY_MODE_CLIPPED" in {e["code"] for e in v_ph["blocking_errors"]}
+    assert local_guard.validate_config(ph_p, target="journal", fix=True)["status"] == "ok"
+    assert json.loads(ph_p.read_text(encoding="utf-8"))["panels"][0]["y1_axis"]["limits"][0] < -2.1
+
+    # 5. Guardrail 7: PARITY_ASYMMETRIC_AXES block + --fix
+    par_p = tmp_path / "parity_bad.json"
+    local_guard.init_preset("tpl_parity_scatter", par_p, target="journal")
+    assert local_guard.validate_config(par_p, target="journal")["status"] == "ok"
+    par_cfg = json.loads(par_p.read_text(encoding="utf-8"))
+    par_cfg["panels"][0]["x_axis"]["limits"] = [-9.7, -8.9]
+    par_cfg["panels"][0]["y1_axis"]["limits"] = [-9.6, -9.0]
+    par_cfg["panels"][0]["x_axis"]["major_step"] = 0.2
+    par_cfg["panels"][0]["y1_axis"]["major_step"] = 0.1
+    par_cfg["panels"][0]["layers"][0]["series"][0]["meta"] = {}
+    par_p.write_text(json.dumps(par_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    v_par = local_guard.validate_config(par_p, target="journal")
+    assert "PARITY_ASYMMETRIC_AXES" in {e["code"] for e in v_par["blocking_errors"]}
+    assert local_guard.validate_config(par_p, target="journal", fix=True)["status"] == "ok"
+    par_fixed = json.loads(par_p.read_text(encoding="utf-8"))
+    assert par_fixed["panels"][0]["x_axis"]["limits"] == par_fixed["panels"][0]["y1_axis"]["limits"]
+    assert par_fixed["panels"][0]["layers"][0]["series"][0]["meta"]["skip_legend"] is True
+
+    # 6. Guardrail 8: ARRHENIUS_LINEAR_Y_OR_ZIGZAG block + --fix
+    arr_p = tmp_path / "arrhenius_bad.json"
+    arr_cfg = {
+        "mode": "chart_grammar",
+        "title": "Arrhenius Oxygen Diffusivity",
+        "output_dir": str(tmp_path / "out_arr"),
+        "journal_spec": "nature_single_89mm",
+        "panels": [{
+            "panel_id": "panel_arrhenius",
+            "title": "Arrhenius Plot",
+            "x_axis": {"label": "1000/T", "unit": "K^-1"},
+            "y1_axis": {"label": "Diffusivity D", "unit": "cm^2/s", "scale": "linear"},
+            "layers": [{"mark": "line_scatter", "series": [
+                {"name": "MD Data", "x": [0.5, 1.0, 1.5], "y": [1e-4, 1e-7, 1e-10], "color": "#000000", "line_style": "solid", "marker_style": "circle_open"},
+                {"name": "Arrhenius Fit", "x": [0.5, 1.0, 1.5], "y": [1e-4, 1e-7, 1e-10], "color": "#D55E00", "line_style": "dash", "marker_style": "square_solid"},
+            ]}],
+        }],
+    }
+    arr_p.write_text(json.dumps(arr_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    v_arr = local_guard.validate_config(arr_p, target="journal")
+    assert "ARRHENIUS_LINEAR_Y_OR_ZIGZAG" in {e["code"] for e in v_arr["blocking_errors"]}
+    assert local_guard.validate_config(arr_p, target="journal", fix=True)["status"] == "ok"
+    arr_fixed = json.loads(arr_p.read_text(encoding="utf-8"))
+    assert arr_fixed["panels"][0]["y1_axis"]["scale"] == "log10"
+    assert arr_fixed["panels"][0]["layers"][0]["series"][0]["line_style"] == "none"
+    assert arr_fixed["panels"][0]["layers"][0]["series"][1]["marker_style"] == "none"
+
+    # 7. Guardrail 9: DEVICE_SUBTHRESHOLD_SQUASHED block + --fix
+    dev_p = tmp_path / "device_bad.json"
+    dev_cfg = {
+        "mode": "chart_grammar",
+        "title": "MOSFET Transfer Characteristics",
+        "output_dir": str(tmp_path / "out_dev"),
+        "journal_spec": "nature_single_89mm",
+        "panels": [{
+            "panel_id": "panel_transfer",
+            "title": "Transfer I-V",
+            "x_axis": {"label": "V_GS", "unit": "V"},
+            "y1_axis": {"label": "Drain current I_DS", "unit": "A", "scale": "linear"},
+            "layers": [{"mark": "line_scatter", "series": [
+                {"name": "V_DS=0.5V", "x": [-0.5, 0.0, 0.5], "y": [1e-11, 1e-8, 1e-4], "color": "#0072B2"},
+            ]}],
+        }],
+    }
+    dev_p.write_text(json.dumps(dev_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    v_dev = local_guard.validate_config(dev_p, target="journal")
+    assert "DEVICE_SUBTHRESHOLD_SQUASHED" in {e["code"] for e in v_dev["blocking_errors"]}
+    assert local_guard.validate_config(dev_p, target="journal", fix=True)["status"] == "ok"
+    assert json.loads(dev_p.read_text(encoding="utf-8"))["panels"][0]["y1_axis"]["scale"] == "log10"

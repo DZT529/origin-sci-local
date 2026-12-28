@@ -229,12 +229,13 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "origin_inspect",
-        "description": "Inspect a scientific data file (dirty CSV/Excel, VASP neb.dat, LAMMPS log.lammps/rdf.dat) or Origin .opju/.otpu asset and recommend theme & template.",
+        "description": "Inspect a scientific data file (dirty CSV/Excel, VASP neb.dat, LAMMPS log.lammps/rdf.dat) or Origin .opju/.otpu asset, infer physical scene & semantic column roles, and recommend theme & template.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "Path to CSV/Excel/OPJU file."},
                 "suggest": {"type": "boolean", "default": True},
+                "intent_hint": {"type": "string", "description": "Optional natural-language physics/plotting intent hint."},
             },
             "required": ["path"],
             "additionalProperties": False,
@@ -267,7 +268,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "auto_audit": {"type": "boolean", "default": True},
                 "resume": {"type": "boolean", "default": False, "description": "Skip configs whose config+data+engine SHA-256 already passed."},
                 "compose_out": {"type": "string", "description": "Optional composite PNG path (e.g. Fig1_Composite.png); also writes matching .pdf."},
-                "compose_layout": {"type": "string", "enum": ["auto", "1x2", "1x3", "2x2", "2x3", "3x2", "hero_left_1x2", "hero_top_1x2", "hero_top_1x3", "mosaic_2plus3"], "default": "1x2"},
+                "compose_layout": {"type": "string", "enum": ["auto", "1x2", "1x3", "2x2", "2x3", "3x2", "band_dos", "hero_left_1x2", "hero_top_1x2", "hero_top_1x3", "mosaic_2plus3"], "default": "1x2"},
                 "compose_width_mm": {"type": "number", "default": 180.0},
                 "tag_style": {"type": "string", "enum": ["nature", "science", "paren"], "default": "nature"},
                 "embed_pptx": {"type": "string", "description": "Optional .pptx path to embed generated .opju graphs as editable OLE objects."},
@@ -345,11 +346,21 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             return {"exit_code": 10, "stdout": json.dumps({"status": "error", "error_code": "FILE_NOT_FOUND", "path": str(p)}, ensure_ascii=False, indent=2), "stderr": ""}
         is_origin_asset = p.suffix.lower() in (".opju", ".opj", ".otpu", ".otp", ".oth")
         ing: Optional[Dict[str, Any]] = None
+        intent_plan: Optional[Dict[str, Any]] = None
+        intent_hint = str(args.get("intent_hint") or "").strip()
         if p.is_file() and not is_origin_asset:
             try:
                 import data_adapter  # type: ignore
+                import physics_intent  # type: ignore
                 import style_advisor  # type: ignore
                 ing = data_adapter.ingest_table(p)
+                intent_plan = physics_intent.analyze_physics_intent(
+                    ing["headers"],
+                    rows=ing.get("rows") or [],
+                    intent_hint=intent_hint,
+                )
+                intent_plan["source"] = ing.get("source") or str(p)
+                intent_plan["format"] = ing.get("format") or intent_plan.get("format")
                 if ing.get("format") in ("vasp_neb", "lammps_log", "lammps_rdf"):
                     dt = "truth_models" if ing["format"] in ("vasp_neb", "lammps_rdf") else "sequential"
                     rec = style_advisor.recommend_style(data_type=dt, n_series=max(2, int(ing.get("n_cols", 2)) - 1))
@@ -365,14 +376,24 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                         "sample_rows": (ing.get("rows") or [])[:5],
                         "metrics": auto_m or None,
                         "style_recommendation": rec,
+                        "physics_intent_plan": intent_plan,
                     }
                     return {"exit_code": 0, "stdout": json.dumps(out_ing, ensure_ascii=False, indent=2), "stderr": ""}
             except Exception:
                 ing = None
+                intent_plan = None
         cmd = ["pwsh", "-NoProfile", "-File", str(INVOKE_LOCAL_PS1), "inspect", str(args["path"])]
         if args.get("suggest", True):
             cmd.append("--suggest")
         up_res = _run_cmd(cmd, timeout_s=90)
+        if up_res["exit_code"] == 0 and intent_plan is not None and up_res.get("stdout"):
+            try:
+                up_obj = json.loads(up_res["stdout"])
+                if isinstance(up_obj, dict):
+                    up_obj["physics_intent_plan"] = intent_plan
+                    up_res["stdout"] = json.dumps(up_obj, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
         if up_res["exit_code"] != 0 and ing is not None and ing.get("n_rows", 0) > 0:
             import data_adapter  # type: ignore
             import style_advisor  # type: ignore
@@ -389,6 +410,7 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "sample_rows": (ing.get("rows") or [])[:5],
                 "metrics": auto_m or None,
                 "style_recommendation": rec,
+                "physics_intent_plan": intent_plan,
             }
             return {"exit_code": 0, "stdout": json.dumps(fallback_ing, ensure_ascii=False, indent=2), "stderr": ""}
         return up_res
