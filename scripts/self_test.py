@@ -172,7 +172,7 @@ def run_live_check() -> dict:
         )
         cfg2["hide_title"] = True
         cfg2["highlight_bands"] = [
-            {"x0": 0.0, "x1": 30.0, "color": "#DCFCE7", "label": "Target <30"}
+            {"x0": 0.0, "x1": 30.0, "color": "#DCFCE7", "label": "Target <30", "label_y_frac": 0.16}
         ]
         cfg2["callouts"] = [
             {"x": 58.0, "y": 55.0, "text": "P90 = 27.5 meV/A", "color": "#C84B31", "box": True}

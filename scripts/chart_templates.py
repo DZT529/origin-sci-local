@@ -2472,11 +2472,11 @@ def _build_skeleton_config(
                     "title": t,
                     "band_gap_ev": 5.6,
                     "x_axis": {"label": "E_F - E_VBM", "unit": "eV", "limits": [0.0, 5.6], "origin_rich_label": "\\i(E)\\-(F) − \\i(E)\\-(VBM) (eV)"},
-                    "y1_axis": {"label": "Formation energy E_f", "unit": "eV", "limits": [-2.0, 16.5], "origin_rich_label": "Formation energy \\i(E)\\-(f) (eV)"},
+                    "y1_axis": {"label": "Formation energy E_f", "unit": "eV", "limits": [-2.0, 13.5], "origin_rich_label": "Formation energy \\i(E)\\-(f) (eV)"},
                     "legend_style": "interior_upper_left",
                     "callouts": [
-                        {"text": "(+2/+1) = 3.35 eV", "x": 3.35, "y": 4.2, "color": "#1E293B", "box": False},
-                        {"text": "(+1/0) = 3.95 eV", "x": 4.55, "y": 6.8, "color": "#1E293B", "box": False},
+                        {"text": "(+2/+1) = 3.35 eV", "x": 3.10, "y": 2.4, "color": "#1E293B", "box": False},
+                        {"text": "(+1/0) = 3.95 eV", "x": 3.10, "y": 0.6, "color": "#1E293B", "box": False},
                     ],
                     "layers": [
                         {

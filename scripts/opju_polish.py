@@ -1977,7 +1977,11 @@ def polish_live_project(
                                 lbl_raw = str(hb.get("label") or "").strip()
                                 yfrac_pre = float(hb.get("label_y_frac", 0.92))
                                 # Auto-ensure top headroom above curves inside a labeled X-band so band label never kisses peak data
-                                if (not is_y_band) and lbl_raw and (not y_log_a) and yfrac_pre >= 0.80 and (y_to_a > y_from_a):
+                                # (never mutate layer.y.to when y1_axis.limits is explicitly locked, to avoid ERR_RENDER_AXIS_LIMITS)
+                                p_src_chk = raw_panels_ann[lyr_idx] if (lyr_idx < len(raw_panels_ann) and isinstance(raw_panels_ann[lyr_idx], dict)) else {}
+                                _y1_lim_chk = (p_src_chk.get("y1_axis") or {}).get("limits") if isinstance(p_src_chk.get("y1_axis"), dict) else None
+                                _has_explicit_ylim = isinstance(_y1_lim_chk, list) and len(_y1_lim_chk) == 2
+                                if (not is_y_band) and (not _has_explicit_ylim) and lbl_raw and (not y_log_a) and yfrac_pre >= 0.80 and (y_to_a > y_from_a):
                                     band_ys: List[float] = []
                                     p_src = raw_panels_ann[lyr_idx] if (lyr_idx < len(raw_panels_ann) and isinstance(raw_panels_ann[lyr_idx], dict)) else {}
                                     for _ly_b in (p_src.get("layers") or []):
