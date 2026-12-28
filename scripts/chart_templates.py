@@ -1331,6 +1331,7 @@ def _build_skeleton_config(
             "output_dir": out_dir,
             "style_preset": "style_machine_learning",
             "journal_spec": jspec,
+            "canvas_aspect": "square_1x1",
             "nrows": 1,
             "ncols": 1,
             "show_legend": True,
@@ -2826,4 +2827,460 @@ def build_template_config(*args: Any, **kwargs: Any) -> Dict[str, Any]:
         if "$schema" not in cfg:
             cfg = {"$schema": SCHEMA_PATH_POSIX, **cfg}
     return cfg
+
+
+def _strip_unit_from_header(header: str) -> Tuple[str, str]:
+    m = re.search(r"\(([^()]{1,24})\)\s*$", header or "")
+    if m:
+        lbl = (header[: m.start()] or "").strip(" _-")
+        return (lbl or header.strip(), m.group(1).strip())
+    return ((header or "").strip(), "")
+
+
+def build_auto_intent_config(
+    data_path: Path,
+    *,
+    target: str = "journal",
+    title: Optional[str] = None,
+    theme_name: Optional[str] = None,
+    style_preset: Optional[str] = None,
+    palette_name: Optional[str] = None,
+    output_dir: Optional[str] = None,
+    sheet: Optional[str] = None,
+    x_col: Optional[str] = None,
+    y_cols: Optional[List[str]] = None,
+    intent_hint: str = "",
+    journal: str = "nature",
+    aspect: str = "standard",
+    color_lock: Any = False,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Compile a physics-guardrail-clean figure config directly from raw data via physics_intent."""
+    import sys
+
+    if str(LOCAL_ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
+    import data_adapter  # type: ignore
+    import physics_intent  # type: ignore
+
+    dp = Path(data_path)
+    ing = data_adapter.ingest_table(dp, sheet=sheet)
+    headers: List[str] = list(ing["headers"])
+    rows: List[List[Any]] = list(ing["rows"])
+    plan = physics_intent.analyze_physics_intent(
+        headers,
+        rows=rows,
+        intent_hint=intent_hint,
+        journal=journal,
+        sheet=sheet,
+    )
+    scene_id = str(plan.get("scene_id") or "general_scientific")
+    axis_sugg = plan.get("axis_suggestions") or {}
+    col_roles = plan.get("column_roles") or []
+
+    eff_theme = (theme_name or "").strip() or str(plan.get("recommended_theme") or get_default_theme_name())
+    t_key, eff_style, _pal_key, pal = resolve_theme(
+        theme_name=eff_theme,
+        style_preset=style_preset,
+        palette_name=palette_name,
+    )
+    if not pal:
+        pal = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00"]
+
+    eff_target = target if target in ("journal", "ppt") else "journal"
+    jspec = "presentation_4_3" if eff_target == "ppt" else "nature_single_89mm"
+    out_dir = output_dir or str((dp.parent / f"out_{dp.stem}").resolve())
+    exp = {"formats": ["tif", "pdf"], "dpi": 300 if eff_target == "ppt" else 600, "crop": "page"}
+    lw_hero = 3.2 if eff_target == "ppt" else 2.0
+    lw_peer = 2.4 if eff_target == "ppt" else 1.5
+    mk_sz = 10.5 if eff_target == "ppt" else 6.0
+
+    # Resolve X column index
+    x_idx = 0
+    if x_col and x_col in headers:
+        x_idx = headers.index(x_col)
+    else:
+        for cr in col_roles:
+            if cr.get("role") == "x_domain" and int(cr.get("index", 0)) < len(headers):
+                x_idx = int(cr["index"])
+                break
+
+    def _to_f(v: Any) -> Optional[float]:
+        return physics_intent._to_float(v)
+
+    def _extract_xy(yi: int, positive_y_only: bool = False) -> Tuple[List[float], List[float]]:
+        xs_o: List[float] = []
+        ys_o: List[float] = []
+        for r in rows:
+            if x_idx < len(r) and yi < len(r):
+                xv = _to_f(r[x_idx])
+                yv = _to_f(r[yi])
+                if xv is not None and yv is not None:
+                    if positive_y_only and yv <= 0.0:
+                        continue
+                    xs_o.append(xv)
+                    ys_o.append(yv)
+        return xs_o, ys_o
+
+    # Determine Y columns & roles
+    role_by_idx: Dict[int, str] = {int(cr["index"]): str(cr["role"]) for cr in col_roles if "index" in cr}
+    selected_y_indices: List[int] = []
+    if y_cols:
+        for yc in y_cols:
+            if yc in headers:
+                yi = headers.index(yc)
+                if yi != x_idx:
+                    selected_y_indices.append(yi)
+    else:
+        for idx, hdr in enumerate(headers):
+            if idx == x_idx:
+                continue
+            if physics_intent._DROP_AUX_COL_RE.match(hdr.strip()):
+                continue
+            selected_y_indices.append(idx)
+
+    positive_y = (scene_id == "arrhenius_transport") or (
+        scene_id == "device_iv_transfer" and axis_sugg.get("y1_scale") == "log10"
+    )
+
+    ref_series: List[Dict[str, Any]] = []
+    main_series: List[Dict[str, Any]] = []
+    scatter_series: List[Dict[str, Any]] = []
+    peer_styles = ["dash", "dot", "dash_dot", "solid"]
+    peer_markers = ["square_solid", "triangle_solid", "diamond_solid", "circle_solid"]
+    non_black_pal = [c for c in pal if c.upper() not in ("#000000", "#111111", "#181C22")] or pal
+    pal_cursor = 0
+    peer_cursor = 0
+
+    all_x: List[float] = []
+    all_y: List[float] = []
+    defect_charge_ys: List[Tuple[List[float], List[float]]] = []
+    has_explicit_envelope = False
+
+    for yi in selected_y_indices:
+        hdr = headers[yi].strip()
+        role = role_by_idx.get(yi, "baseline_peer")
+        xs_c, ys_c = _extract_xy(yi, positive_y_only=positive_y)
+        if not xs_c:
+            continue
+        all_x.extend(xs_c)
+        all_y.extend(ys_c)
+
+        if role == "reference_or_dropped":
+            if physics_intent._REF_COL_RE.match(hdr):
+                ref_series.append({
+                    "name": _sanitize_series_name(hdr),
+                    "x": xs_c,
+                    "y": ys_c,
+                    "color": "#64748B",
+                    "line_style": "dash",
+                    "line_width_pt": 1.1 if eff_target == "journal" else 1.8,
+                    "marker_style": "none",
+                    "meta": {"skip_legend": True},
+                })
+            continue
+
+        if role == "uncertainty_or_fit":
+            h_low = hdr.lower()
+            is_err_col = any(tok in h_low for tok in ("std", "sd", "err", "sigma", "sem", "ci"))
+            if is_err_col:
+                # Attach as y_err to previous main series if length matches; otherwise skip noise column
+                if main_series and len(main_series[-1].get("y") or []) == len(ys_c):
+                    main_series[-1]["y_err"] = ys_c
+                continue
+            col = non_black_pal[pal_cursor % len(non_black_pal)]
+            pal_cursor += 1
+            main_series.append({
+                "name": _sanitize_series_name(hdr),
+                "x": xs_c,
+                "y": ys_c,
+                "color": col,
+                "line_style": "solid",
+                "line_width_pt": lw_hero,
+                "marker_style": "none",
+            })
+            continue
+
+        if scene_id == "mlip_parity":
+            col = non_black_pal[pal_cursor % len(non_black_pal)]
+            mk = peer_markers[pal_cursor % len(peer_markers)]
+            pal_cursor += 1
+            scatter_series.append({
+                "name": _sanitize_series_name(hdr),
+                "x": xs_c,
+                "y": ys_c,
+                "color": col,
+                "line_style": "none",
+                "marker_style": mk,
+                "marker_size_pt": mk_sz,
+            })
+            continue
+
+        if scene_id == "arrhenius_transport":
+            col = "#000000" if role == "truth_anchor" else non_black_pal[pal_cursor % len(non_black_pal)]
+            if role != "truth_anchor":
+                pal_cursor += 1
+            scatter_series.append({
+                "name": _sanitize_series_name(hdr),
+                "x": xs_c,
+                "y": ys_c,
+                "color": col,
+                "line_style": "none",
+                "marker_style": "circle_open",
+                "marker_size_pt": mk_sz,
+            })
+            continue
+
+        if scene_id == "dft_defect_formation":
+            h_low = hdr.lower()
+            if any(tok in h_low for tok in ("env", "hull", "min")):
+                has_explicit_envelope = True
+                main_series.insert(0, {
+                    "name": _sanitize_series_name(hdr),
+                    "x": xs_c,
+                    "y": ys_c,
+                    "color": "#000000",
+                    "line_style": "solid",
+                    "line_width_pt": lw_hero + 0.4,
+                    "marker_style": "none",
+                })
+            else:
+                defect_charge_ys.append((xs_c, ys_c))
+                col = non_black_pal[pal_cursor % len(non_black_pal)]
+                ls = peer_styles[peer_cursor % 3]  # dash / dot / dash_dot for metastable branches
+                pal_cursor += 1
+                peer_cursor += 1
+                main_series.append({
+                    "name": _sanitize_series_name(hdr),
+                    "x": xs_c,
+                    "y": ys_c,
+                    "color": col,
+                    "line_style": ls,
+                    "line_width_pt": lw_peer,
+                    "marker_style": "none",
+                })
+            continue
+
+        if role == "truth_anchor":
+            scatter_series.append({
+                "name": _sanitize_series_name(hdr),
+                "x": xs_c,
+                "y": ys_c,
+                "color": "#000000",
+                "line_style": "none",
+                "marker_style": "circle_open",
+                "marker_size_pt": mk_sz,
+            })
+        elif role == "primary_hero":
+            col = non_black_pal[pal_cursor % len(non_black_pal)]
+            pal_cursor += 1
+            main_series.append({
+                "name": _sanitize_series_name(hdr),
+                "x": xs_c,
+                "y": ys_c,
+                "color": col,
+                "line_style": "solid",
+                "line_width_pt": lw_hero,
+                "marker_style": "none",
+            })
+        else:
+            col = non_black_pal[pal_cursor % len(non_black_pal)]
+            ls = peer_styles[peer_cursor % len(peer_styles)]
+            pal_cursor += 1
+            peer_cursor += 1
+            main_series.append({
+                "name": _sanitize_series_name(hdr),
+                "x": xs_c,
+                "y": ys_c,
+                "color": col,
+                "line_style": ls,
+                "line_width_pt": lw_peer,
+                "marker_style": "none",
+            })
+
+    # Synthesize thermodynamic lower envelope if defect CSV lacked an explicit Envelope column
+    if scene_id == "dft_defect_formation" and (not has_explicit_envelope) and len(defect_charge_ys) >= 2:
+        ref_x = defect_charge_ys[0][0]
+        if all(len(pair[0]) == len(ref_x) for pair in defect_charge_ys):
+            env_y = [round(min(pair[1][i] for pair in defect_charge_ys), 4) for i in range(len(ref_x))]
+            main_series.insert(0, {
+                "name": "Envelope",
+                "x": ref_x,
+                "y": env_y,
+                "color": "#000000",
+                "line_style": "solid",
+                "line_width_pt": lw_hero + 0.4,
+                "marker_style": "none",
+            })
+
+    # Scene-specific axes, reference lines, highlights, and canvas_aspect
+    x_lbl, x_unit = _strip_unit_from_header(headers[x_idx] if x_idx < len(headers) else "X")
+    first_y_hdr = headers[selected_y_indices[0]] if selected_y_indices else "Y"
+    y_lbl, y_unit = _strip_unit_from_header(first_y_hdr)
+    if scene_id == "dft_defect_formation":
+        y_lbl = "Formation energy E_f"
+        y_unit = y_unit or "eV"
+    elif scene_id == "arrhenius_transport":
+        y_lbl = y_lbl or "Diffusivity"
+    elif scene_id == "device_iv_transfer":
+        y_lbl = y_lbl or "Drain current I_DS"
+    elif scene_id == "phonon_dispersion_phdos":
+        y_lbl = "Frequency"
+        y_unit = y_unit or "THz"
+
+    x_axis: Dict[str, Any] = {"label": x_lbl, "unit": x_unit}
+    y1_axis: Dict[str, Any] = {"label": y_lbl, "unit": y_unit}
+    highlights: List[Dict[str, Any]] = []
+    canvas_aspect = aspect if (aspect and aspect != "standard") else None
+    extra_top: Dict[str, Any] = {}
+    extra_panel: Dict[str, Any] = {}
+
+    if scene_id == "dft_defect_formation":
+        eg = float(axis_sugg.get("band_gap_ev") or (max(all_x) if all_x else 5.6))
+        x_axis["limits"] = [0.0, round(eg, 3)]
+        extra_top["band_gap_ev"] = round(eg, 3)
+        extra_panel["band_gap_ev"] = round(eg, 3)
+    elif scene_id == "phonon_dispersion_phdos":
+        if axis_sugg.get("y_min_preserve_imaginary") is not None and all_y:
+            y_lo = float(axis_sugg["y_min_preserve_imaginary"])
+            y_hi = round(max(all_y) * 1.12 + 0.5, 2)
+            y1_axis["limits"] = [y_lo, y_hi]
+            highlights.append({
+                "axis": "y",
+                "y_min": y_lo,
+                "y_max": 0.0,
+                "color": "#FEE2E2",
+                "transparency": 65,
+                "label": "Imaginary",
+            })
+        if all_x:
+            x_axis["k_ticks"] = [
+                {"pos": round(min(all_x), 4), "label": "\\g(G)"},
+                {"pos": round(max(all_x), 4), "label": "X"},
+            ]
+    elif scene_id == "mlip_parity":
+        sym = axis_sugg.get("symmetric_xy_limits")
+        if not sym and all_x and all_y:
+            lo = min(min(all_x), min(all_y))
+            hi = max(max(all_x), max(all_y))
+            pad = max(1e-6, 0.05 * (hi - lo))
+            sym = [round(lo - pad, 4), round(hi + pad, 4)]
+        if sym:
+            x_axis["limits"] = list(sym)
+            y1_axis["limits"] = list(sym)
+            if not any("y=x" in str(s.get("name", "")).lower() for s in ref_series):
+                ref_series.append({
+                    "name": "Ideal y=x",
+                    "x": [sym[0], sym[1]],
+                    "y": [sym[0], sym[1]],
+                    "color": "#222222",
+                    "line_style": "dash",
+                    "line_width_pt": 1.2 if eff_target == "journal" else 2.2,
+                    "marker_style": "none",
+                    "meta": {"skip_legend": True},
+                })
+        canvas_aspect = canvas_aspect or "square_1x1"
+    elif scene_id == "arrhenius_transport":
+        y1_axis["scale"] = "log10"
+    elif scene_id == "device_iv_transfer":
+        if axis_sugg.get("y1_scale") == "log10":
+            y1_axis["scale"] = "log10"
+    elif scene_id == "md_rdf":
+        if axis_sugg.get("x_min_trim_dead_zone") is not None and all_x:
+            x_axis["limits"] = [float(axis_sugg["x_min_trim_dead_zone"]), round(max(all_x), 3)]
+        if all_x and not any("g=1" in str(s.get("name", "")).lower() for s in ref_series):
+            ref_series.append({
+                "name": "Bulk g=1",
+                "x": [min(all_x), max(all_x)],
+                "y": [1.0, 1.0],
+                "color": "#777777",
+                "line_style": "dash",
+                "line_width_pt": 0.9 if eff_target == "journal" else 1.4,
+                "marker_style": "none",
+                "meta": {"skip_legend": True},
+            })
+
+    layers: List[Dict[str, Any]] = []
+    if ref_series:
+        layers.append({"mark": "line_scatter", "series": ref_series})
+    if main_series:
+        layers.append({"mark": "line_scatter", "series": main_series})
+    if scatter_series:
+        layers.append({"mark": "scatter", "series": scatter_series})
+
+    # Smart empty-corner legend placement based on actual plotted series coordinates
+    def _pick_auto_legend() -> str:
+        if scene_id == "mlip_parity":
+            return "interior_upper_left"
+        plotted = main_series + scatter_series
+        if not plotted or not all_x or not all_y:
+            return "interior_upper_right"
+        xlo, xhi = (x_axis.get("limits") or [min(all_x), max(all_x)])[:2]
+        ylo, yhi = (y1_axis.get("limits") or [min(all_y), max(all_y)])[:2]
+        dx = max(1e-12, float(xhi) - float(xlo))
+        dy = max(1e-12, float(yhi) - float(ylo))
+        is_log_y = (y1_axis.get("scale") == "log10")
+        import math as _m
+        if is_log_y:
+            pos_y = [v for v in all_y if v > 0]
+            if pos_y:
+                ylo_l, yhi_l = _m.log10(min(pos_y)), _m.log10(max(pos_y))
+                dy_l = max(1e-12, yhi_l - ylo_l)
+            else:
+                is_log_y = False
+        corners = {
+            "interior_upper_left": (0.0, 0.42, 0.58, 1.0),
+            "interior_upper_right": (0.58, 1.0, 0.58, 1.0),
+            "interior_lower_right": (0.58, 1.0, 0.0, 0.42),
+            "interior_lower_left": (0.0, 0.42, 0.0, 0.42),
+        }
+        hits = {k: 0 for k in corners}
+        for s in plotted:
+            sxs, sys_v = s.get("x") or [], s.get("y") or []
+            for xv, yv in zip(sxs, sys_v):
+                xn = (float(xv) - float(xlo)) / dx
+                if is_log_y and float(yv) > 0:
+                    yn = (_m.log10(float(yv)) - ylo_l) / dy_l
+                else:
+                    yn = (float(yv) - float(ylo)) / dy
+                for cname, (cx0, cx1, cy0, cy1) in corners.items():
+                    if cx0 <= xn <= cx1 and cy0 <= yn <= cy1:
+                        hits[cname] += 1
+        return min(corners.keys(), key=lambda c: hits[c])
+
+    fig_title = title or f"{plan.get('scene_label') or dp.stem}"
+    panel_obj: Dict[str, Any] = {
+        "panel_id": f"panel_{scene_id}",
+        "title": fig_title,
+        "x_axis": x_axis,
+        "y1_axis": y1_axis,
+        "legend_style": _pick_auto_legend(),
+        "layers": layers,
+        **extra_panel,
+    }
+    if highlights:
+        panel_obj["highlight_bands"] = highlights
+
+    cfg: Dict[str, Any] = {
+        "$schema": SCHEMA_PATH_POSIX,
+        "mode": "chart_grammar",
+        "title": fig_title,
+        "output_dir": out_dir,
+        "theme": t_key,
+        "style_preset": eff_style,
+        "journal_spec": jspec,
+        "nrows": 1,
+        "ncols": 1,
+        "show_legend": True,
+        "panels": [panel_obj],
+        "export": exp,
+        **extra_top,
+    }
+    if canvas_aspect:
+        cfg["canvas_aspect"] = canvas_aspect
+
+    if color_lock:
+        cfg = apply_entity_color_lock(cfg, color_lock)
+    cfg = _enforce_visual_weight_floor(cfg, eff_target)
+    return cfg, plan
+
 

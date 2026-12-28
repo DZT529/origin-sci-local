@@ -71,12 +71,12 @@ if ($RawArgs.Count -eq 0 -or $RawArgs[0] -in @("help", "--help", "-h", "/?")) {
     $helpObj = [ordered]@{
         status      = "ok"
         skill       = "origin-sci-local"
-        version     = "1.7.0"
+        version     = "1.8.0"
         python_exe  = $Py
         commands    = [ordered]@{
             workspace_and_health = @("init-workspace <dir>", "doctor [--live]", "sync-junction [-CheckOnly] [-AllAgents]", "switch-origin", "self-test [--quick|--live]")
             data_and_style       = @("inspect-intent <file> [--intent ...] [--journal ...]", "ingest-data <file> [--metrics] [--convert-unit eV_to_meV|meV_to_eV|A_to_nm|nm_to_A]", "recommend-style [--data-type ...] [--journal ...]", "audit-palette --palette <name>", "inspect <file>")
-            scaffold_and_guard   = @("init-preset <tpl_id|--list> --target journal|ppt --theme <theme> [--data <file>] [--color-lock] --out <cfg.json>", "validate <cfg.json...> [--target journal|ppt] [--fix]")
+            scaffold_and_guard   = @("init-preset <auto|tpl_id|--list> --target journal|ppt --theme <theme> [--data <file>] [--intent ...] [--aspect standard|wide_2x1|dos_narrow|square_1x1] [--color-lock] --out <cfg.json>", "validate <cfg.json...> [--target journal|ppt] [--fix]")
             plot_and_deliver     = @("run <cfg.json>", "run-parallel <cfg.json...> [--resume] [--recycle-every 4]", "plot-and-compose <cfg.json...> --layout 1x2 --width-mm 180 --out <composite.png>", "compose --panels <img...> --layout ... --out-png ...", "plot-and-embed <cfg.json...> --target ppt --pptx <slides.pptx> --slide-mode grid_1x2", "embed-ppt --opju <file...> --pptx <out.pptx>", "build-hybrid --inputs <POSCAR/.opju...> --pptx <out.pptx>", "audit-pdf <file.pdf>")
         }
         exit_codes  = [ordered]@{

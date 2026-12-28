@@ -59,7 +59,8 @@
       "enum": [
         "standard",
         "wide_2x1",
-        "dos_narrow"
+        "dos_narrow",
+        "square_1x1"
       ],
       "default": "standard"
     },

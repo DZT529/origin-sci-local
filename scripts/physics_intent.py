@@ -291,6 +291,7 @@ def classify_column_roles(
 ) -> List[Dict[str, Any]]:
     """Classify each column into an explicit scientific plotting role."""
     roles: List[Dict[str, Any]] = []
+    x_assigned = False
     hero_assigned = False
 
     for idx, hdr in enumerate(headers):
@@ -299,10 +300,14 @@ def classify_column_roles(
         st = col_stats[idx] if idx < len(col_stats) else {"is_numeric": False}
         unit = _extract_unit(h_clean)
 
-        if idx == 0:
+        if _DROP_AUX_COL_RE.match(h_clean):
+            role = "reference_or_dropped"
+            action = "Auxiliary index/metadata column: keep out of plot."
+        elif not x_assigned:
             role = "x_domain"
+            x_assigned = True
             action = "Bind as primary X axis (or shared Energy Y axis for vertical PDOS)."
-        elif _REF_COL_RE.match(h_clean) or _DROP_AUX_COL_RE.match(h_clean):
+        elif _REF_COL_RE.match(h_clean):
             role = "reference_or_dropped"
             action = "Draw as dashed guide with meta.skip_legend=true, or keep out of plot."
         elif _UNC_FIT_COL_RE.search(h_clean):

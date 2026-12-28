@@ -574,6 +574,28 @@ def _harmonize_axis_tick_label_pt(app: Any, gl: Any) -> bool:
     return False
 
 
+def compute_square_layer_box(
+    page_w: float,
+    page_h: float,
+    *,
+    height_pct: float = 68.0,
+    top_pct: float = 11.0,
+) -> Tuple[float, float, float, float]:
+    """Compute (left_pct, top_pct, width_pct, height_pct) in Origin layer.unit=1 (% of page)
+    so the inner plot box is a strict physical 1:1 square (width_mm == height_mm)."""
+    pw = float(page_w) if page_w and page_w > 0 else 89.0
+    ph = float(page_h) if page_h and page_h > 0 else 67.0
+    h_pct = max(30.0, min(80.0, float(height_pct)))
+    w_pct = round(h_pct * (ph / pw), 3)
+    if w_pct > 76.0:
+        w_pct = 76.0
+        h_pct = round(w_pct * (pw / ph), 3)
+    left_pct = round(max(20.0, (100.0 - w_pct) * 0.52), 2)
+    if left_pct + w_pct > 95.0:
+        left_pct = round(max(16.0, 95.0 - w_pct), 2)
+    return (left_pct, round(float(top_pct), 2), w_pct, round(h_pct, 3))
+
+
 def _query_layer_and_obj_page_pct(
     op: Any,
     app: Any,
@@ -1721,8 +1743,28 @@ def polish_live_project(
                                     legend_polished = True
                                 # Native wide_2x1 hero page geometry (matches physical font size of 3x 4:3 subpanels below in hero_top_1x3)
                                 canvas_aspect = str(meta.get("canvas_aspect") or "standard").strip().lower()
+                                _p_geom_cfg = p_cfg_step if isinstance(p_cfg_step, dict) else {}
+                                _y1_geom_cfg = _p_geom_cfg.get("y1_axis") if isinstance(_p_geom_cfg.get("y1_axis"), dict) else {}
+                                _y1_is_log_geom = str(_y1_geom_cfg.get("scale") or "").strip().lower() == "log10"
                                 if li == 0 and canvas_aspect == "dos_narrow" and len(gp) == 1 and (not is_multi_panel):
                                     gl.lt_exec("layer.unit = 1; layer.left = 10.0; layer.width = 48.0; layer.x.label.pt = 13.5; if (exist(xb, 16)) { xb.fsize = 15.0; }; if (exist(Legend, 16)) { Legend.fsize = 12.5; };")
+                                    legend_polished = True
+                                elif li == 0 and canvas_aspect == "square_1x1" and len(gp) == 1 and (not is_multi_panel):
+                                    try:
+                                        _pw_sq = float(app.LT_evaluate("page.width"))
+                                        _ph_sq = float(app.LT_evaluate("page.height"))
+                                    except Exception:
+                                        _pw_sq, _ph_sq = 89.0, 67.0
+                                    _sq_l, _sq_t, _sq_w, _sq_h = compute_square_layer_box(
+                                        _pw_sq,
+                                        _ph_sq,
+                                        height_pct=68.0 if is_ppt_page else 67.0,
+                                        top_pct=10.5 if is_ppt_page else 11.0,
+                                    )
+                                    gl.lt_exec(
+                                        f"layer.unit = 1; layer.left = {_sq_l}; layer.top = {_sq_t}; "
+                                        f"layer.width = {_sq_w}; layer.height = {_sq_h};"
+                                    )
                                     legend_polished = True
                                 elif li == 0 and canvas_aspect == "wide_2x1" and len(gp) == 1 and (not is_multi_panel):
                                     op.lt_exec(f'win -a "{gname}"; page.width = page.width * 2.15; page.height = page.height * 0.92;')
@@ -1731,6 +1773,10 @@ def polish_live_project(
                                 # Expand legacy non-chart_grammar single-panel PPT plot area without disturbing chart_grammar overlay coordinates
                                 elif li == 0 and is_ppt_page and mode_lc != "chart_grammar" and len(gp) == 1 and (not is_multi_panel) and (not arch_applied.startswith("semi_")) and mode_lc not in ("matrix_heatmap", "dumbbell_slope_plot", "forest_ci", "forest_ci_plot", "forest_ablation_plot"):
                                     gl.lt_exec("layer.unit = 1; layer.left = 17.5; layer.top = 5.0; layer.width = 77.5; layer.height = 71.5;")
+                                    legend_polished = True
+                                elif li == 0 and _y1_is_log_geom and canvas_aspect == "standard" and len(gp) == 1 and (not is_multi_panel) and (not is_ppt_page):
+                                    # Extra left clearance for wide scientific-notation log10 tick labels (10^-9 .. 10^-3) so YL never bridges ticks
+                                    gl.lt_exec("layer.unit = 1; layer.left = 22.5; layer.width = 70.5; if (exist(yl, 16)) { yl.left = page.width * 0.038; };")
                                     legend_polished = True
                                 if li == 0 and (not is_multi_panel) and len(gp) in (1, 2):
                                     if cfg_y_rich:
@@ -2037,11 +2083,14 @@ def polish_live_project(
                                     fsz = float(hb.get("fsize", 14.0 if is_ppt_ann else base_j_fs))
                                     ln_obj = f"HBandLbl{lyr_idx + 1}_{bi}"
                                     if is_y_band:
-                                        xm_val = x_from_a + (x_to_a - x_from_a) * yfrac
-                                        yl_val = 0.5 * (v1 + v2)
+                                        xfrac_yb = float(hb.get("label_x_frac", 0.78))
+                                        vc1 = max(min(y_from_a, y_to_a), min(max(y_from_a, y_to_a), v1))
+                                        vc2 = max(min(y_from_a, y_to_a), min(max(y_from_a, y_to_a), v2))
+                                        xm_val = x_from_a + (x_to_a - x_from_a) * xfrac_yb
+                                        yl_val = 0.5 * (vc1 + vc2)
                                         pos_cmd = (
-                                            f'double _xm = layer.x.from + (layer.x.to - layer.x.from) * {yfrac}; '
-                                            f'double _yl = ({v1} + {v2}) / 2.0; '
+                                            f'double _xm = layer.x.from + (layer.x.to - layer.x.from) * {xfrac_yb}; '
+                                            f'double _yl = ({vc1} + {vc2}) / 2.0; '
                                         )
                                     else:
                                         xm_val = 0.5 * (v1 + v2)
@@ -2069,11 +2118,11 @@ def polish_live_project(
                                         raw_yf_b = _axis_frac_raw(yl_val, y_from_a, y_to_a, is_log=y_log_a)
                                         tgt_lb = (ll_b + _axis_frac(xm_val, x_from_a, x_to_a, is_log=x_log_a) * lw_b) - 0.5 * ow_b
                                         tgt_tb = (lt_b + (1.0 - _axis_frac(yl_val, y_from_a, y_to_a, is_log=y_log_a)) * lh_b) - 0.5 * oh_b
-                                        pad_bx = max(1.0, 0.025 * lw_b)
-                                        pad_by = max(1.0, 0.026 * lh_b)
+                                        pad_bx = max(2.4, 0.045 * lw_b) if is_y_band else max(1.0, 0.025 * lw_b)
+                                        pad_by = max(1.2, 0.03 * lh_b)
                                         cl_b = max(ll_b + pad_bx, min(ll_b + lw_b - pad_bx - ow_b, tgt_lb))
                                         ct_b = max(lt_b + pad_by, min(lt_b + lh_b - pad_by - oh_b, tgt_tb))
-                                        if abs(cl_b - ol_b) > 0.12 or abs(ct_b - ot_b) > 0.12:
+                                        if abs(cl_b - ol_b) > 0.10 or abs(ct_b - ot_b) > 0.10:
                                             xf_b = raw_xf_b + (cl_b - ol_b) / lw_b
                                             yf_b = raw_yf_b - (ct_b - ot_b) / lh_b
                                             nx_b = _frac_to_axis_raw(xf_b, x_from_a, x_to_a, is_log=x_log_a)

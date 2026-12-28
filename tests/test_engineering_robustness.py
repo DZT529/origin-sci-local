@@ -405,12 +405,12 @@ def test_repo_zero_bom_zero_hardcoded_user_and_progressive_disclosure():
 def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_path: Path):
     import style_advisor
 
-    # 1. Software & version self-consistency (v1.7.0 across pyproject, local_guard, themes, scenario_rules)
+    # 1. Software & version self-consistency (v1.8.0 across pyproject, local_guard, themes, scenario_rules)
     pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.7.0"' in pyproject_txt
-    assert local_guard.SKILL_VERSION == "1.7.0"
+    assert 'version = "1.8.0"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.8.0"
     hc = local_guard.health_check()
-    assert hc["version"] == "1.7.0"
+    assert hc["version"] == "1.8.0"
     assert isinstance(hc["upstream_pipeline_ok"], bool)
     if not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
         assert hc["upstream_pipeline_ok"] is True
@@ -789,7 +789,7 @@ def test_v17_physics_intent_engine_and_five_guardrails(tmp_path: Path):
     sys.path.insert(0, str(REPO_ROOT / "mcp"))
     import server as mcp_server  # noqa: E402
 
-    assert local_guard.SKILL_VERSION == "1.7.0"
+    assert local_guard.SKILL_VERSION == "1.8.0"
 
     # 1. All 8 physical scenes + fallback classification + column role assignment
     cases = [
@@ -920,3 +920,81 @@ def test_v17_physics_intent_engine_and_five_guardrails(tmp_path: Path):
     assert "DEVICE_SUBTHRESHOLD_SQUASHED" in {e["code"] for e in v_dev["blocking_errors"]}
     assert local_guard.validate_config(dev_p, target="journal", fix=True)["status"] == "ok"
     assert json.loads(dev_p.read_text(encoding="utf-8"))["panels"][0]["y1_axis"]["scale"] == "log10"
+
+
+def test_v18_auto_intent_compiler_square_parity_and_polish_geometry(tmp_path: Path):
+    import opju_polish
+
+    # 1. Strict physical 1:1 square layer box math
+    l_pct, t_pct, w_pct, h_pct = opju_polish.compute_square_layer_box(89.0, 65.0)
+    phys_w = 89.0 * (w_pct / 100.0)
+    phys_h = 65.0 * (h_pct / 100.0)
+    assert abs(phys_w - phys_h) / phys_h < 0.01
+    assert 15.0 <= l_pct <= 45.0 and 8.0 <= t_pct <= 20.0
+
+    # 2. tpl_parity_scatter defaults to canvas_aspect == "square_1x1" and passes schema + validate
+    par_p = tmp_path / "parity_sq.json"
+    res_par = local_guard.init_preset("tpl_parity_scatter", par_p, target="journal")
+    assert res_par["status"] == "ok"
+    par_cfg = json.loads(par_p.read_text(encoding="utf-8"))
+    assert par_cfg.get("canvas_aspect") == "square_1x1"
+    assert local_guard.validate_config(par_p, target="journal")["status"] == "ok"
+
+    # 3. init-preset auto --data across 4 representative raw CSVs -> zero blocking errors out-of-the-box
+    csv_cases = [
+        (
+            "defect_raw.csv",
+            "idx,E_F - E_VBM (eV),Vo2+ (eV),Vo+ (eV),Vo0 (eV)\n"
+            "0,0.0,-1.2,2.15,6.1\n1,2.0,2.8,4.15,6.1\n2,3.5,5.8,5.65,6.1\n3,5.6,10.0,7.75,6.1\n",
+            "dft_defect_formation",
+            "HSE06 oxygen vacancy formation energy",
+        ),
+        (
+            "parity_raw.csv",
+            "DFT energy (eV/atom),DPA-3 energy (eV/atom),Ideal y=x\n"
+            "-9.50,-9.49,-9.50\n-9.30,-9.31,-9.30\n-9.10,-9.09,-9.10\n-8.95,-8.96,-8.95\n",
+            "mlip_parity",
+            "MLIP parity",
+        ),
+        (
+            "arrhenius_raw.csv",
+            "1000/T (K^-1),D_exp (cm^2/s),Arrhenius_fit\n"
+            "0.6,1.2e-4,1.1e-4\n0.9,3.5e-6,3.8e-6\n1.2,1.1e-7,1.0e-7\n1.5,3.2e-9,3.4e-9\n",
+            "arrhenius_transport",
+            "Arrhenius diffusivity",
+        ),
+        (
+            "phonon_raw.csv",
+            "k-path,Soft_Mode (THz),Acoustic (THz)\n"
+            "0.0,-1.8,0.0\n0.5,-0.4,3.2\n1.0,2.1,6.5\n",
+            "phonon_dispersion_phdos",
+            "phonon dispersion",
+        ),
+    ]
+    for fname, content, exp_scene, hint in csv_cases:
+        csv_p = tmp_path / fname
+        csv_p.write_text(content, encoding="utf-8")
+        out_cfg = tmp_path / f"{csv_p.stem}.json"
+        r_auto = local_guard.init_preset(
+            "auto",
+            out_cfg,
+            target="journal",
+            data_path=csv_p,
+            intent_hint=hint,
+            output_dir=str(tmp_path / f"out_{csv_p.stem}"),
+        )
+        assert r_auto["status"] == "ok", f"auto failed for {fname}: {r_auto}"
+        assert r_auto["scene_id"] == exp_scene
+        v_res = local_guard.validate_config(out_cfg, target="journal")
+        assert v_res["status"] == "ok", f"validate failed for {fname}: {v_res['blocking_errors']}"
+        cfg_obj = json.loads(out_cfg.read_text(encoding="utf-8"))
+        if exp_scene == "mlip_parity":
+            assert cfg_obj.get("canvas_aspect") == "square_1x1"
+        if exp_scene == "arrhenius_transport":
+            assert cfg_obj["panels"][0]["y1_axis"]["scale"] == "log10"
+        if exp_scene == "dft_defect_formation":
+            # idx dropped, Envelope auto-synthesized as first solid series
+            s_names = [s["name"] for lyr in cfg_obj["panels"][0]["layers"] for s in lyr["series"]]
+            assert "idx" not in s_names
+            assert "Envelope" in s_names
+

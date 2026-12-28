@@ -1,9 +1,9 @@
 ---
 name: origin-sci-local
-description: 本机首选 OriginPro 2025b/2026 科研绘图、顶刊多图拼版与 PowerPoint 可编辑 OLE 装配技能（v1.7.0，解耦构建于 origin-sci-pipeline v9.6 之上，新图制作优先调用本技能）。内置物理意图与逐列语义角色识别引擎（8 大物理场景 + 6 类列角色）、9 项确定性物理护栏（能带/DOS/缺陷形成能/声子虚频/Parity 等轴/Arrhenius/器件亚阈值）、“主模型物理意图指挥 + 文献参考图品味提取 + VLM 实跑视觉复盘”闭环、非对称共 Y 轴 Band+PDOS 联立机制、VASP/LAMMPS/脏 CSV 数据适配器、全论文跨图实体锁色、10 套顶刊出版级主题、智能空角图例避让与框内防越界门禁、原生 Origin C 高亮带/标注卡、5 层防卡死单会话 COM 队列、180/183mm 零漂移拼版大图与 16:9 可编辑 OLE PPTX。触发词：科研绘图、论文出图、Origin出图、OriginPro、.opju、Nature配色、NC/npj风格、Joule/Cell风格、论文拼图、能带图、Band+PDOS、缺陷形成能、声子谱、Parity对角图、NEB势垒图、Arrhenius、器件转移特性、DFT/MLIP对比图、LAMMPS/RDF/CDF/DOS绘图、图表嵌入PPT、可编辑OLE图表。
+description: 本机首选 OriginPro 2025b/2026 科研绘图、顶刊多图拼版与 PowerPoint 可编辑 OLE 装配技能（v1.8.0，解耦构建于 origin-sci-pipeline v9.6 之上，新图制作优先调用本技能）。内置物理意图与逐列语义角色识别引擎（8 大物理场景 + 6 类列角色）及 `init-preset auto --data` 一键编译器、9 项确定性物理护栏（能带/DOS/缺陷形成能/声子虚频/Parity 几何 1:1 等轴/Arrhenius/器件亚阈值）、“主模型物理意图指挥 + 文献参考图品味提取 + VLM 实跑视觉复盘”闭环、非对称共 Y 轴 Band+PDOS 联立机制、VASP/LAMMPS/脏 CSV 数据适配器、全论文跨图实体锁色、10 套顶刊出版级主题、智能空角图例避让与框内防越界门禁、原生 Origin C 高亮带/标注卡、5 层防卡死单会话 COM 队列、180/183mm 零漂移拼版大图与 16:9 可编辑 OLE PPTX。触发词：科研绘图、论文出图、Origin出图、OriginPro、.opju、Nature配色、NC/npj风格、Joule/Cell风格、论文拼图、能带图、Band+PDOS、缺陷形成能、声子谱、Parity对角图、NEB势垒图、Arrhenius、器件转移特性、DFT/MLIP对比图、LAMMPS/RDF/CDF/DOS绘图、图表嵌入PPT、可编辑OLE图表。
 ---
 
-# OriginSci Local (`origin-sci-local` v1.7.0) — 物理意图驱动闭环工作流
+# OriginSci Local (`origin-sci-local` v1.8.0) — 物理意图驱动闭环工作流
 
 > **统一入口（`<LOCAL>`）**：`$local = Join-Path $env:USERPROFILE '.claude\skills\origin-sci-local\scripts\invoke_local.ps1'`，一律通过 `pwsh -NoProfile -File $local <subcommand> ...` 调用（自动绑定 `hfo2-plot` Python 环境与 UTF-8 管道，**所有子命令 `stdout` 均输出单一合法 JSON**，进度日志仅输出至 `stderr`）。
 
@@ -48,12 +48,15 @@ pwsh -NoProfile -File $local doctor                          # 检查 Origin COM
    - **主角 vs 基线** → `nature_hero_accent` ｜ **连续扫描** → `crameri_batlow` ｜ **PRL 衬线** → `aps_prl_serif` ｜ **IEEE 黑白** → `ieee_bw_safe`
    - 完整 26 个 `tpl_*` 模板列映射与版式表见 [references/templates_and_themes.md](references/templates_and_themes.md)。
 
-### 第 3 步：生成锁色配置与确定性物理护栏校验
+### 第 3 步：生成锁色配置（或 `auto` 物理意图一键编译）与确定性物理护栏校验
 ```powershell
+pwsh -NoProfile -File $local init-preset auto --data .\00_raw\defect_ef.csv --intent "HSE06 defect formation" `
+  --journal nature_materials --color-lock .\paper_colors.json --output-dir .\02_build\fig_auto --out .\01_configs\fig_auto.json
 pwsh -NoProfile -File $local init-preset tpl_dft_band --target journal --theme nature_materials_airy `
   --color-lock .\paper_colors.json --output-dir .\02_build\fig_band --out .\01_configs\fig_band.json
 pwsh -NoProfile -File $local validate .\01_configs\fig_band.json .\01_configs\fig_pdos.json --target journal --fix
 ```
+- **一键物理意图编译（`init-preset auto --data`）**：自动消费 `physics_intent` 的 8 大物理场景与 6 类列角色，自动过滤辅助列、为参考线打标 `skip_legend`、为 Parity 启用 `canvas_aspect: "square_1x1"`（真正几何 1:1 `45°` 正方形内框）、为 Arrhenius/器件转移自动设 `log10` 并预留左轴标题净空，直接产出零护栏报错配置。
 - **全论文跨图锁色（`--color-lock`）**：按实体名锁定 `DFT/Exp`、`DPA-3`、`MACE`、`NEP4`、`CHGNet`、`Control`，缺项不串色。
 - **确定性物理护栏（`validate --fix`）**：除大小写、字号下限、`log10` 非正值与标注格式外，自动拦截并辅助修复 9 类物理绘图缺陷：`BAND_NUMERIC_KPATH_AXIS`、`LEGEND_REFERENCE_LINE_LEAK`、`DOS_INGAP_FEATURE_SQUASHED`、`COUPLED_Y_AXIS_MISMATCH`、`DEFECT_EF_OUTSIDE_BANDGAP`、`PHONON_IMAGINARY_MODE_CLIPPED`、`PARITY_ASYMMETRIC_AXES`、`ARRHENIUS_LINEAR_Y_OR_ZIGZAG`、`DEVICE_SUBTHRESHOLD_SQUASHED`。详见 [references/annotations_and_troubleshooting.md](references/annotations_and_troubleshooting.md)。
 

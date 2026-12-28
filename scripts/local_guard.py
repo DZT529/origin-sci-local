@@ -27,7 +27,7 @@ RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
 LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
 SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
-SKILL_VERSION = "1.7.0"
+SKILL_VERSION = "1.8.0"
 SHARED_STATE_DIR = Path(os.path.expanduser("~")) / ".origin_sci_local"
 SHARED_YIELD_FILE = SHARED_STATE_DIR / "com.yield"
 
@@ -881,10 +881,12 @@ def init_preset(
     y_cols: Optional[List[str]] = None,
     aspect: str = "standard",
     color_lock: Any = False,
+    intent_hint: str = "",
+    journal: str = "nature",
 ) -> Dict[str, Any]:
     presets = _load_json(PRESETS_PATH)
 
-    # 1. Check dedicated scientific chart templates (tpl_*)
+    # 1. Check dedicated scientific chart templates (tpl_*) or auto intent compiler
     if str(LOCAL_ROOT / "scripts") not in sys.path:
         sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
     import chart_templates  # type: ignore
@@ -898,6 +900,49 @@ def init_preset(
             "default_theme": chart_templates.get_default_theme_name(),
             "available_themes": sorted(available_themes.keys()),
         }
+
+    if preset_name.strip().lower() == "auto":
+        if not data_path:
+            return {
+                "status": "error",
+                "error_code": "AUTO_REQUIRES_DATA",
+                "message": "init-preset auto requires --data <file> to run physics_intent analysis.",
+            }
+        eff_target = target if target in ("journal", "ppt") else "journal"
+        cfg, plan = chart_templates.build_auto_intent_config(
+            data_path,
+            target=eff_target,
+            title=title,
+            theme_name=theme_name,
+            style_preset=style_preset,
+            palette_name=palette_name,
+            output_dir=output_dir,
+            sheet=sheet,
+            x_col=x_col,
+            y_cols=y_cols,
+            intent_hint=intent_hint,
+            journal=journal,
+            aspect=aspect,
+            color_lock=color_lock,
+        )
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        _save_json(out_path, cfg)
+        res_auto: Dict[str, Any] = {
+            "status": "ok",
+            "preset": "auto",
+            "scene_id": plan.get("scene_id"),
+            "scene_confidence": plan.get("confidence"),
+            "target": eff_target,
+            "theme": cfg.get("theme"),
+            "style_preset": cfg.get("style_preset"),
+            "canvas_aspect": cfg.get("canvas_aspect", "standard"),
+            "output_config": str(out_path.resolve()),
+            "column_roles": plan.get("column_roles"),
+            "physical_intent_brief_lines": plan.get("physical_intent_brief_lines"),
+        }
+        if cfg.get("color_lock_applied"):
+            res_auto["color_lock_applied"] = cfg["color_lock_applied"]
+        return res_auto
 
     t_key, eff_style, pal_key, colors = chart_templates.resolve_theme(
         theme_name=theme_name,
@@ -1940,10 +1985,12 @@ def main() -> int:
     p_init.add_argument("--title", default=None)
     p_init.add_argument("--target", choices=["journal", "ppt"], default="journal")
     p_init.add_argument("--theme", default=None)
-    p_init.add_argument("--aspect", choices=["standard", "wide_2x1"], default="standard")
+    p_init.add_argument("--aspect", choices=["standard", "wide_2x1", "dos_narrow", "square_1x1"], default="standard")
     p_init.add_argument("--style-preset", default=None)
     p_init.add_argument("--palette", default=None)
     p_init.add_argument("--data", type=Path, default=None)
+    p_init.add_argument("--intent", default="", help="Optional physics intent hint used by 'init-preset auto --data <file>'")
+    p_init.add_argument("--journal", default="nature", help="Target journal style hint for 'init-preset auto'")
     p_init.add_argument("--sheet", default=None)
     p_init.add_argument("--x-col", default=None)
     p_init.add_argument("--y-cols", nargs="+", default=None)
@@ -2039,6 +2086,8 @@ def main() -> int:
             y_cols=args.y_cols,
             aspect=getattr(args, "aspect", "standard"),
             color_lock=getattr(args, "color_lock", None),
+            intent_hint=getattr(args, "intent", ""),
+            journal=getattr(args, "journal", "nature"),
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["status"] == "ok" else 2
