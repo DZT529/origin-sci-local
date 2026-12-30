@@ -27,7 +27,7 @@ RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
 LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
 SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
-SKILL_VERSION = "1.8.0"
+SKILL_VERSION = "1.9.0"
 SHARED_STATE_DIR = Path(os.path.expanduser("~")) / ".origin_sci_local"
 SHARED_YIELD_FILE = SHARED_STATE_DIR / "com.yield"
 
@@ -108,6 +108,7 @@ SKIP_STRING_KEYS = {
     "theme", "palette", "journal_spec", "canvas_aspect",
     "mode", "panel_id", "coupled_y_group", "table_key", "formats", "crop", "compression",
     "color", "marker_style", "line_style", "legend_style", "mark", "axis",
+    "layout_backend", "align_mode", "align", "scale_elements",
 }
 
 
@@ -142,7 +143,7 @@ def _iter_font_fields(obj: Any, prefix: str = "") -> List[Tuple[str, str, float]
     if isinstance(obj, dict):
         for k, v in obj.items():
             p = f"{prefix}.{k}" if prefix else str(k)
-            if isinstance(v, (int, float)) and any(tok in k.lower() for tok in ("font_size", "fontsize", "_pt")):
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and any(tok in k.lower() for tok in ("font_size", "fontsize", "_pt")):
                 if any(tok in k.lower() for tok in ("axis_title", "title_font", "tick", "legend", "callout", "panel_tag", "label_font")):
                     out.append((p, k.lower(), float(v)))
             else:
@@ -175,7 +176,7 @@ def _fix_obj_recursive(
                 if new_v != v:
                     obj[k] = new_v
                     changes.append(f"case: {p} '{v}' -> '{new_v}'")
-            elif isinstance(v, (int, float)) and any(tok in k.lower() for tok in ("font_size", "fontsize", "_pt")):
+            elif isinstance(v, (int, float)) and not isinstance(v, bool) and any(tok in k.lower() for tok in ("font_size", "fontsize", "_pt")):
                 kl = k.lower()
                 if ("axis_title" in kl or "title_font" in kl) and float(v) < min_axis:
                     obj[k] = min_axis
@@ -1924,14 +1925,24 @@ def health_check() -> Dict[str, Any]:
         m_dir = home_dir.joinpath(*rel_parts)
         ij, jok = _check_directory_junction(m_dir, magpie_dir)
         agent_mirrors[ag_name] = {"exists": m_dir.is_dir(), "is_junction": ij, "target_ok": jok}
-    upstream_ok = any(
-        home_dir.joinpath(*rel_u).is_file()
-        for rel_u in (
-            (".config", "magpie", "library", "skills", "origin-sci-pipeline", "scripts", "run_pipeline.py"),
-            (".claude", "skills", "origin-sci-pipeline", "scripts", "run_pipeline.py"),
-            (".codex", "skills", "origin-sci-pipeline", "scripts", "run_pipeline.py"),
-        )
-    ) or (LOCAL_ROOT.parent / "origin-sci-pipeline" / "scripts" / "run_pipeline.py").is_file()
+    upstream_candidates = [
+        LOCAL_ROOT.parent / "origin-sci-pipeline" / "scripts",
+        home_dir.joinpath(".config", "magpie", "library", "skills", "origin-sci-pipeline", "scripts"),
+        home_dir.joinpath(".claude", "skills", "origin-sci-pipeline", "scripts"),
+        home_dir.joinpath(".codex", "skills", "origin-sci-pipeline", "scripts"),
+    ]
+    upstream_ok = any((cand / "run_pipeline.py").is_file() for cand in upstream_candidates)
+    upstream_version: Optional[str] = None
+    for cand in upstream_candidates:
+        init_py = cand / "__init__.py"
+        if init_py.is_file():
+            try:
+                m_ver = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', init_py.read_text(encoding="utf-8"))
+                if m_ver:
+                    upstream_version = m_ver.group(1).strip()
+                    break
+            except Exception:
+                pass
     notes: List[str] = []
     if claude_dir.exists() and not junction_ok:
         notes.append(
@@ -1956,6 +1967,7 @@ def health_check() -> Dict[str, Any]:
         "version": SKILL_VERSION,
         "python_exe": resolve_python_exe(),
         "upstream_pipeline_ok": upstream_ok,
+        "upstream_pipeline_version": upstream_version,
         "installed_origins": insts,
         "origin_processes": procs,
         "magpie_local_exists": magpie_dir.is_dir(),

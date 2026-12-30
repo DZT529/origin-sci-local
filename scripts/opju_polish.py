@@ -226,6 +226,15 @@ def reset_session_state() -> None:
     _POLISHED_GRAPHS.clear()
 
 
+def invalidate_graph_cache(op: Any, gname: str) -> None:
+    """Clear cached polish state for a specific graph name when a fresh page is rendered on a warm session."""
+    if not gname:
+        return
+    app = getattr(getattr(op, "po", None), "_app", None)
+    if app is not None:
+        _POLISHED_GRAPHS.pop((id(app), str(gname)), None)
+
+
 def _ensure_origin_c_helpers(app: Any) -> bool:
     app_id = id(app)
     if app_id in _OC_LOADED_APPS:
@@ -661,8 +670,20 @@ def _query_layer_and_obj_page_pct(
         return None
 
 
-def _reclamp_legend_in_frame(op: Any, app: Any, gp: Any, gl: Any, layer_idx0: int, *, is_ppt: bool = False) -> bool:
+def _reclamp_legend_in_frame(
+    op: Any,
+    app: Any,
+    gp: Any,
+    gl: Any,
+    layer_idx0: int,
+    *,
+    is_ppt: bool = False,
+    legend_style: str = "",
+) -> bool:
     """Keep interior Legend strictly inside the active layer frame after Legend.fsize scaling."""
+    leg_st_lc = str(legend_style or "").strip().lower()
+    if leg_st_lc in ("shared_band", "above_frame", "outside_right", "page_upper_right", "none"):
+        return False
     measured = _query_layer_and_obj_page_pct(op, app, gp, gl, layer_idx0, "Legend")
     if measured is None:
         return False
@@ -670,7 +691,7 @@ def _reclamp_legend_in_frame(op: Any, app: Any, gp: Any, gl: Any, layer_idx0: in
     cx_p = ol_p + 0.5 * ow_p
     cy_p = ot_p + 0.5 * oh_p
     # Only clamp interior legends (skip external header/page legends deliberately placed above the frame)
-    if not ((ll_p - 4.0) <= cx_p <= (ll_p + lw_p + 4.0) and (lt_p - 1.5) <= cy_p <= (lt_p + lh_p + 3.0)):
+    if not ((ll_p - 9.0) <= cx_p <= (ll_p + lw_p + 9.0) and (lt_p - 1.0) <= cy_p <= (lt_p + lh_p + 3.0)):
         return False
     pad_x = 1.45 if lw_p >= 45.0 else 1.15
     pad_y = 1.35
@@ -690,10 +711,28 @@ def _reclamp_legend_in_frame(op: Any, app: Any, gp: Any, gl: Any, layer_idx0: in
             pass
     min_l = ll_p + pad_x
     max_l = ll_p + lw_p - pad_x - ow_p
-    new_l = max(min_l, min(max_l, ol_p)) if max_l >= min_l else (ll_p + 0.5 * (lw_p - ow_p))
     min_t = lt_p + pad_y
     max_t = lt_p + lh_p - pad_y - oh_p
-    new_t = max(min_t, min(max_t, ot_p)) if max_t >= min_t else ot_p
+    tgt_l = ol_p
+    tgt_t = ot_p
+    if leg_st_lc in ("interior_upper_left", "upper_left"):
+        tgt_l, tgt_t = min_l, min_t
+    elif leg_st_lc in ("interior_upper_right", "upper_right"):
+        tgt_l, tgt_t = max_l, min_t
+    elif leg_st_lc in ("interior_lower_left", "lower_left"):
+        tgt_l, tgt_t = min_l, max_t
+    elif leg_st_lc in ("interior_lower_right", "lower_right"):
+        tgt_l, tgt_t = max_l, max_t
+    new_l = max(min_l, min(max_l, tgt_l)) if max_l >= min_l else (ll_p + 0.5 * (lw_p - ow_p))
+    new_t = max(min_t, min(max_t, tgt_t)) if max_t >= min_t else ot_p
+    try:
+        _bg_cur = int(round(float(app.LT_evaluate("Legend.background"))))
+        _bx_cur = int(round(float(app.LT_evaluate("Legend.box"))))
+        if _bg_cur == 0 and _bx_cur == 0:
+            gl.lt_exec("Legend.background = 4;")
+            changed = True
+    except Exception:
+        pass
     if abs(new_l - ol_p) > 0.15 or abs(new_t - ot_p) > 0.15:
         left_lu = (new_l / 100.0) * pw
         top_lu = (new_t / 100.0) * ph
@@ -1758,12 +1797,57 @@ def polish_live_project(
                                     _sq_l, _sq_t, _sq_w, _sq_h = compute_square_layer_box(
                                         _pw_sq,
                                         _ph_sq,
-                                        height_pct=68.0 if is_ppt_page else 67.0,
-                                        top_pct=10.5 if is_ppt_page else 11.0,
+                                        height_pct=68.0 if is_ppt_page else 62.0,
+                                        top_pct=10.5 if is_ppt_page else 11.8,
                                     )
+                                    _sq_fixed_lt = ""
+                                    if not is_ppt_page:
+                                        try:
+                                            import origin_builder as _ob_sq  # type: ignore
+                                            import origin_project_io as _opio_sq  # type: ignore
+                                            import origin_theme as _ot_sq  # type: ignore
+
+                                            _fix_b = int(round(float(app.LT_evaluate("layer.fixed"))))
+                                        except Exception:
+                                            _fix_b = 1
+                                        if _fix_b != 1:
+                                            try:
+                                                _fac_b = float(app.LT_evaluate("layer.factor"))
+                                                if not math.isfinite(_fac_b) or _fac_b <= 0.0:
+                                                    _fac_b = 1.0
+                                            except Exception:
+                                                _fac_b = 1.0
+                                            try:
+                                                _pw_in_sq, _ph_in_sq, _, _, _ = _opio_sq._page_dimensions_inches(gp)
+                                                _lr_b = _ob_sq._query_layer_rect_page_pct(op, gp, 1, {}, (20.55, 12.18, 72.5, 68.5))
+                                                _sc_b = _ot_sq.compute_origin_layer_scale(
+                                                    max(0.35, _pw_in_sq * (float(_lr_b[2]) / 100.0)),
+                                                    max(0.35, _ph_in_sq * (float(_lr_b[3]) / 100.0)),
+                                                    _pw_in_sq,
+                                                    _ph_in_sq,
+                                                ) * _fac_b
+                                            except Exception:
+                                                _sc_b = 0.78
+                                            _pt_cmds: List[str] = ["layer.fixed = 1; layer.factor = 1;"]
+                                            for _prop_sq in ("layer.x.label.pt", "layer.y.label.pt"):
+                                                try:
+                                                    _rv = float(app.LT_evaluate(_prop_sq))
+                                                    if math.isfinite(_rv) and _rv > 0.0:
+                                                        _pt_cmds.append(f"{_prop_sq} = {round(max(5.5, _rv * _sc_b), 2)};")
+                                                except Exception:
+                                                    pass
+                                            for _go_sq in ("xb", "yl", "Legend"):
+                                                try:
+                                                    if float(app.LT_evaluate(f"exist({_go_sq}, 16)")) > 0:
+                                                        _gv = float(app.LT_evaluate(f"{_go_sq}.fsize"))
+                                                        if math.isfinite(_gv) and _gv > 0.0:
+                                                            _pt_cmds.append(f"{_go_sq}.fsize = {round(max(5.5, _gv * _sc_b), 2)};")
+                                                except Exception:
+                                                    pass
+                                            _sq_fixed_lt = " ".join(_pt_cmds) + " "
                                     gl.lt_exec(
                                         f"layer.unit = 1; layer.left = {_sq_l}; layer.top = {_sq_t}; "
-                                        f"layer.width = {_sq_w}; layer.height = {_sq_h};"
+                                        f"layer.width = {_sq_w}; layer.height = {_sq_h}; " + _sq_fixed_lt + "doc -uw;"
                                     )
                                     legend_polished = True
                                 elif li == 0 and canvas_aspect == "wide_2x1" and len(gp) == 1 and (not is_multi_panel):
@@ -1777,6 +1861,25 @@ def polish_live_project(
                                 elif li == 0 and _y1_is_log_geom and canvas_aspect == "standard" and len(gp) == 1 and (not is_multi_panel) and (not is_ppt_page):
                                     # Extra left clearance for wide scientific-notation log10 tick labels (10^-9 .. 10^-3) so YL never bridges ticks
                                     gl.lt_exec("layer.unit = 1; layer.left = 22.5; layer.width = 70.5; if (exist(yl, 16)) { yl.left = page.width * 0.038; };")
+                                    legend_polished = True
+                                elif li == 0 and _y1_is_log_geom and canvas_aspect == "standard" and is_dual_y_graph and (not is_ppt_page):
+                                    # Synchronize extra left clearance across both Dual-Y layers for wide log10 Y1 tick labels
+                                    try:
+                                        import origin_builder as _ob_dy  # type: ignore
+                                        _lr_d = _ob_dy._query_layer_rect_page_pct(op, gp, 1, {}, (20.55, 12.18, 61.65, 61.64))
+                                        _ll_d, _lt_d, _lw_d, _lh_d = float(_lr_d[0]), float(_lr_d[1]), float(_lr_d[2]), float(_lr_d[3])
+                                    except Exception:
+                                        _ll_d, _lt_d, _lw_d, _lh_d = 20.55, 12.18, 61.65, 61.64
+                                    _new_ll_d = max(22.5, _ll_d)
+                                    _new_lw_d = round(max(50.0, (_ll_d + _lw_d) - _new_ll_d - 0.4), 3)
+                                    for _gl_d in gp:
+                                        _gl_d.activate()
+                                        _gl_d.lt_exec(
+                                            f"layer.unit = 1; layer.left = {_new_ll_d:.3f}; layer.top = {_lt_d:.3f}; "
+                                            f"layer.width = {_new_lw_d:.3f}; layer.height = {_lh_d:.3f};"
+                                        )
+                                    gl.activate()
+                                    gl.lt_exec("if (exist(yl, 16)) { yl.left = page.width * 0.034; };")
                                     legend_polished = True
                                 if li == 0 and (not is_multi_panel) and len(gp) in (1, 2):
                                     if cfg_y_rich:
@@ -1917,10 +2020,15 @@ def polish_live_project(
                                                 legend_polished = True
                                     except Exception:
                                         pass
-                                if cfg_data.get("show_legend") is False or (isinstance(p_cfg_step, dict) and str(p_cfg_step.get("legend_style") or "").lower() == "none"):
+                                _p_leg_style = str(
+                                    (p_cfg_step.get("legend_style") if isinstance(p_cfg_step, dict) else "")
+                                    or cfg_data.get("legend_style")
+                                    or ""
+                                ).strip().lower()
+                                if cfg_data.get("show_legend") is False or _p_leg_style == "none":
                                     gl.lt_exec("if (exist(Legend, 16)) { label -r Legend; };")
                                     legend_polished = True
-                                elif isinstance(p_cfg_step, dict) and str(p_cfg_step.get("legend_style") or "").lower() == "interior_gap_right":
+                                elif _p_leg_style == "interior_gap_right":
                                     try:
                                         _xf_g = float(app.LT_evaluate("layer.x.from"))
                                         _xt_g = float(app.LT_evaluate("layer.x.to"))
@@ -1932,7 +2040,30 @@ def polish_live_project(
                                         legend_polished = True
                                     except Exception:
                                         pass
-                                if _reclamp_legend_in_frame(op, app, gp, gl, li, is_ppt=is_ppt_page):
+                                elif _p_leg_style in ("shared_band", "above_frame") and li == 0 and (not is_multi_panel):
+                                    _meas_sb = _query_layer_and_obj_page_pct(op, app, gp, gl, 0, "Legend")
+                                    if _meas_sb is not None:
+                                        (_ll_sb, _lt_sb, _lw_sb, _lh_sb), (_ol_sb, _ot_sb, _ow_sb, _oh_sb), _pw_sb, _ph_sb = _meas_sb
+                                        _need_lt_sb = max(15.5 if is_ppt_page else 19.5, round(1.8 + _oh_sb + 2.6, 2))
+                                        if _lt_sb < _need_lt_sb - 0.25:
+                                            _bot_sb = _lt_sb + _lh_sb
+                                            _new_lh_sb = round(max(42.0, _bot_sb - _need_lt_sb), 3)
+                                            for _gl_sb in (gp if is_dual_y_graph else (gl,)):
+                                                _gl_sb.activate()
+                                                _gl_sb.lt_exec(
+                                                    f"layer.unit = 1; layer.left = {_ll_sb:.3f}; layer.top = {_need_lt_sb:.3f}; "
+                                                    f"layer.width = {_lw_sb:.3f}; layer.height = {_new_lh_sb:.3f};"
+                                                )
+                                            gl.activate()
+                                            _lt_sb, _lh_sb = _need_lt_sb, _new_lh_sb
+                                        _leg_l_sb = max(1.8, min(98.2 - _ow_sb, _ll_sb + 0.5 * (_lw_sb - _ow_sb)))
+                                        _leg_t_sb = max(1.6, min(max(1.6, _lt_sb - _oh_sb - 2.0), round(0.5 * (_lt_sb - _oh_sb), 2)))
+                                        gl.lt_exec(
+                                            f"Legend.attach = 1; Legend.left = {(_leg_l_sb / 100.0) * _pw_sb:.2f}; "
+                                            f"Legend.top = {(_leg_t_sb / 100.0) * _ph_sb:.2f};"
+                                        )
+                                        legend_polished = True
+                                if _reclamp_legend_in_frame(op, app, gp, gl, li, is_ppt=is_ppt_page, legend_style=_p_leg_style):
                                     legend_polished = True
                             except Exception:
                                 pass
@@ -2206,6 +2337,10 @@ def polish_live_project(
                 pass
 
         for gn_st in graphs_to_style:
+            try:
+                op.lt_exec(f'win -a "{_sanitize_lt_str(gn_st)}"; doc -uw;')
+            except Exception:
+                pass
             _POLISHED_GRAPHS[(app_key, gn_st)] = {
                 "arch": arch_applied,
                 "bands": bands_applied,

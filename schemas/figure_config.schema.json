@@ -235,6 +235,10 @@
           "coupled_y_group": {
             "type": "string"
           },
+          "legend_style": {
+            "type": "string",
+            "description": "Legend placement preset (including v9.7 frame-outside 'shared_band'/'above_frame', 'interior_*', 'corner_*', 'outside_right', 'none')."
+          },
           "x_axis": {
             "type": "object",
             "properties": {
@@ -258,6 +262,20 @@
               },
               "k_tick_guides": {
                 "type": "boolean"
+              },
+              "show_ticks": {
+                "type": "boolean"
+              },
+              "invert": {
+                "type": "boolean"
+              },
+              "align_zero": {
+                "type": "boolean"
+              },
+              "y_headroom_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
               }
             }
           },
@@ -269,9 +287,144 @@
               },
               "hide_title": {
                 "type": "boolean"
+              },
+              "show_ticks": {
+                "type": "boolean"
+              },
+              "invert": {
+                "type": "boolean"
+              },
+              "align_zero": {
+                "type": "boolean"
+              },
+              "y_headroom_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            }
+          },
+          "y2_axis": {
+            "type": "object",
+            "properties": {
+              "hide_labels": {
+                "type": "boolean"
+              },
+              "hide_title": {
+                "type": "boolean"
+              },
+              "show_ticks": {
+                "type": "boolean"
+              },
+              "invert": {
+                "type": "boolean"
+              },
+              "align_zero": {
+                "type": "boolean"
+              },
+              "y_headroom_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
               }
             }
           }
+        }
+      }
+    },
+    "style_overrides": {
+      "type": "object",
+      "description": "Theme/typography/legend overrides (supports v9.7 fixed_layer_scale, lock_legend_pt, legend_ncols, legend_grid_align, legend_linespace).",
+      "properties": {
+        "fixed_layer_scale": {
+          "type": "boolean"
+        },
+        "lock_legend_pt": {
+          "type": "boolean"
+        },
+        "legend_ncols": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "legend_grid_align": {
+          "type": "boolean"
+        },
+        "legend_linespace": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "properties": {
+        "align_mode": {
+          "type": "string",
+          "enum": [
+            "plot_area",
+            "plot_frame"
+          ]
+        },
+        "align": {
+          "type": "string",
+          "enum": [
+            "plot_area",
+            "plot_frame"
+          ]
+        },
+        "gap_x_mm": {
+          "type": "number"
+        },
+        "gap_y_mm": {
+          "type": "number"
+        },
+        "uniform_cols": {
+          "type": "boolean"
+        }
+      }
+    },
+    "export": {
+      "type": "object",
+      "properties": {
+        "formats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dpi": {
+          "type": "integer",
+          "minimum": 72
+        },
+        "crop": {
+          "type": "string",
+          "enum": [
+            "page",
+            "tight_in_page"
+          ]
+        },
+        "trim_pad_px": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "clean_delivery": {
+          "type": "boolean"
+        },
+        "layout_backend": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "emf_free_direct",
+            "native_expgraph"
+          ]
         }
       }
     }

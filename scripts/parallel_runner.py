@@ -154,6 +154,7 @@ def _compute_engine_sha256(target: str = "auto") -> str:
         STYLES_DIR / "themes.json",
         STYLES_DIR / "palettes.json",
         STYLES_DIR / "local_rules.json",
+        SCRIPT_DIR.parent.parent / "origin-sci-pipeline" / "scripts" / "__init__.py",
     ):
         if ep.is_file():
             digest.update(f"{ep.name}:{_sha256_file(ep)}\n".encode("utf-8"))

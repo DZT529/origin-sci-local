@@ -405,12 +405,12 @@ def test_repo_zero_bom_zero_hardcoded_user_and_progressive_disclosure():
 def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_path: Path):
     import style_advisor
 
-    # 1. Software & version self-consistency (v1.8.0 across pyproject, local_guard, themes, scenario_rules)
+    # 1. Software & version self-consistency (v1.9.0 across pyproject, local_guard, themes, scenario_rules)
     pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.8.0"' in pyproject_txt
-    assert local_guard.SKILL_VERSION == "1.8.0"
+    assert 'version = "1.9.0"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.9.0"
     hc = local_guard.health_check()
-    assert hc["version"] == "1.8.0"
+    assert hc["version"] == "1.9.0"
     assert isinstance(hc["upstream_pipeline_ok"], bool)
     if not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
         assert hc["upstream_pipeline_ok"] is True
@@ -789,7 +789,7 @@ def test_v17_physics_intent_engine_and_five_guardrails(tmp_path: Path):
     sys.path.insert(0, str(REPO_ROOT / "mcp"))
     import server as mcp_server  # noqa: E402
 
-    assert local_guard.SKILL_VERSION == "1.8.0"
+    assert local_guard.SKILL_VERSION == "1.9.0"
 
     # 1. All 8 physical scenes + fallback classification + column role assignment
     cases = [
@@ -997,4 +997,102 @@ def test_v18_auto_intent_compiler_square_parity_and_polish_geometry(tmp_path: Pa
             s_names = [s["name"] for lyr in cfg_obj["panels"][0]["layers"] for s in lyr["series"]]
             assert "idx" not in s_names
             assert "Envelope" in s_names
+
+
+def test_v19_upstream_v973_hooks_schema_and_cli_passthrough(tmp_path: Path):
+    import inspect
+    import types
+
+    # 1. Verify worker_bootstrap patches _open_fresh_origin_handle and _safe_origin_exit with v9.7.3 kwargs
+    wb_src = (REPO_ROOT / "scripts" / "worker_bootstrap.py").read_text(encoding="utf-8")
+    assert "uff_guard" in wb_src and "out_creation_times" in wb_src
+    assert "owned_pids" in wb_src and "drain_timeout_sec" in wb_src
+
+    # Simulate _install_multi_instance_patch against stub upstream modules in standalone/CI environments
+    fake_ob = types.ModuleType("origin_builder")
+    fake_ob.export_origin_publication_figures = lambda *a, **kw: {}
+    fake_ob._interprocess_origin_lock = None
+    fake_ob.signal_origin_lock_yield = None
+    fake_ob.get_origin_lock_yield_mtime_ns = None
+    fake_ob.origin_session = lambda: None
+    fake_ob._open_fresh_origin_handle = lambda op, *, operation="origin_session", uff_guard=None, out_creation_times=None: set()
+    fake_ob._safe_origin_exit = lambda op, *, owned_pids=None, drain_timeout_sec=5.0: None
+
+    fake_oc = types.ModuleType("origin_compat")
+    fake_oc.safe_expgraph_tif_and_png = lambda *a, **kw: {}
+    fake_oc.run_live_doctor_probes = lambda op_factory=None, **kw: {}
+
+    fake_ot = types.ModuleType("origin_theme")
+    fake_ot.resolve_style_bundle = lambda cfg, *a, **kw: {}
+
+    saved_mods = {k: sys.modules.get(k) for k in ("origin_builder", "origin_compat", "origin_theme")}
+    try:
+        sys.modules["origin_builder"] = fake_ob
+        sys.modules["origin_compat"] = fake_oc
+        sys.modules["origin_theme"] = fake_ot
+        import importlib
+        import worker_bootstrap
+
+        importlib.reload(worker_bootstrap)
+        worker_bootstrap._install_multi_instance_patch()
+        sig_open = inspect.signature(fake_ob._open_fresh_origin_handle)
+        sig_exit = inspect.signature(fake_ob._safe_origin_exit)
+        assert "uff_guard" in sig_open.parameters and "out_creation_times" in sig_open.parameters
+        assert "owned_pids" in sig_exit.parameters and "drain_timeout_sec" in sig_exit.parameters
+        # Calling _safe_origin_exit with v9.7.3 keyword arguments on a non-external stub op must succeed cleanly
+        stub_op = types.SimpleNamespace(po=None, oext=False)
+        assert fake_ob._safe_origin_exit(stub_op, owned_pids={12345}, drain_timeout_sec=2.5) is None
+    finally:
+        for k, prev in saved_mods.items():
+            if prev is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = prev
+
+    # 2. Schema & local_guard accept v9.7.3 fine controls (shared_band, y_headroom_pct, show_ticks, legend_ncols, layout_backend, clean_delivery)
+    schema = json.loads((REPO_ROOT / "schemas" / "figure_config.schema.json").read_text(encoding="utf-8"))
+    cfg_p = tmp_path / "v973_controls.json"
+    local_guard.init_preset("tpl_device_dual_y", cfg_p, target="journal", output_dir=str(tmp_path / "out_v973"))
+    cfg = json.loads(cfg_p.read_text(encoding="utf-8"))
+    cfg["style_overrides"].update({"lock_legend_pt": True, "legend_ncols": 2, "legend_grid_align": True, "fixed_layer_scale": False})
+    cfg["panels"][0]["legend_style"] = "shared_band"
+    cfg["panels"][0]["y1_axis"]["y_headroom_pct"] = 12.0
+    cfg["panels"][0]["x_axis"]["show_ticks"] = True
+    cfg["layout"] = {"align_mode": "plot_frame", "gap_x_mm": 4.0, "uniform_cols": True}
+    cfg["export"].update({"clean_delivery": False, "layout_backend": "auto"})
+    cfg_p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    props = schema["properties"]
+    assert "legend_ncols" in props["style_overrides"]["properties"]
+    assert "plot_frame" in props["layout"]["properties"]["align_mode"]["enum"]
+    assert "emf_free_direct" in props["export"]["properties"]["layout_backend"]["enum"]
+    assert "clean_delivery" in props["export"]["properties"]
+    panel_props = props["panels"]["items"]["properties"]
+    assert "legend_style" in panel_props
+    assert "y_headroom_pct" in panel_props["y1_axis"]["properties"]
+    assert "show_ticks" in panel_props["x_axis"]["properties"]
+    v_res = local_guard.validate_config(cfg_p, target="journal")
+    assert v_res["status"] == "ok", v_res["blocking_errors"]
+
+    # 3. invoke_local.ps1 exposes v9.7.3 commands and health_check includes upstream_pipeline_version key
+    ps1_txt = (REPO_ROOT / "scripts" / "invoke_local.ps1").read_text(encoding="utf-8")
+    for subcmd in ("uff-clean", "uff-rollback", "export-compose", "sync-layout", "--uff-audit"):
+        assert subcmd in ps1_txt
+    hc = local_guard.health_check()
+    assert "upstream_pipeline_version" in hc
+    if not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
+        assert hc["upstream_pipeline_version"] == "9.7.3"
+
+    # 4. opju_polish protects external shared_band / above_frame legends from _reclamp_legend_in_frame & invalidates warm graph cache
+    import opju_polish
+
+    for ext_style in ("shared_band", "above_frame", "outside_right", "page_upper_right", "none"):
+        assert (
+            opju_polish._reclamp_legend_in_frame(None, None, None, None, 0, is_ppt=False, legend_style=ext_style)
+            is False
+        )
+    fake_app_obj = object()
+    fake_op = types.SimpleNamespace(po=types.SimpleNamespace(_app=fake_app_obj))
+    opju_polish._POLISHED_GRAPHS[(id(fake_app_obj), "Graph1")] = {"arch": "test"}
+    opju_polish.invalidate_graph_cache(fake_op, "Graph1")
+    assert (id(fake_app_obj), "Graph1") not in opju_polish._POLISHED_GRAPHS
 

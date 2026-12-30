@@ -154,10 +154,66 @@ def _install_multi_instance_patch() -> None:
                 return Path(tok)
         return None
 
+    _orig_flush_page_overlays = getattr(origin_builder, "flush_page_overlays", None)
+
+    def _guard_compact_xb_clipping(op: Any, gp: Any) -> None:
+        gname = str(getattr(gp, "name", "") or "")
+        size = origin_builder._PAGE_TARGET_INCHES.get(gname)
+        if not (
+            size
+            and size[0] < 4.0
+            and size[1] < 3.5
+            and len(gp) == 1
+            and abs(oc.get_session_capabilities().version_float - 10.2502) < 0.00001
+        ):
+            return
+        gl = gp[0]
+        bounds = origin_builder._query_grobj_lt_bbox_page_pct(op, gp, 1, "XB", refresh=True)
+        if bounds is not None:
+            xl, xt, xw, xh = bounds
+            if xw > 0.0 and xh > 0.0 and (xt + xh) > 96.5:
+                _left, top, _width, height, _, _ = origin_builder._query_layer_rect_page_pct(op, gp, 1, {})
+                layer_bottom = top + height
+                # Detach from AutoPos (attach=2) to Page-attached (attach=1) so the COM text shield
+                # reads XB's exact LabTalk bbox instead of falling back to un-nudged AutoPos coordinates.
+                gl.lt_exec("XB.attach=1;")
+                target_top = max(layer_bottom + 6.0, 96.0 - xh)
+                if target_top < xt:
+                    origin_builder._set_grobj_lt_left_top_page_pct(op, gp, gl, 1, "XB", xl, target_top)
+
+    if callable(_orig_flush_page_overlays):
+        def _patched_flush_page_overlays(op: Any, gp: Any) -> None:
+            gname = str(getattr(gp, "name", "") or "")
+            flushed_set = getattr(origin_builder, "_FLUSHED_PAGES", set())
+            was_flushed = bool(gname and gname in flushed_set)
+            _orig_flush_page_overlays(op, gp)
+            if gname and not was_flushed:
+                try:
+                    opju_polish.invalidate_graph_cache(op, gname)
+                except Exception:
+                    pass
+                try:
+                    opju_polish.polish_live_project(
+                        op,
+                        _resolve_cli_cfg_path(),
+                        stage="before_export",
+                        target_graph=gname,
+                        cfg_override=_active_cfg_ref.get("cfg"),
+                    )
+                except Exception:
+                    pass
+                try:
+                    _guard_compact_xb_clipping(op, gp)
+                except Exception:
+                    pass
+
+        origin_builder.flush_page_overlays = _patched_flush_page_overlays
+
     def _export_compact_page(op: Any, gp: Any, *args: Any, **kwargs: Any) -> Any:
-        """Materialize overlays, apply local publication theme/annotation polish BEFORE export, and guard compact XB clipping."""
+        """Materialize overlays, apply local publication theme/annotation polish BEFORE text-shield & export, and guard compact XB clipping."""
         prep_mode = str(kwargs.get("prepare_page", "generated") or "generated").strip().lower()
-        if prep_mode == "generated":
+        skip_shield = bool(kwargs.get("skip_text_shield", False))
+        if prep_mode == "generated" and not skip_shield:
             try:
                 origin_builder.flush_page_overlays(op, gp)
             except Exception:
@@ -172,30 +228,11 @@ def _install_multi_instance_patch() -> None:
                 )
             except Exception:
                 pass
-
-        size = origin_builder._PAGE_TARGET_INCHES.get(gp.name)
-        if not (
-            prep_mode == "generated"
-            and kwargs.get("margin_mode", kwargs.get("export_spec", {}).get("margin_mode", 2)) == 2
-            and size and size[0] < 4.0 and size[1] < 3.5
-            and len(gp) == 1
-            and abs(oc.get_session_capabilities().version_float - 10.2502) < 0.00001
-        ):
-            return native_page_export(op, gp, *args, **kwargs)
-
-        gl = gp[0]
-        bounds = origin_builder._query_grobj_lt_bbox_page_pct(op, gp, 1, "XB", refresh=True)
-        if bounds is not None:
-            xl, xt, xw, xh = bounds
-            if xw > 0.0 and xh > 0.0 and (xt + xh) > 96.5:
-                _left, top, _width, height, _, _ = origin_builder._query_layer_rect_page_pct(op, gp, 1, {})
-                layer_bottom = top + height
-                # Detach from AutoPos (attach=2) to Page-attached (attach=1) so the COM text shield
-                # reads XB's exact LabTalk bbox instead of falling back to un-nudged AutoPos coordinates.
-                gl.lt_exec("XB.attach=1;")
-                target_top = max(layer_bottom + 6.0, 96.0 - xh)
-                if target_top < xt:
-                    origin_builder._set_grobj_lt_left_top_page_pct(op, gp, gl, 1, "XB", xl, target_top)
+            if kwargs.get("margin_mode", kwargs.get("export_spec", {}).get("margin_mode", 2)) == 2:
+                try:
+                    _guard_compact_xb_clipping(op, gp)
+                except Exception:
+                    pass
         return native_page_export(op, gp, *args, **kwargs)
 
     def _strip_single_px_export_frame(path_str: str, *, is_tif: bool = False, tif_compression: str = "lzw") -> None:
@@ -207,36 +244,46 @@ def _install_multi_instance_patch() -> None:
                 return
             pixels = np.asarray(image).copy()
             h, w, _ = pixels.shape
+            moat_d = min(6, max(4, min(h, w) // 128))
             moat = np.concatenate((
-                pixels[2, 2 : w - 2],
-                pixels[h - 3, 2 : w - 2],
-                pixels[2 : h - 2, 2],
-                pixels[2 : h - 2, w - 3],
+                pixels[moat_d, moat_d : w - moat_d],
+                pixels[h - 1 - moat_d, moat_d : w - moat_d],
+                pixels[moat_d : h - moat_d, moat_d],
+                pixels[moat_d : h - moat_d, w - 1 - moat_d],
             ))
             background = np.median(moat, axis=0).astype(np.int16)
             changed = False
-            # Inspect each 1-px perimeter edge independently (Origin 2025b often draws a 1-px frame on only 2 edges)
-            edge_specs = (
-                (pixels[0, 1 : w - 1], pixels[1, 1 : w - 1], "top"),
-                (pixels[h - 1, 1 : w - 1], pixels[h - 2, 1 : w - 1], "bottom"),
-                (pixels[1 : h - 1, 0], pixels[1 : h - 1, 1], "left"),
-                (pixels[1 : h - 1, w - 1], pixels[1 : h - 1, w - 2], "right"),
-            )
-            for outer_e, adj_e, side in edge_specs:
-                med_e = np.median(outer_e, axis=0).astype(np.int16)
-                is_uniform_line = (np.max(np.abs(outer_e.astype(np.int16) - med_e), axis=1) <= 12).mean() >= 0.92
-                differs_from_bg = int(np.max(np.abs(med_e - background))) >= 3
-                adj_is_bg = (np.max(np.abs(adj_e.astype(np.int16) - background), axis=1) <= 4).mean() >= 0.92
-                if is_uniform_line and differs_from_bg and adj_is_bg:
+            # Inspect each perimeter edge independently for 1..3 px export frame lines across 300-1200 DPI
+            max_bw = min(3, moat_d - 1)
+            for side in ("top", "bottom", "left", "right"):
+                for bw in range(1, max_bw + 1):
                     if side == "top":
-                        pixels[0, :] = pixels[1, :]
+                        band = pixels[0:bw, bw : w - bw].reshape(-1, 3)
+                        adj_e = pixels[bw, bw : w - bw]
                     elif side == "bottom":
-                        pixels[h - 1, :] = pixels[h - 2, :]
+                        band = pixels[h - bw : h, bw : w - bw].reshape(-1, 3)
+                        adj_e = pixels[h - 1 - bw, bw : w - bw]
                     elif side == "left":
-                        pixels[:, 0] = pixels[:, 1]
+                        band = pixels[bw : h - bw, 0:bw].reshape(-1, 3)
+                        adj_e = pixels[bw : h - bw, bw]
                     else:
-                        pixels[:, w - 1] = pixels[:, w - 2]
-                    changed = True
+                        band = pixels[bw : h - bw, w - bw : w].reshape(-1, 3)
+                        adj_e = pixels[bw : h - bw, w - 1 - bw]
+                    med_e = np.median(band, axis=0).astype(np.int16)
+                    is_uniform_line = (np.max(np.abs(band.astype(np.int16) - med_e), axis=1) <= 16).mean() >= 0.90
+                    differs_from_bg = int(np.max(np.abs(med_e - background))) >= 3
+                    adj_is_bg = (np.max(np.abs(adj_e.astype(np.int16) - background), axis=1) <= 4).mean() >= 0.92
+                    if is_uniform_line and differs_from_bg and adj_is_bg:
+                        if side == "top":
+                            pixels[0:bw, :] = pixels[bw : bw + 1, :]
+                        elif side == "bottom":
+                            pixels[h - bw : h, :] = pixels[h - 1 - bw : h - bw, :]
+                        elif side == "left":
+                            pixels[:, 0:bw] = pixels[:, bw : bw + 1]
+                        else:
+                            pixels[:, w - bw : w] = pixels[:, w - 1 - bw : w - bw]
+                        changed = True
+                        break
             if not changed:
                 return
             options = {key: image.info[key] for key in ("dpi", "icc_profile") if key in image.info}
@@ -289,7 +336,25 @@ def _install_multi_instance_patch() -> None:
     origin_builder.export_origin_publication_figures = _export_compact_page
     oc.safe_expgraph_tif_and_png = _export_clean_page
 
-    _owned_ref: dict[str, Any] = {"pid": None, "handle": None, "app": None}
+    def _get_process_creation_time_100ns(handle: Any) -> Optional[int]:
+        try:
+            import ctypes
+            import ctypes.wintypes as wintypes
+
+            class _FILETIME(ctypes.Structure):
+                _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+            ct = _FILETIME()
+            et = _FILETIME()
+            kt = _FILETIME()
+            ut = _FILETIME()
+            if ctypes.windll.kernel32.GetProcessTimes(wintypes.HANDLE(int(handle)), ctypes.byref(ct), ctypes.byref(et), ctypes.byref(kt), ctypes.byref(ut)):
+                return (int(ct.dwHighDateTime) << 32) | int(ct.dwLowDateTime)
+        except Exception:
+            pass
+        return None
+
+    _owned_ref: dict[str, Any] = {"pid": None, "handle": None, "app": None, "creation_time_100ns": None}
     _orig_save_patched = {"done": False}
 
     def _atexit_reap() -> None:
@@ -348,11 +413,32 @@ def _install_multi_instance_patch() -> None:
         op.save = _polished_save
         _orig_save_patched["done"] = True
 
-    def _patched_initialize(op: Any, operation: str = "origin_session") -> None:
+    def _patched_initialize(
+        op: Any,
+        operation: str = "origin_session",
+        *,
+        uff_guard: Optional[Any] = None,
+        out_creation_times: Optional[dict[int, int]] = None,
+    ) -> None:
         local_guard.require_origin_capacity()
         _wrap_op_save(op)
         from OriginExt import Application  # type: ignore
         from win32process import EnumProcesses  # type: ignore
+
+        if uff_guard is not None:
+            try:
+                inv_before = oc.inspect_origin_process_inventory() if hasattr(oc, "inspect_origin_process_inventory") else None
+                if not getattr(uff_guard, "captured", False) and inv_before is not None:
+                    uff_guard.capture_before(pre_inventory=inv_before)
+                if inv_before is None or getattr(inv_before, "status", "") != "complete" or getattr(inv_before, "pids", None):
+                    if hasattr(uff_guard, "mark_foreign_origin_seen"):
+                        uff_guard.mark_foreign_origin_seen()
+            except Exception:
+                try:
+                    if hasattr(uff_guard, "mark_foreign_origin_seen"):
+                        uff_guard.mark_foreign_origin_seen()
+                except Exception:
+                    pass
 
         try:
             if op.oext:
@@ -364,10 +450,17 @@ def _install_multi_instance_patch() -> None:
                     if owned is None:
                         raise RuntimeError("OriginExt.Application() did not return a freshly spawned -Embedding process")
                     pid, handle = owned
-                    _owned_ref.update(pid=pid, handle=handle, app=app)
+                    ct_100ns = _get_process_creation_time_100ns(handle)
+                    _owned_ref.update(pid=pid, handle=handle, app=app, creation_time_100ns=ct_100ns)
                     _write_pid_file(pid)
                     op.po._sciorigin_owned_process = owned
                     op.po._app = app
+                    if out_creation_times is not None:
+                        out_creation_times.clear()
+                        if ct_100ns is not None:
+                            out_creation_times[int(pid)] = int(ct_100ns)
+                        elif uff_guard is not None and hasattr(uff_guard, "mark_foreign_origin_seen"):
+                            uff_guard.mark_foreign_origin_seen()
             op.set_show(False)
             # Suppress Origin modal save/prompt dialogs.
             try:
@@ -386,16 +479,30 @@ def _install_multi_instance_patch() -> None:
         except Exception:
             pass
 
-    def _patched_safe_exit(op: Any, *, clean_project: bool = False) -> Optional[BaseException]:
+    def _patched_safe_exit(
+        op: Any,
+        *,
+        clean_project: bool = False,
+        owned_pids: Optional[set[int]] = None,
+        drain_timeout_sec: float = 5.0,
+        **_kwargs: Any,
+    ) -> Optional[BaseException]:
         po_obj = getattr(op, "po", None)
         external = getattr(op, "oext", False)
         owned_process = vars(po_obj).pop("_sciorigin_owned_process", None) if (po_obj is not None and external) else None
+        wait_ms = max(1500, min(5000, int(float(drain_timeout_sec if drain_timeout_sec is not None else 1.5) * 1000)))
         try:
             if owned_process is not None:
                 app = getattr(po_obj, "_app", None)
                 if app is not None:
                     try:
                         app.LT_execute("doc -s;")
+                    except Exception:
+                        pass
+                    try:
+                        import gc as _gc
+
+                        _gc.collect()
                     except Exception:
                         pass
                     try:
@@ -411,11 +518,24 @@ def _install_multi_instance_patch() -> None:
                 _owned_ref["pid"] = None
                 _owned_ref["handle"] = None
                 _owned_ref["app"] = None
-                _force_reap_owned(pid, handle, wait_ms=1500)
+                _owned_ref["creation_time_100ns"] = None
+                _force_reap_owned(pid, handle, wait_ms=wait_ms)
         return None
 
-    def _patched_open_fresh(op: Any, *, operation: str = "origin_session") -> set[int]:
-        _patched_initialize(op, operation=operation)
+    def _patched_open_fresh(
+        op: Any,
+        *,
+        operation: str = "origin_session",
+        uff_guard: Optional[Any] = None,
+        out_creation_times: Optional[dict[int, int]] = None,
+        **_kwargs: Any,
+    ) -> set[int]:
+        _patched_initialize(
+            op,
+            operation=operation,
+            uff_guard=uff_guard,
+            out_creation_times=out_creation_times,
+        )
         pid = _owned_ref.get("pid")
         return {int(pid)} if pid else set()
 
