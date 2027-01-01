@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scientific OriginPro chart template library for origin-sci-local.
 
-Provides 24 publication-grade scientific plotting templates across Nature, Science, APS/PRL,
+Provides 27 publication-grade scientific plotting templates across Nature, Science, APS/PRL,
 Cell/Joule, IEEE TED, Fabio Crameri, ggsci, SciencePlots, and pymatviz design systems,
 supporting both `--target journal` (89mm print specs) and `--target ppt` (presentation specs).
 """
@@ -3486,7 +3486,7 @@ def build_auto_intent_config(
                 "journal_spec": jspec,
                 "categories": cats_b,
                 "x_label": headers[x_idx].strip(),
-                "y_label": "Proportion (%)" if bar_mode == "bar_stacked_100pct" else (f"{y_lbl_b} ({y_u_b})" if y_u_b else y_lbl_b),
+                "y_label": "Proportion (%)" if bar_mode == "bar_stacked_100pct" else ((f"Value ({y_u_b})" if y_u_b else "Score") if len(ser_b) >= 2 else (f"{y_lbl_b} ({y_u_b})" if y_u_b else y_lbl_b)),
                 "show_value_labels": bar_mode == "bar_grouped_gradient" and (len(cats_b) * len(ser_b) <= 16),
                 "series": ser_b,
                 "export": exp,
@@ -3743,11 +3743,16 @@ def build_auto_intent_config(
     if scene_id == "dft_defect_formation":
         y_lbl = "Formation energy E_f"
         y_unit = y_unit or "eV"
+    elif scene_id == "neb_pathway" and len(selected_y_indices) >= 2:
+        y_lbl = "Relative energy"
+        y_unit = y_unit or "eV"
     elif scene_id == "arrhenius_transport":
-        y_lbl = y_lbl or "Diffusivity"
+        y_lbl = ("Diffusivity D" if "cm" in (y_unit or "").lower() else "Transport observable") if len(selected_y_indices) >= 2 else (y_lbl or "Diffusivity")
     elif scene_id == "device_iv_transfer":
-        base_iv_lbl = y_lbl or "Drain current I_DS"
-        y_lbl = f"|{base_iv_lbl}|" if (iv_folded_negative and "|" not in base_iv_lbl) else base_iv_lbl
+        base_iv_lbl = "Drain current I_DS" if len(selected_y_indices) >= 2 else (y_lbl or "Drain current I_DS")
+        y_lbl = "|I_DS|" if iv_folded_negative else base_iv_lbl
+    elif scene_id == "ferroelectric_cv_hysteresis" and len(selected_y_indices) >= 2:
+        y_lbl = "Polarization P" if "c/cm" in (y_unit or "").lower() else "Response"
     elif scene_id == "eis_nyquist_impedance":
         x_lbl = "Z'"
         x_unit = x_unit or "Ohm"
@@ -3756,6 +3761,8 @@ def build_auto_intent_config(
     elif scene_id == "xps_raman_xrd_spectra":
         y_lbl = "Intensity"
         y_unit = "arb. units"
+    elif scene_id == "mlip_parity" and len(selected_y_indices) >= 2:
+        y_lbl = f"Predicted {x_lbl.replace('DFT', '').replace('_', ' ').strip() or 'Value'}"
     elif scene_id == "phonon_dispersion_phdos":
         y_lbl = "Frequency"
         y_unit = y_unit or "THz"
@@ -3833,6 +3840,7 @@ def build_auto_intent_config(
             })
     elif scene_id == "xps_raman_xrd_spectra":
         if axis_sugg.get("x_reverse"):
+            x_axis["invert"] = True
             x_axis["reverse"] = True
         elif axis_sugg.get("spectra_subtype") == "waterfall" and len(main_series) >= 2:
             spans_wf = [(max(s["y"]) - min(s["y"])) for s in main_series if s.get("y")]

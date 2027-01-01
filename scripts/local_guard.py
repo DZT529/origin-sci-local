@@ -905,8 +905,9 @@ def validate_config(
         xu_xps = str(xa_xps.get("unit") or "").lower()
         pt_xps = f"{pnl_xps.get('panel_id', '')} {pnl_xps.get('title', '')} {cfg.get('title', '')}".lower()
         is_xps_be_panel = ("binding energy" in xl_xps or xl_xps in ("be", "e_b")) or ("xps" in pt_xps and ("ev" in xu_xps or "energy" in xl_xps))
-        if is_xps_be_panel and not bool(xa_xps.get("reverse")):
+        if is_xps_be_panel and not (bool(xa_xps.get("invert")) and bool(xa_xps.get("reverse"))):
             if fix:
+                xa_xps["invert"] = True
                 xa_xps["reverse"] = True
                 pnl_xps["x_axis"] = xa_xps
                 _save_json(config_path, cfg)
@@ -2443,6 +2444,7 @@ def main() -> int:
     p_auto.add_argument("--aspect", choices=("standard", "wide_2x1", "dos_narrow", "square_1x1"), default="standard")
     p_auto.add_argument("--color-lock", dest="color_lock", nargs="?", const="true", default=None)
     p_auto.add_argument("--dry-run", dest="dry_run", action="store_true", help="Compile and validate without launching Origin")
+    p_auto.add_argument("--skip-origin", dest="skip_origin", action="store_true", help="Render high-DPI offline preview + Source_Data.xlsx via upstream engine without launching Origin COM")
 
     args = parser.parse_args()
     if args.cmd == "validate":
@@ -2676,6 +2678,29 @@ def main() -> int:
         if args.dry_run:
             print(json.dumps(payload_ap, ensure_ascii=False, indent=2))
             return 0
+        if getattr(args, "skip_origin", False):
+            bootstrap_conda_dll_paths()
+            up_rp_py = LOCAL_ROOT.parent / "origin-sci-pipeline" / "scripts" / "run_pipeline.py"
+            adapted_so, chg_so = adapt_config_for_target(_load_json(cfg_p), args.target, source_config_path=cfg_p)
+            run_cfg_so = (out_dir_p / f"{cfg_p.stem}_adapted.json") if chg_so else cfg_p
+            if chg_so:
+                _save_json(run_cfg_so, adapted_so)
+            proc_so = subprocess.run(
+                [resolve_python_exe(), "-s", "-B", str(up_rp_py), "run", str(run_cfg_so), "--skip-origin", "--overwrite"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=dict(os.environ),
+            )
+            payload_ap["execution_stage"] = "offline_preview_rendered"
+            payload_ap["status"] = "ok" if proc_so.returncode == 0 else "error"
+            try:
+                payload_ap["offline_result"] = json.loads(proc_so.stdout)
+            except Exception:
+                payload_ap["runner_stderr"] = (proc_so.stderr or proc_so.stdout)[-1000:]
+            print(json.dumps(payload_ap, ensure_ascii=False, indent=2))
+            return 0 if payload_ap["status"] == "ok" else 2
         mf_p = out_dir_p / "run_manifest.json"
         runner_py = LOCAL_ROOT / "scripts" / "parallel_runner.py"
         proc = subprocess.run(

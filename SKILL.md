@@ -88,7 +88,7 @@ pwsh -NoProfile -File $local validate .\01_configs\fig1.json .\01_configs\fig2.j
 - **E. Origin GUI 手工微调后的零 EMF 失真重导与跨图版式同步（v9.7.4 能力透传）**：
   ```powershell
   pwsh -NoProfile -File $local export-compose .\03_release\Fig1_tuned.opju -o .\03_release\Fig1_tuned.tif --dpi 600
-  pwsh -NoProfile -File$local sync-layout --from .\03_release\Fig1_tuned.opju --to .\03_release\Fig2.opju
+  pwsh -NoProfile -File $local sync-layout --from .\03_release\Fig1_tuned.opju --to .\03_release\Fig2.opju
   ```
 
 ### 第 5 步：出口门禁：《VLM 实跑视觉复盘（Be Empirical）》

@@ -1607,3 +1607,22 @@ def test_v1110_lab_formats_new_physics_multifile_and_watermark(tmp_path: Path) -
     assert local_guard.detect_origin_demo_watermark(clean_png)["has_watermark"] is False
     sk_txt = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
     assert not any(ord(ch) < 32 and ch not in ("\r", "\n", "\t") for ch in sk_txt)
+    assert cfg_xps["panels"][0]["x_axis"]["invert"] is True
+    for md_rel in ("README.md", "README_EN.md", "SKILL.md", "mcp/README.md", "UPSTREAM_SYNC.md"):
+        md_t = (REPO_ROOT / md_rel).read_text(encoding="utf-8")
+        assert not any(ord(c) < 32 and c not in ("\r", "\n") for c in md_t), f"Control/tab char in {md_rel}"
+        assert not any(0x7F <= ord(c) <= 0x9F for c in md_t), f"C1 char in {md_rel}"
+        import re
+        assert r"\|" not in md_t, f"Escaped pipe in {md_rel}"
+    for rd_rel in ("README.md", "README_EN.md"):
+        rd_p = REPO_ROOT / rd_rel
+        rd_t = rd_p.read_text(encoding="utf-8")
+        anchors = set(re.findall(r"<a id=\"([^\"]+)\"></a>", rd_t))
+        assert "assets/hero_banner.png" in rd_t
+        for m_lnk in re.finditer(r"!?\[[^\]]*\]\(([^)]+)\)", rd_t):
+            tgt = m_lnk.group(1).strip()
+            if tgt.startswith("#"):
+                assert tgt[1:] in anchors, f"Missing anchor {tgt} in {rd_rel}"
+            elif not tgt.startswith(("http://", "https://")):
+                fp_a = rd_p.parent / tgt.split("#")[0]
+                assert fp_a.is_file() and fp_a.stat().st_size > 0, f"Missing asset {tgt} in {rd_rel}"
