@@ -1491,7 +1491,7 @@ def test_v1101_adversarial_zero_jargon_and_auto_plot_cli(tmp_path: Path) -> None
     # 1-command auto-plot --dry-run CLI single-JSON contract
     invoke_ps1 = SCRIPTS_DIR / "invoke_local.ps1"
     ap_res = subprocess.run(
-        ["pwsh", "-NoProfile", "-File", str(invoke_ps1), "auto-plot", str( tmp_path / "volc.csv" ), "--out-dir", str(tmp_path / "ap_out"), "--dry-run"],
+        ["pwsh", "-NoProfile", "-File", str(invoke_ps1), "auto-plot", str(tmp_path / "volc.csv"), "--out-dir", str(tmp_path / "ap_out"), "--dry-run"],
         capture_output=True,
         text=True,
         encoding="utf-8",

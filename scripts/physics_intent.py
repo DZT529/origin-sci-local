@@ -243,7 +243,7 @@ def _score_scenes(
                 reasons["mlip_parity"].append(f"Strong y=x identity correlation (R2_id={pm['r2_identity']}, MAE={pm['mae']}).")
 
     # 5. NEB / Migration pathway (requires vasp_neb OR numeric X coordinate, never categorical group/step rows)
-    if format_detected == "vasp_neb" or (x_st.get("is_numeric", True) and any(tok in combined for tok in ("neb", "reaction coord", "reaction_coord", "migration", "barrier", "saddle", "势垒", "迁移", "过渡态", "mep"))): 
+    if format_detected == "vasp_neb" or (x_st.get("is_numeric", True) and any(tok in combined for tok in ("neb", "reaction coord", "reaction_coord", "migration", "barrier", "saddle", "势垒", "迁移", "过渡态", "mep"))):
         scores["neb_pathway"] += 5.0
         reasons["neb_pathway"].append("Detected VASP NEB format or reaction-coordinate migration barrier keywords.")
     if x_st.get("is_numeric") and -0.05 <= float(x_st.get("min", -1.0)) <= 0.05 and 0.95 <= float(x_st.get("max", 0.0)) <= 1.05:
