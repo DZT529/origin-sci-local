@@ -1039,7 +1039,7 @@ def adapt_config_for_target(
     cur_spec = str(cfg.get("journal_spec") or "").strip()
     is_currently_ppt = (cur_spec == "presentation_4_3")
     if (target == "ppt" and is_currently_ppt) or (target == "journal" and not is_currently_ppt and bool(cur_spec)):
-        return cfg, False
+        return cfg, pre_changed
 
     if str(LOCAL_ROOT / "scripts") not in sys.path:
         sys.path.insert(0, str(LOCAL_ROOT / "scripts"))

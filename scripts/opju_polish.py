@@ -864,7 +864,7 @@ def _reclamp_legend_in_frame(
 
 
 def _sanitize_lt_str(text: str) -> str:
-    r"""Sanitize dynamic text for LabTalk string literals while preserving Origin Rich Text escapes (, \i, \g, \+, \-)."""
+    r"""Sanitize dynamic text for LabTalk string literals while preserving Origin Rich Text escapes (\b, \i, \g, \+, \-)."""
     s = str(text or "").replace("\x00", "")
     s = s.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
     return s.replace('"', "'").strip()

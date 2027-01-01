@@ -1605,3 +1605,5 @@ def test_v1110_lab_formats_new_physics_multifile_and_watermark(tmp_path: Path) -
     clean_png = tmp_path / "clean_cyan.png"
     Image.fromarray(arr_clean).save(clean_png)
     assert local_guard.detect_origin_demo_watermark(clean_png)["has_watermark"] is False
+    sk_txt = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    assert not any(ord(ch) < 32 and ch not in ("\r", "\n", "\t") for ch in sk_txt)
