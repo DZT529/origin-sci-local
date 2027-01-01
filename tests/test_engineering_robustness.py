@@ -407,10 +407,10 @@ def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_pat
 
     # 1. Software & version self-consistency (v1.9.0 across pyproject, local_guard, themes, scenario_rules)
     pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.9.0"' in pyproject_txt
-    assert local_guard.SKILL_VERSION == "1.9.0"
+    assert 'version = "1.9.1"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.9.1"
     hc = local_guard.health_check()
-    assert hc["version"] == "1.9.0"
+    assert hc["version"] == "1.9.1"
     assert isinstance(hc["upstream_pipeline_ok"], bool)
     if not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
         assert hc["upstream_pipeline_ok"] is True
@@ -458,7 +458,7 @@ def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_pat
 
 
 def test_all_24_templates_distinct_and_pass_local_guard_across_journal_and_ppt(tmp_path: Path):
-    assert len(chart_templates.TEMPLATE_CATALOG) == 26
+    assert len(chart_templates.TEMPLATE_CATALOG) == 27
     seen_signatures = set()
     for tpl_id in sorted(chart_templates.TEMPLATE_CATALOG.keys()):
         for tgt in ("journal", "ppt"):
@@ -789,7 +789,7 @@ def test_v17_physics_intent_engine_and_five_guardrails(tmp_path: Path):
     sys.path.insert(0, str(REPO_ROOT / "mcp"))
     import server as mcp_server  # noqa: E402
 
-    assert local_guard.SKILL_VERSION == "1.9.0"
+    assert local_guard.SKILL_VERSION == "1.9.1"
 
     # 1. All 8 physical scenes + fallback classification + column role assignment
     cases = [
@@ -1080,7 +1080,7 @@ def test_v19_upstream_v973_hooks_schema_and_cli_passthrough(tmp_path: Path):
     hc = local_guard.health_check()
     assert "upstream_pipeline_version" in hc
     if not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
-        assert hc["upstream_pipeline_version"] == "9.7.3"
+        assert tuple(int(x) for x in str(hc["upstream_pipeline_version"]).split(".")[:3]) >= (9, 7, 4)
 
     # 4. opju_polish protects external shared_band / above_frame legends from _reclamp_legend_in_frame & invalidates warm graph cache
     import opju_polish
@@ -1096,3 +1096,209 @@ def test_v19_upstream_v973_hooks_schema_and_cli_passthrough(tmp_path: Path):
     opju_polish.invalidate_graph_cache(fake_op, "Graph1")
     assert (id(fake_app_obj), "Graph1") not in opju_polish._POLISHED_GRAPHS
 
+
+def test_v191_fixed_scale_polish_compose_guard_and_mcp_parity(tmp_path: Path):
+    import types
+
+    # 1. P0-1: layer.fixed == 1 true physical typography vs legacy unscaled layers
+    class _StubApp:
+        def __init__(self, fixed: int, factor: float = 1.0):
+            self.fixed = fixed
+            self.factor = factor
+            self.cmds: list[str] = []
+
+        def LT_evaluate(self, expr: str) -> float:
+            table = {
+                "layer.fixed": float(self.fixed),
+                "layer.factor": float(self.factor),
+                "page.width": 252.0,
+                "page.height": 190.0,
+                "Legend.left": 80.0,
+                "Legend.top": 30.0,
+                "Legend.width": 40.0,
+                "Legend.height": 18.0,
+                "layer.x.label.pt": 8.0,
+                "layer.y.label.pt": 8.0,
+                "exist(xb, 16)": 1.0,
+                "xb.fsize": 8.5,
+                "exist(Legend, 16)": 1.0,
+                "Legend.fsize": 8.8,
+                "Legend.background": 0.0,
+                "Legend.box": 0.0,
+            }
+            return table.get(expr, 0.0)
+
+    app_fixed = _StubApp(1, 1.0)
+    app_unscaled = _StubApp(0, 1.0)
+    assert opju_polish._is_layer_fixed_scale(app_fixed) == (True, 1.0)
+    assert opju_polish._is_layer_fixed_scale(app_unscaled) == (False, 1.0)
+    assert opju_polish._resolve_layer_leg_fsize(app_fixed, 8.9, 7.2, False) == 7.2
+    assert opju_polish._resolve_layer_leg_fsize(app_unscaled, 8.9, 7.2, False) == 8.9
+    lock_lt = opju_polish._build_fixed_scale_lock_lt(None, app_unscaled, None, is_ppt=False)
+    assert "layer.fixed = 1; layer.factor = 1;" in lock_lt
+    assert "layer.x.label.pt = 7.2;" in lock_lt and "xb.fsize = 8.0;" in lock_lt and "Legend.fsize = 7.2;" in lock_lt
+
+    # 2. P0-4: allow_whiteout scoping (disabled on highlight_bands/grid/bar charts, enabled on pure XY)
+    executed_lt: list[str] = []
+    stub_gl = types.SimpleNamespace(activate=lambda: None, lt_exec=lambda s: executed_lt.append(s))
+    orig_meas = opju_polish._query_layer_and_obj_page_pct
+    try:
+        opju_polish._query_layer_and_obj_page_pct = lambda *a, **kw: (
+            (27.7, 11.8, 46.7, 62.0),
+            (32.0, 15.0, 12.0, 8.0),
+            252.0,
+            190.0,
+        )
+        executed_lt.clear()
+        opju_polish._reclamp_legend_in_frame(
+            None, app_fixed, None, stub_gl, 0, is_ppt=False, legend_style="interior_upper_left", allow_whiteout=False
+        )
+        assert not any("Legend.background = 4" in c for c in executed_lt)
+        executed_lt.clear()
+        opju_polish._reclamp_legend_in_frame(
+            None, app_fixed, None, stub_gl, 0, is_ppt=False, legend_style="interior_upper_left", allow_whiteout=True
+        )
+        assert any("Legend.background = 4" in c for c in executed_lt)
+    finally:
+        opju_polish._query_layer_and_obj_page_pct = orig_meas
+
+    # 3. P0-2: polish_live_project skips compose_figure & local_guard supports tight_in_page + compose_figure
+    comp_p = tmp_path / "fig1_compose.json"
+    comp_cfg = {
+        "$schema": local_guard.SCHEMA_PATH_POSIX,
+        "mode": "compose",
+        "title": "Fig1_Compose",
+        "layout_name": "ComposeFig",
+        "output_dir": str(tmp_path / "out_comp"),
+        "canvas": {"width_mm": 183.0, "height_mm": 82.0, "margin_mm": 2.5, "gap_mm": 3.0},
+        "layout": {"type": "grid", "nrows": 1, "ncols": 2},
+        "panels": [
+            {"panel_id": "panel_a", "kind": "opju_graph", "source_opju": "a.opju", "row": 0, "col": 0},
+            {"panel_id": "panel_b", "kind": "opju_graph", "source_opju": "b.opju", "row": 0, "col": 1},
+        ],
+        "export": {"formats": ["tif"], "dpi": 600, "crop": "tight_in_page", "build_opju": True},
+    }
+    comp_p.write_text(json.dumps(comp_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    skip_res = opju_polish.polish_live_project(None, comp_p, stage="before_save")
+    assert skip_res.get("skipped_native_workflow") == "compose"
+
+    v_comp = local_guard.validate_config(comp_p, target="journal", fix=True)
+    assert v_comp["status"] == "ok", v_comp["blocking_errors"]
+    assert not any(w["code"] == "LOCAL_CROP_NOT_PAGE" for w in v_comp["warnings"])
+    saved_comp = json.loads(comp_p.read_text(encoding="utf-8"))
+    assert saved_comp["mode"] == "compose_figure"
+    assert saved_comp["export"]["crop"] == "tight_in_page"
+
+    adapted_c, chg_c = local_guard.adapt_config_for_target(saved_comp, "journal", source_config_path=comp_p)
+    assert chg_c is True
+    assert "$schema" not in adapted_c
+    assert "style_overrides" not in adapted_c
+    assert "journal_spec" not in adapted_c
+
+    # 4. P1-1 & P2-1: MCP 6-tool budget preserved with uff_audit, compile_config_out, compose_mode & top-level schema parity
+    assert len(mcp_server.TOOLS) == 6
+    tools_by_name = {t["name"]: t for t in mcp_server.TOOLS}
+    assert "uff_audit" in tools_by_name["origin_doctor"]["inputSchema"]["properties"]
+    assert "compile_config_out" in tools_by_name["origin_inspect"]["inputSchema"]["properties"]
+    assert "compose_mode" in tools_by_name["origin_run_batch"]["inputSchema"]["properties"]
+
+    raw_csv = tmp_path / "neb_test.csv"
+    raw_csv.write_text("Reaction coordinate,DFT (eV),DPA-3 (eV)\n0.0,0.0,0.0\n0.5,0.84,0.81\n1.0,0.18,0.17\n", encoding="utf-8")
+    compiled_json = tmp_path / "auto_neb_from_mcp.json"
+    mcp_res = mcp_server._dispatch_tool(
+        "origin_inspect",
+        {"path": str(raw_csv), "suggest": False, "intent_hint": "NEB barrier", "compile_config_out": str(compiled_json)},
+    )
+    assert compiled_json.is_file(), mcp_res
+    assert local_guard.validate_config(compiled_json, target="journal")["status"] == "ok"
+
+    schema = json.loads((REPO_ROOT / "schemas" / "figure_config.schema.json").read_text(encoding="utf-8"))
+    for top_k in ("nrows", "ncols", "width_mm", "height_mm", "style_preset", "canvas", "panel_tags", "layout_name", "verify_reopen"):
+        assert top_k in schema["properties"]
+
+    try:
+        import pymupdf as fitz  # type: ignore
+    except ImportError:
+        import fitz  # type: ignore
+
+    pdf_ok = tmp_path / "exponent_ok.pdf"
+    doc_ok = fitz.open()
+    pg_ok = doc_ok.new_page(width=89.0 * 72.0 / 25.4, height=67.0 * 72.0 / 25.4)
+    pg_ok.insert_text((40, 60), "10", fontname="helv", fontsize=7.5)
+    pg_ok.insert_text((50, 56), "-10", fontname="helv", fontsize=5.2)
+    doc_ok.save(str(pdf_ok))
+    doc_ok.close()
+    aud_ok = local_guard.audit_pdf(pdf_ok, expected_width_mm=89.0, min_font_pt=7.0)
+    assert aud_ok["status"] == "ok", aud_ok
+
+    pdf_bad = tmp_path / "tiny_isolated.pdf"
+    doc_bad = fitz.open()
+    pg_bad = doc_bad.new_page(width=89.0 * 72.0 / 25.4, height=67.0 * 72.0 / 25.4)
+    pg_bad.insert_text((40, 60), "10", fontname="helv", fontsize=7.5)
+    pg_bad.insert_text((180, 140), "tiny", fontname="helv", fontsize=5.2)
+    doc_bad.save(str(pdf_bad))
+    doc_bad.close()
+    aud_bad = local_guard.audit_pdf(pdf_bad, expected_width_mm=89.0, min_font_pt=7.0)
+    assert aud_bad["status"] == "error" and aud_bad["blocking_errors"][0]["code"] == "PDF_FONT_BELOW_FLOOR"
+
+
+def test_v191_upstream_v974_fusion_band_structure_grid_and_compose(tmp_path: Path) -> None:
+    import chart_templates
+    import local_guard
+    import opju_polish
+
+    # 1. Native v9.7.4 tpl_band_structure_pdos template + physics guardrails
+    assert "tpl_band_structure_pdos" in chart_templates.TEMPLATE_CATALOG
+    bs_p = tmp_path / "hfo2_band_pdos.json"
+    res_bs = local_guard.init_preset("tpl_band_structure_pdos", bs_p, target="journal")
+    assert res_bs["status"] == "ok"
+    v_bs = local_guard.validate_config(bs_p, target="journal")
+    assert v_bs["status"] == "ok", v_bs["blocking_errors"]
+    bs_cfg = json.loads(bs_p.read_text(encoding="utf-8"))
+    assert bs_cfg["mode"] == "band_structure" and "dos" in bs_cfg and "theme" not in bs_cfg
+    meta_bs = opju_polish._extract_project_meta(bs_cfg)
+    assert meta_bs["cfg_ink_color"] == "#1E293B"
+
+    # Detect mismatched k_path ticks & Fermi level outside y_limits
+    bad_bs = tmp_path / "bad_band_pdos.json"
+    bad_obj = json.loads(bs_p.read_text(encoding="utf-8"))
+    bad_obj["k_path"]["tick_labels"] = ["Γ", "X"]
+    bad_obj["y_limits"] = [1.0, 7.0]
+    bad_bs.write_text(json.dumps(bad_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    v_bad_bs = local_guard.validate_config(bad_bs, target="journal")
+    bad_codes = {e["code"] for e in v_bad_bs["blocking_errors"]}
+    assert "BAND_KPATH_TICK_MISMATCH" in bad_codes
+    assert "BAND_FERMI_OUTSIDE_YLIMITS" in bad_codes
+
+    # 2. Compose grid layout legacy nrows/ncols -> rows/cols auto-normalization
+    legacy_comp = {
+        "mode": "compose",
+        "title": "Legacy_Grid",
+        "output_dir": str(tmp_path / "out_leg"),
+        "canvas": {"width_mm": 183.0, "height_mm": 80.0},
+        "layout": {"type": "grid", "nrows": 1, "ncols": 2},
+        "panels": [
+            {"panel_id": "a", "kind": "opju_graph", "source_opju": "a.opju", "row": 0, "col": 0},
+            {"panel_id": "b", "kind": "opju_graph", "source_opju": "b.opju", "row": 0, "col": 1},
+        ],
+    }
+    ad_c, ch_c = local_guard.adapt_config_for_target(legacy_comp, "journal")
+    assert ch_c is True
+    assert ad_c["layout"]["rows"] == 1 and ad_c["layout"]["cols"] == 2
+    assert "nrows" not in ad_c["layout"] and "ncols" not in ad_c["layout"]
+
+    # 3. Right-corner legend swatch-width compensation (v9.7.4 abbdf7f parity)
+    class _StubRightApp:
+        def LT_evaluate(self, expr: str) -> float:
+            return {"layer.fixed": 1.0, "layer.factor": 1.0, "Legend.fsize": 7.2, "Legend.background": 0.0, "Legend.box": 0.0}.get(expr, 0.0)
+
+    exec_cmds: list[str] = []
+    import types as _types
+    stub_gl = _types.SimpleNamespace(activate=lambda: None, lt_exec=lambda s: exec_cmds.append(s))
+    orig_m = opju_polish._query_layer_and_obj_page_pct
+    try:
+        opju_polish._query_layer_and_obj_page_pct = lambda *a, **kw: ((20.0, 10.0, 70.0, 70.0), (75.0, 12.0, 14.0, 10.0), 100.0, 100.0)
+        opju_polish._reclamp_legend_in_frame(None, _StubRightApp(), None, stub_gl, 0, is_ppt=False, legend_style="interior_upper_right", allow_whiteout=False)
+        assert any("Legend.left = 72.15" in c for c in exec_cmds), exec_cmds
+    finally:
+        opju_polish._query_layer_and_obj_page_pct = orig_m

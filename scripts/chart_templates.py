@@ -1153,6 +1153,11 @@ TEMPLATE_CATALOG: Dict[str, Dict[str, str]] = {
         "mark": "line_scatter (MLMD) + open-circle scatter (AIMD) + g=1 line",
         "use_case": "LAMMPS MLMD vs VASP AIMD structural pair-correlation g(r) validation for Hf-O / O-O / Hf-Hf pairs.",
     },
+    "tpl_band_structure_pdos": {
+        "name": "Native Electronic Band Structure + Coupled PDOS (Upstream v9.7.4)",
+        "mark": "band_structure (non-uniform k-path ticks + VBM/CBM E_g + 1x2 shared-Y filled PDOS)",
+        "use_case": "Single-config native OriginPro 1x2 electronic dispersion along high-symmetry k-path (Γ-X-M-Γ) with coupled orbital-resolved PDOS.",
+    },
 }
 
 def _export_block(target: str) -> Dict[str, Any]:
@@ -1213,7 +1218,8 @@ def _build_template_config_raw(
         palette_name=eff_pal_name,
         output_dir=output_dir,
     )
-    cfg["theme"] = t_meta["theme"]
+    if str(cfg.get("mode") or "") != "band_structure":
+        cfg["theme"] = t_meta["theme"]
     cfg["style_preset"] = t_meta["style_preset"]
     merged_overrides: Dict[str, Any] = {}
     if isinstance(cfg.get("style_overrides"), dict):
@@ -2628,6 +2634,107 @@ def _build_skeleton_config(
                     ],
                 }
             ],
+            "export": exp,
+        }
+
+    if template_name == "tpl_band_structure_pdos":
+        import math
+        t = title or "m-HfO2 Electronic Band Structure and Orbital PDOS"
+        k_pts = [round(i * 0.05, 4) for i in range(61)]
+        vb1 = [round(-0.42 + 0.42 * math.cos(math.pi * k) - 0.08 * math.sin(math.pi * k), 4) for k in k_pts]
+        vb1_max = max(vb1)
+        vb1 = [round(v - vb1_max, 4) for v in vb1]
+        vbm_r = vb1.index(0.0)
+        vb2 = [round(v - 0.72 - 0.18 * math.cos(2.0 * math.pi * k), 4) for k, v in zip(k_pts, vb1)]
+        vb3 = [round(-1.95 - 0.45 * math.cos(math.pi * k), 4) for k in k_pts]
+        cb1_raw = [round(5.95 - 0.52 * math.cos(math.pi * (k - 1.0)) + 0.12 * math.cos(2.0 * math.pi * k), 4) for k in k_pts]
+        cb1_min = min(cb1_raw)
+        cb1 = [round(v - cb1_min + 5.68, 4) for v in cb1_raw]
+        cbm_r = cb1.index(5.68)
+        cb2 = [round(v + 0.64 + 0.16 * math.sin(math.pi * k), 4) for k, v in zip(k_pts, cb1)]
+        e_grid = [round(-3.0 + i * 0.10, 3) for i in range(121)]
+        dos_o2p, dos_hf5d, dos_tot = [], [], []
+        for ev in e_grid:
+            if 0.02 < ev < 5.66:
+                o2p = hf5d = 0.0
+            elif ev <= 0.02:
+                w_taper = 1.0 if ev <= -0.08 else max(0.0, (0.02 - ev) / 0.10)
+                o2p = round(w_taper * (2.35 * math.exp(-((ev + 0.65) / 0.58) ** 2) + 1.55 * math.exp(-((ev + 1.85) / 0.68) ** 2)), 4)
+                hf5d = round(w_taper * (0.48 * math.exp(-((ev + 0.80) / 0.65) ** 2)), 4)
+            else:
+                w_taper = 1.0 if ev >= 5.76 else max(0.0, (ev - 5.66) / 0.10)
+                hf5d = round(w_taper * (2.55 * math.exp(-((ev - 6.32) / 0.48) ** 2) + 1.25 * math.exp(-((ev - 7.05) / 0.42) ** 2)), 4)
+                o2p = round(w_taper * (0.42 * math.exp(-((ev - 6.40) / 0.52) ** 2)), 4)
+            dos_o2p.append(o2p); dos_hf5d.append(hf5d); dos_tot.append(round(o2p + hf5d, 4))
+        return {
+            "$schema": SCHEMA_PATH_POSIX,
+            "mode": "band_structure",
+            "title": t,
+            "locale": "en",
+            "output_dir": out_dir,
+            "style_preset": "style_arial_clean",
+            "journal_spec": "presentation_4_3" if target == "ppt" else "nature_double_183mm",
+            "width_mm": 254.0 if target == "ppt" else 183.0,
+            "height_mm": 190.5 if target == "ppt" else 96.0,
+            "energy_reference": "fermi_relative",
+            "energy_unit": "eV",
+            "y_limits": [-3.0, 9.0],
+            "y_major_step": 3.0,
+            "k": k_pts,
+            "k_path": {
+                "tick_positions": [0.0, 1.0, 2.0, 3.0],
+                "tick_labels": ["Γ", "X", "M", "Γ"],
+                "dividers": True,
+                "divider_color": "#94A3B8",
+                "divider_style": "solid",
+                "divider_lw_pt": 0.80,
+            },
+            "band_groups": [
+                {"name": "HSE06", "color": pal[0], "line_style": "solid", "line_width_pt": 2.2 if target == "ppt" else 1.35, "bands": [vb3, vb2, vb1, cb1, cb2]},
+            ],
+            "fermi_line": True,
+            "fermi_line_color": "#334155",
+            "fermi_line_style": "dashed",
+            "fermi_line_width_pt": 1.05,
+            "gap": {
+                "mode": "explicit",
+                "vbm": {"group": 0, "band": 2, "row": vbm_r},
+                "cbm": {"group": 0, "band": 3, "row": cbm_r},
+                "color": "#0F766E",
+                "label": "E_g = 5.68 eV",
+                "font_size_pt": 14.0 if target == "ppt" else 8.8,
+                "show_markers": True,
+                "show_arrow": True,
+            },
+            "dos": {
+                "energy": e_grid,
+                "x_label": "PDOS",
+                "x_unit": "states/eV",
+                "x_limits": [0.0, 4.0],
+                "x_major_step": 1.0,
+                "legend_style": "auto",
+                "series": [
+                    {"name": "Total", "values": dos_tot, "color": "#1E293B", "line_width_pt": 1.45, "fill": False},
+                    {"name": "O 2p", "values": dos_o2p, "color": pal[1 % len(pal)], "line_width_pt": 1.10, "fill": True, "fill_alpha": 0.26},
+                    {"name": "Hf 5d", "values": dos_hf5d, "color": pal[2 % len(pal)], "line_width_pt": 1.10, "fill": True, "fill_alpha": 0.24},
+                ],
+            },
+            "width_ratios": [2.05, 1.0],
+            "dos_gap_mm": 4.5,
+            "legend_style": "upper_left",
+            "style_overrides": {
+                "axes": {"frame": "box", "tick_direction": "in", "box_lw_pt": 1.20, "ink_color": "#1E293B"},
+                "typography": {
+                    "font_family": "Arial",
+                    "font_weight": "normal",
+                    "axis_title_pt": 18.0 if target == "ppt" else 8.2,
+                    "tick_label_pt": 15.0 if target == "ppt" else 7.2,
+                    "legend_pt": 14.0 if target == "ppt" else 7.2,
+                    "callout_pt": 14.0 if target == "ppt" else 8.0,
+                    "fixed_layer_scale": True,
+                    "lock_legend_pt": True,
+                },
+            },
             "export": exp,
         }
 

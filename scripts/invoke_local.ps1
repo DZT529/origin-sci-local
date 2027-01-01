@@ -71,7 +71,7 @@ if ($RawArgs.Count -eq 0 -or $RawArgs[0] -in @("help", "--help", "-h", "/?")) {
     $helpObj = [ordered]@{
         status      = "ok"
         skill       = "origin-sci-local"
-        version     = "1.9.0"
+        version     = "1.9.1"
         python_exe  = $Py
         commands    = [ordered]@{
             workspace_and_health = @("init-workspace <dir>", "doctor [--live] [--uff-audit]", "uff-clean [--dry-run|--apply] [--prune-stray-exports]", "uff-rollback --backup-id <ID> [--apply]", "sync-junction [-CheckOnly] [-AllAgents]", "switch-origin", "self-test [--quick|--live]")
@@ -206,7 +206,7 @@ if ($SubCmd -eq "build-hybrid") {
 
 if ($SubCmd -in @("uff-clean", "uff-rollback")) {
     if (-not (Test-Path -LiteralPath $UpstreamPs1)) {
-        Write-Output '{"status":"error","error_code":"UPSTREAM_NOT_FOUND","error":"uff-clean / uff-rollback requires sibling origin-sci-pipeline (>= v9.7.1)."}'
+        Write-Output '{"status":"error","error_code":"UPSTREAM_NOT_FOUND","error":"uff-clean / uff-rollback requires sibling origin-sci-pipeline (>= v9.7.4)."}'
         exit 12
     }
     & pwsh -NoProfile -File $UpstreamPs1 $SubCmd @PassArray
@@ -215,7 +215,9 @@ if ($SubCmd -in @("uff-clean", "uff-rollback")) {
 
 function Get-TargetConfigs([System.Collections.Generic.List[string]]$Tokens, [string]$CmdName) {
     $cfgs = New-Object System.Collections.Generic.List[string]
-    $outputValueFlags = @("--out", "-o", "--output", "--manifest-out", "--color-lock")
+    $configSubCmds = @("validate", "run", "run-batch", "run-parallel", "plot-and-compose", "plot-and-embed")
+    if ($CmdName -notin $configSubCmds) { return $cfgs }
+    $outputValueFlags = @("--out", "-o", "--output", "--manifest-out", "--color-lock", "--layout-spec", "--patch", "--style-out", "--report-out", "--paper-style", "--template")
     for ($j = 0; $j -lt $Tokens.Count; $j++) {
         $prevTok = if ($j -gt 0) { $Tokens[$j - 1] } else { "" }
         if ($Tokens[$j] -eq "--manifest" -and ($j + 1) -lt $Tokens.Count) {
@@ -325,7 +327,7 @@ if ($SubCmd -eq "doctor") {
     exit $ec
 }
 
-$ConfigList = if ($null -ne $PreCheckedConfigList) { @($PreCheckedConfigList) } else { @(Get-TargetConfigs $PassThrough $SubCmd) }
+[string[]]$ConfigList = @(if ($null -ne $PreCheckedConfigList) { $PreCheckedConfigList } else { Get-TargetConfigs $PassThrough $SubCmd })
 
 # Batch commands reuse one isolated worker unless --skip-origin is passed.
 $SkipOrigin = ($PassThrough -contains "--skip-origin")

@@ -27,7 +27,7 @@ RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
 LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
 SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
-SKILL_VERSION = "1.9.0"
+SKILL_VERSION = "1.9.1"
 SHARED_STATE_DIR = Path(os.path.expanduser("~")) / ".origin_sci_local"
 SHARED_YIELD_FILE = SHARED_STATE_DIR / "com.yield"
 
@@ -109,7 +109,33 @@ SKIP_STRING_KEYS = {
     "mode", "panel_id", "coupled_y_group", "table_key", "formats", "crop", "compression",
     "color", "marker_style", "line_style", "legend_style", "mark", "axis",
     "layout_backend", "align_mode", "align", "scale_elements",
+    "source_opju", "source_image", "output_opju_name", "layout_name", "graph_name",
+    "kind", "fit_mode", "anchor", "backend", "book", "sheet", "source", "strategy",
+    "formula_policy", "rescale", "missing", "clipping", "render_path", "reference_image",
+    "energy_reference", "divider_style", "fermi_line_style", "k_col", "energy_col", "dos_file",
+    "panel_mode", "preset_file", "subtype", "template_override", "share_x_with", "share_y_with",
+    "coord", "which", "axis_kind", "scale", "variant", "locale",
 }
+
+
+def normalize_compose_layout_dict(cfg: Dict[str, Any]) -> List[str]:
+    """Normalize legacy grid layout keys (`nrows`/`ncols` -> `rows`/`cols`) for upstream `compose_figure`."""
+    notes: List[str] = []
+    if not isinstance(cfg, dict):
+        return notes
+    lay = cfg.get("layout")
+    if isinstance(lay, dict) and str(lay.get("type") or "grid").strip().lower() == "grid":
+        if "nrows" in lay:
+            nr_v = lay.pop("nrows")
+            if "rows" not in lay:
+                lay["rows"] = nr_v
+            notes.append(f"layout.nrows -> layout.rows={lay.get('rows')}")
+        if "ncols" in lay:
+            nc_v = lay.pop("ncols")
+            if "cols" not in lay:
+                lay["cols"] = nc_v
+            notes.append(f"layout.ncols -> layout.cols={lay.get('cols')}")
+    return notes
 
 
 def _load_json(path: Path) -> Dict[str, Any]:
@@ -214,6 +240,11 @@ def validate_config(
     rules = _load_json(RULES_PATH)
     cfg = _load_json(config_path)
 
+    raw_mode = str(cfg.get("mode") or "").strip().lower()
+    is_compose_cfg = raw_mode in ("compose_figure", "compose") or (not raw_mode and isinstance(cfg.get("canvas"), dict) and isinstance(cfg.get("layout"), dict))
+    is_native_proj_cfg = raw_mode in ("render_template", "update_existing")
+    valid_journal_crops = {"page", "tight_in_page"}
+
     journal_spec = str(cfg.get("journal_spec") or "").strip()
     export_cfg = cfg.get("export") if isinstance(cfg.get("export"), dict) else {}
     formats = [str(f).lower() for f in (export_cfg.get("formats") or [])]
@@ -237,21 +268,33 @@ def validate_config(
     applied_fixes: List[str] = []
     if fix:
         fixed = copy.deepcopy(cfg)
+        if is_compose_cfg and str(fixed.get("mode") or "").strip().lower() != "compose_figure":
+            old_m = fixed.get("mode")
+            fixed["mode"] = "compose_figure"
+            applied_fixes.append(f"mode: '{old_m}' -> 'compose_figure'")
         if eff_target == "journal":
-            if not journal_spec or journal_spec in forbidden:
+            if (not is_compose_cfg) and (not is_native_proj_cfg):
+                if not journal_spec or journal_spec in forbidden:
+                    fixed["journal_spec"] = default_journal_spec
+                    applied_fixes.append(f"journal_spec: '{journal_spec}' -> '{default_journal_spec}'")
+            elif is_compose_cfg and journal_spec in forbidden:
                 fixed["journal_spec"] = default_journal_spec
                 applied_fixes.append(f"journal_spec: '{journal_spec}' -> '{default_journal_spec}'")
-            exp = fixed.setdefault("export", {})
-            if isinstance(exp, dict) and exp.get("crop") != "page":
-                old_crop = exp.get("crop")
-                exp["crop"] = "page"
-                applied_fixes.append(f"export.crop: '{old_crop}' -> 'page'")
+            if not is_native_proj_cfg:
+                exp = fixed.setdefault("export", {})
+                if isinstance(exp, dict) and str(exp.get("crop") or "").strip() not in valid_journal_crops:
+                    old_crop = exp.get("crop")
+                    exp["crop"] = "page"
+                    applied_fixes.append(f"export.crop: '{old_crop}' -> 'page'")
+        if is_compose_cfg:
+            applied_fixes.extend(normalize_compose_layout_dict(fixed))
         _fix_obj_recursive(fixed, whitelist, min_axis, min_tick, min_legend, applied_fixes)
         if applied_fixes:
             bak_path = config_path.with_suffix(config_path.suffix + ".bak")
             shutil.copy2(config_path, bak_path)
             _save_json(config_path, fixed)
             cfg = fixed
+            raw_mode = str(cfg.get("mode") or "").strip().lower()
             journal_spec = str(cfg.get("journal_spec") or "").strip()
             export_cfg = cfg.get("export") if isinstance(cfg.get("export"), dict) else {}
 
@@ -259,21 +302,42 @@ def validate_config(
     warnings: List[Dict[str, str]] = []
 
     if eff_target == "journal":
-        if not journal_spec:
-            blocking.append({
-                "code": "LOCAL_MISSING_JOURNAL_SPEC",
-                "message": "Journal target requires explicit journal_spec (e.g., nature_single_89mm, nature_double_183mm, acs_single_3.25in, cell_single_85mm).",
-            })
-        elif journal_spec in forbidden:
-            blocking.append({
-                "code": "LOCAL_FORBIDDEN_PRESENTATION_SPEC",
-                "message": f"journal_spec='{journal_spec}' is a presentation preset and cannot be used for journal submission figures.",
-            })
+        if is_compose_cfg:
+            canvas_d = cfg.get("canvas") if isinstance(cfg.get("canvas"), dict) else {}
+            cw_mm = canvas_d.get("width_mm")
+            has_cw = isinstance(cw_mm, (int, float)) and not isinstance(cw_mm, bool) and 40.0 <= float(cw_mm) <= 350.0
+            if not journal_spec and not has_cw:
+                blocking.append({
+                    "code": "LOCAL_MISSING_COMPOSE_WIDTH",
+                    "message": "compose_figure requires either canvas.width_mm (40..350 mm) or explicit journal_spec.",
+                })
+            elif journal_spec in forbidden:
+                blocking.append({
+                    "code": "LOCAL_FORBIDDEN_PRESENTATION_SPEC",
+                    "message": f"journal_spec='{journal_spec}' is a presentation preset and cannot be used for journal submission figures.",
+                })
+            lay_chk = cfg.get("layout") if isinstance(cfg.get("layout"), dict) else {}
+            if str(lay_chk.get("type") or "grid").strip().lower() == "grid" and ("nrows" in lay_chk or "ncols" in lay_chk):
+                warnings.append({
+                    "code": "COMPOSE_GRID_LEGACY_KEYS",
+                    "message": "compose_figure grid layout uses 'rows'/'cols' (not 'nrows'/'ncols'); run validate --fix or let run adapt automatically.",
+                })
+        elif not is_native_proj_cfg:
+            if not journal_spec:
+                blocking.append({
+                    "code": "LOCAL_MISSING_JOURNAL_SPEC",
+                    "message": "Journal target requires explicit journal_spec (e.g., nature_single_89mm, nature_double_183mm, acs_single_3.25in, cell_single_85mm).",
+                })
+            elif journal_spec in forbidden:
+                blocking.append({
+                    "code": "LOCAL_FORBIDDEN_PRESENTATION_SPEC",
+                    "message": f"journal_spec='{journal_spec}' is a presentation preset and cannot be used for journal submission figures.",
+                })
         crop = str(export_cfg.get("crop") or "").strip()
-        if crop and crop != "page":
+        if crop and crop not in valid_journal_crops:
             warnings.append({
                 "code": "LOCAL_CROP_NOT_PAGE",
-                "message": f"export.crop='{crop}' may alter physical column width; set export.crop='page' for journal submission.",
+                "message": f"export.crop='{crop}' may alter physical column width; set export.crop='page' or 'tight_in_page' for journal submission.",
             })
 
     for path_key, key_l, val in _iter_font_fields(cfg):
@@ -307,8 +371,19 @@ def validate_config(
                         "message": f"{path_key} has '{found}' instead of exact-case '{canonical}' (in: {text!r}).",
                     })
 
-    # Non-blocking DFT / MLIP physical-unit sanity checks
-    panels = cfg.get("panels") if isinstance(cfg.get("panels"), list) else []
+    # Non-blocking DFT / MLIP physical-unit sanity checks (unwrap inline_chart_grammar panels on compose_figure)
+    raw_panels_top = cfg.get("panels") if isinstance(cfg.get("panels"), list) else []
+    if is_compose_cfg:
+        panels = []
+        for _cp_item in raw_panels_top:
+            if isinstance(_cp_item, dict) and str(_cp_item.get("kind") or "").strip().lower() == "inline_chart_grammar":
+                _in_spec = _cp_item.get("spec")
+                if isinstance(_in_spec, dict) and isinstance(_in_spec.get("panels"), list):
+                    panels.extend(_in_spec["panels"])
+    elif is_native_proj_cfg:
+        panels = []
+    else:
+        panels = raw_panels_top
     for p_idx, panel in enumerate(panels):
         if not isinstance(panel, dict):
             continue
@@ -417,9 +492,13 @@ def validate_config(
             or "k path" in x_lbl.lower()
         )
         k_ticks = x_ax.get("k_ticks")
+        has_v974_custom_ticks = (
+            isinstance(x_ax.get("tick_positions"), list) and len(x_ax.get("tick_positions") or []) >= 2
+            and isinstance(x_ax.get("tick_labels"), list) and len(x_ax.get("tick_labels") or []) == len(x_ax.get("tick_positions") or [])
+        )
         if is_band_panel:
             band_panels_y.append((p_id, y1_ax.get("limits"), y1_ax.get("major_step")))
-            if not (isinstance(k_ticks, list) and len(k_ticks) >= 2):
+            if not ((isinstance(k_ticks, list) and len(k_ticks) >= 2) or has_v974_custom_ticks):
                 if "k-path" in x_lbl.lower() or "k path" in x_lbl.lower() or "|" in x_lbl:
                     blocking.append({
                         "code": "BAND_NUMERIC_KPATH_AXIS",
@@ -734,6 +813,28 @@ def validate_config(
                             "message": f"{p_id}: transfer current spans {dr_val:.1e}x (>=1e3) on linear Y1, squashing the subthreshold region; set y1_axis.scale='log10' or run validate --fix.",
                         })
 
+    # Native v9.7.4 mode=='band_structure' physics guardrails
+    if raw_mode == "band_structure":
+        kp_d = cfg.get("k_path") if isinstance(cfg.get("k_path"), dict) else {}
+        tp_l = kp_d.get("tick_positions")
+        tl_l = kp_d.get("tick_labels")
+        if isinstance(tp_l, list) and isinstance(tl_l, list) and len(tp_l) != len(tl_l):
+            blocking.append({
+                "code": "BAND_KPATH_TICK_MISMATCH",
+                "message": f"band_structure k_path.tick_positions (len={len(tp_l)}) != tick_labels (len={len(tl_l)}).",
+            })
+        yl_bs = cfg.get("y_limits")
+        eref_bs = str(cfg.get("energy_reference") or "fermi_relative").strip().lower()
+        if bool(cfg.get("fermi_line", False)) and eref_bs in ("fermi_relative", "fermi", "vbm") and isinstance(yl_bs, list) and len(yl_bs) == 2:
+            try:
+                if not (float(yl_bs[0]) <= 0.0 <= float(yl_bs[1])):
+                    blocking.append({
+                        "code": "BAND_FERMI_OUTSIDE_YLIMITS",
+                        "message": f"band_structure fermi_line=true with energy_reference={eref_bs!r}, but y_limits={yl_bs} excludes 0.0 eV.",
+                    })
+            except Exception:
+                pass
+
     if band_panels_y and dos_panels_y and "band_pdos_y" not in coupled_groups:
         coupled_groups["_implicit_band_dos"] = band_panels_y + dos_panels_y
 
@@ -801,6 +902,30 @@ def adapt_config_for_target(
 ) -> Tuple[Dict[str, Any], bool]:
     """Compile an in-memory target-adapted config when a journal JSON is run with --target ppt (or vice versa), without mutating the source JSON."""
     if target not in ("journal", "ppt") or not isinstance(cfg, dict):
+        return cfg, False
+    mode_lc = str(cfg.get("mode") or "").strip().lower()
+    if mode_lc in ("compose_figure", "compose", "render_template", "update_existing"):
+        # Native Origin LayoutPage / template workflows enforce strict top-level key whitelists (no style_overrides/$schema injection)
+        lay_raw = cfg.get("layout") if isinstance(cfg.get("layout"), dict) else {}
+        has_legacy_grid = ("nrows" in lay_raw or "ncols" in lay_raw)
+        if "$schema" in cfg or mode_lc == "compose" or has_legacy_grid:
+            cleaned = copy.deepcopy(cfg)
+            cleaned.pop("$schema", None)
+            if mode_lc == "compose":
+                cleaned["mode"] = "compose_figure"
+            normalize_compose_layout_dict(cleaned)
+            if source_config_path is not None:
+                base_dir = source_config_path.resolve().parent
+                raw_od = str(cleaned.get("output_dir") or "").strip()
+                if raw_od and not Path(raw_od).is_absolute():
+                    cleaned["output_dir"] = str((base_dir / raw_od).resolve())
+                for _p_it in (cleaned.get("panels") or []):
+                    if isinstance(_p_it, dict):
+                        for _pk in ("source_opju", "source_image"):
+                            _pv = _p_it.get(_pk)
+                            if isinstance(_pv, str) and _pv.strip() and not Path(_pv).is_absolute() and (base_dir / _pv).exists():
+                                _p_it[_pk] = str((base_dir / _pv).resolve())
+            return cleaned, True
         return cfg, False
     cur_spec = str(cfg.get("journal_spec") or "").strip()
     is_currently_ppt = (cur_spec == "presentation_4_3")
@@ -925,6 +1050,16 @@ def init_preset(
             journal=journal,
             aspect=aspect,
             color_lock=color_lock,
+        )
+        _auto_rules = _load_json(RULES_PATH)
+        _auto_fl = _auto_rules.get("journal_font_floors_pt") or {}
+        _fix_obj_recursive(
+            cfg,
+            list(_auto_rules.get("case_whitelist") or []),
+            float(_auto_fl.get("axis_title_pt", 8.0)) if eff_target == "journal" else 14.0,
+            float(_auto_fl.get("tick_label_pt", 7.0)) if eff_target == "journal" else 12.0,
+            float(_auto_fl.get("legend_pt", 7.0)) if eff_target == "journal" else 12.0,
+            [],
         )
         out_path.parent.mkdir(parents=True, exist_ok=True)
         _save_json(out_path, cfg)
@@ -1091,7 +1226,7 @@ def init_preset(
         "$schema": SCHEMA_PATH_POSIX,
         "mode": "chart_grammar",
         "title": title or f"Figure_{default_title}",
-        "output_dir": f"./out_{preset_name}",
+        "output_dir": str(output_dir) if output_dir else f"./out_{preset_name}",
         "style_preset": "style_machine_learning",
         "journal_spec": spec["upstream_journal_spec"],
         "nrows": 2 if is_grid else 1,
@@ -1150,10 +1285,19 @@ def audit_pdf(
             w_mm = round(page.rect.width * 25.4 / 72.0, 2)
             h_mm = round(page.rect.height * 25.4 / 72.0, 2)
             page_fonts = [f[3] for f in page.get_fonts(full=True) if len(f) > 3 and f[3]]
-            all_fonts.update(page_fonts)
 
             p_min: Optional[float] = None
             text_dict = page.get_text("dict")
+            simsun_ctrl_count = 0
+            for _blk in text_dict.get("blocks", []):
+                for _ln in _blk.get("lines", []):
+                    for _sp in _ln.get("spans", []):
+                        _t = str(_sp.get("text") or "").strip()
+                        if _t and "simsun" in str(_sp.get("font") or "").lower() and all(ord(ch) < 32 or ch.isspace() for ch in _t):
+                            simsun_ctrl_count += 1
+            raw_page_spans: List[Tuple[float, str, Any, int, Any, float, int]] = []
+            base_page_spans: List[Tuple[float, Tuple[float, float, float, float]]] = []
+            active_span_fonts: Set[str] = set()
             for block in text_dict.get("blocks", []):
                 for line in block.get("lines", []):
                     line_spans = line.get("spans", [])
@@ -1168,23 +1312,61 @@ def audit_pdf(
                         sz = round(float(span.get("size", 0.0)), 2)
                         if sz <= 0:
                             continue
-                        # Ignore scientific superscript/subscript glyphs (e.g., HfO2, cm^2/s, 10^-7)
-                        # whose parent line already meets the font floor.
-                        is_super_flag = bool(int(span.get("flags", 0)) & 1)
-                        is_inline_script = (len(txt.replace(' ', '')) <= 6 and len(line_spans) > 1 and line_max_sz >= min_font_pt and (0.45 * min_font_pt) <= sz <= (0.92 * line_max_sz))
-                        if is_super_flag or is_inline_script:
+                        s_font_nm = str(span.get("font") or "")
+                        s_col = int(span.get("color", 0) or 0)
+                        c_min = min((s_col >> 16) & 255, (s_col >> 8) & 255, s_col & 255)
+                        # Skip Origin Learning/Evaluation tiled background watermark stamps (SimSun unmapped CID control glyphs)
+                        if (
+                            "simsun" in s_font_nm.lower()
+                            and all(ord(ch) < 32 or ch.isspace() for ch in txt)
+                            and (c_min >= 110 or simsun_ctrl_count >= 12)
+                        ):
                             continue
-                        if p_min is None or sz < p_min:
-                            p_min = sz
-                        if global_min_pt is None or sz < global_min_pt:
-                            global_min_pt = sz
-                        if sz < (min_font_pt - 0.08):
-                            small_spans.append({
-                                "page": idx + 1,
-                                "size_pt": sz,
-                                "font": span.get("font"),
-                                "text": txt[:60],
-                            })
+                        if s_font_nm:
+                            active_span_fonts.add(s_font_nm)
+                        bb = span.get("bbox")
+                        bb_t = (float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])) if (isinstance(bb, (list, tuple)) and len(bb) == 4) else None
+                        raw_page_spans.append((sz, txt, s_font_nm, int(span.get("flags", 0)), bb_t, line_max_sz, len(line_spans)))
+                        if sz >= (min_font_pt - 0.08) and bb_t is not None:
+                            base_page_spans.append((sz, bb_t))
+
+            for pf in page_fonts:
+                if "simsun" in pf.lower() and not any("simsun" in af.lower() for af in active_span_fonts):
+                    continue
+                all_fonts.add(pf)
+
+            for sz, txt, s_font, s_flags, bb_t, line_max_sz, n_lspans in raw_page_spans:
+                is_super_flag = bool(s_flags & 1)
+                clean_len = len(txt.replace(" ", ""))
+                is_inline_script = (
+                    clean_len <= 6
+                    and n_lspans > 1
+                    and line_max_sz >= (min_font_pt - 0.08)
+                    and (0.45 * min_font_pt) <= sz <= (0.92 * line_max_sz)
+                )
+                is_neighbor_script = False
+                if not (is_super_flag or is_inline_script) and clean_len <= 6 and (0.45 * min_font_pt) <= sz < (min_font_pt - 0.08) and bb_t is not None:
+                    sx0, sy0, sx1, sy1 = bb_t
+                    for bsz, (bx0, by0, bx1, by1) in base_page_spans:
+                        if (0.50 * bsz) <= sz <= (0.88 * bsz):
+                            dx_gap = max(0.0, max(bx0 - sx1, sx0 - bx1))
+                            dy_gap = max(0.0, max(by0 - sy1, sy0 - by1))
+                            if dx_gap <= 2.6 * bsz and dy_gap <= 1.2 * bsz:
+                                is_neighbor_script = True
+                                break
+                if is_super_flag or is_inline_script or is_neighbor_script:
+                    continue
+                if p_min is None or sz < p_min:
+                    p_min = sz
+                if global_min_pt is None or sz < global_min_pt:
+                    global_min_pt = sz
+                if sz < (min_font_pt - 0.08):
+                    small_spans.append({
+                        "page": idx + 1,
+                        "size_pt": sz,
+                        "font": s_font,
+                        "text": txt[:60],
+                    })
 
             if expected_width_mm is not None and abs(w_mm - expected_width_mm) > tolerance_mm:
                 blocking.append({
@@ -1395,9 +1577,14 @@ def post_audit_configs(
 
         spec_id = str(cfg.get("journal_spec") or "").strip()
         exp_w = UPSTREAM_WIDTH_MM.get(spec_id)
+        if exp_w is None and isinstance(cfg.get("canvas"), dict):
+            _cw_aud = cfg["canvas"].get("width_mm")
+            if isinstance(_cw_aud, (int, float)) and not isinstance(_cw_aud, bool) and float(_cw_aud) > 0:
+                exp_w = float(_cw_aud)
         opjus = sorted(out_dir.glob("*.opju")) if out_dir.is_dir() else []
         pdfs = sorted(out_dir.glob("*.pdf")) if out_dir.is_dir() else []
         pngs = sorted(out_dir.glob("*.png")) if out_dir.is_dir() else []
+        tifs = sorted([*out_dir.glob("*.tif"), *out_dir.glob("*.tiff")]) if out_dir.is_dir() else []
         raw_title = str(cfg.get("title") or "").strip()
         title_slug = re.sub(r"[^a-z0-9]+", "", raw_title.lower())
         if title_slug and len(opjus) > 1:
@@ -1409,26 +1596,33 @@ def post_audit_configs(
         if title_slug and len(pngs) > 1:
             matched_pngs = [p for p in pngs if title_slug in re.sub(r"[^a-z0-9]+", "", p.stem.lower())]
             if matched_pngs: pngs = matched_pngs
+        if title_slug and len(tifs) > 1:
+            matched_tifs = [p for p in tifs if title_slug in re.sub(r"[^a-z0-9]+", "", p.stem.lower())]
+            if matched_tifs: tifs = matched_tifs
         if run_started_epoch is not None:
             cutoff = float(run_started_epoch) - 2.0
             opjus = [p for p in opjus if p.stat().st_mtime >= cutoff]
             pdfs = [p for p in pdfs if p.stat().st_mtime >= cutoff]
             pngs = [p for p in pngs if p.stat().st_mtime >= cutoff]
+            tifs = [p for p in tifs if p.stat().st_mtime >= cutoff]
 
         opju_checks = [{"path": str(p), "size_bytes": p.stat().st_size, "ok": p.stat().st_size > 0} for p in opjus]
+        tif_checks = [{"path": str(p), "size_bytes": p.stat().st_size, "ok": p.stat().st_size > 0} for p in tifs]
         pdf_checks = [audit_pdf(p, expected_width_mm=exp_w, min_font_pt=min_font_pt) for p in pdfs]
         png_checks = [audit_png_edge_clip(p) for p in pngs]
         artifact_paths = {
             "opju": [str(p) for p in opjus],
             "pdf": [str(p) for p in pdfs],
             "png": [str(p) for p in pngs],
+            "tif": [str(p) for p in tifs],
         }
-        has_expected_artifacts = bool(opjus or pdfs or pngs)
+        has_expected_artifacts = bool(opjus or pdfs or pngs or tifs)
 
         item_ok = (
             bool(out_dir.is_dir())
             and has_expected_artifacts
             and all(x["ok"] for x in opju_checks)
+            and all(x["ok"] for x in tif_checks)
             and all(x["status"] == "ok" for x in pdf_checks)
             and all(x["status"] == "ok" for x in png_checks)
         )

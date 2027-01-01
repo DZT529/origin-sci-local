@@ -1,9 +1,9 @@
 ---
 name: origin-sci-local
-description: 本机首选 OriginPro 2025b/2026 科研绘图、顶刊多图拼版与 PowerPoint 可编辑 OLE 装配技能（v1.9.0，解耦构建于 origin-sci-pipeline v9.7.3 之上，新图制作优先调用本技能）。内置物理意图与逐列语义角色识别引擎（8 大物理场景 + 6 类列角色）及 `init-preset auto --data` 一键编译器、9 项确定性物理护栏（能带/DOS/缺陷形成能/声子虚频/Parity 几何 1:1 等轴/Arrhenius/器件微纳安亚阈值全精度双 Y 轴）、会话级 UFF 模板库防污染卫士与 `export-compose`/`sync-layout` 手工微调回导、“主模型物理意图指挥 + 文献参考图品味提取 + VLM 实跑视觉复盘”闭环、非对称共 Y 轴 Band+PDOS 联立机制、VASP/LAMMPS/脏 CSV 数据适配器、全论文跨图实体锁色、10 套顶刊出版级主题、原生 Origin C 高亮带/标注卡、180/183mm 零漂移拼版大图与 16:9 可编辑 OLE PPTX。触发词：科研绘图、论文出图、Origin出图、OriginPro、.opju、Nature配色、NC/npj风格、Joule/Cell风格、论文拼图、能带图、Band+PDOS、缺陷形成能、声子谱、Parity对角图、NEB势垒图、Arrhenius、器件转移特性、DFT/MLIP对比图、LAMMPS/RDF/CDF/DOS绘图、图表嵌入PPT、可编辑OLE图表。
+description: 本机首选 OriginPro 2025b/2026 科研绘图、顶刊多图拼版与 PowerPoint 可编辑 OLE 装配技能（v1.9.1，解耦构建于 origin-sci-pipeline v9.7.4 之上，新图制作优先调用本技能）。内置物理意图与逐列语义角色识别引擎（8 大物理场景 + 6 类列角色）及 `init-preset auto --data` 一键编译器、9 项确定性物理护栏（能带/DOS/缺陷形成能/声子虚频/Parity 几何 1:1 等轴/Arrhenius/器件微纳安亚阈值全精度双 Y 轴）、会话级 UFF 模板库防污染卫士与 `export-compose`/`sync-layout` 手工微调回导、“主模型物理意图指挥 + 文献参考图品味提取 + VLM 实跑视觉复盘”闭环、非对称共 Y 轴 Band+PDOS 联立机制、VASP/LAMMPS/脏 CSV 数据适配器、全论文跨图实体锁色、10 套顶刊出版级主题、原生 Origin C 高亮带/标注卡、180/183mm 零漂移拼版大图与 16:9 可编辑 OLE PPTX。触发词：科研绘图、论文出图、Origin出图、OriginPro、.opju、Nature配色、NC/npj风格、Joule/Cell风格、论文拼图、能带图、Band+PDOS、缺陷形成能、声子谱、Parity对角图、NEB势垒图、Arrhenius、器件转移特性、DFT/MLIP对比图、LAMMPS/RDF/CDF/DOS绘图、图表嵌入PPT、可编辑OLE图表。
 ---
 
-# OriginSci Local (`origin-sci-local` v1.9.0) — 物理意图驱动闭环工作流
+# OriginSci Local (`origin-sci-local` v1.9.1) — 物理意图驱动闭环工作流
 
 > **统一入口（`<LOCAL>`）**：`$local = Join-Path $env:USERPROFILE '.claude\skills\origin-sci-local\scripts\invoke_local.ps1'`，一律通过 `pwsh -NoProfile -File $local <subcommand> ...` 调用（自动绑定 `hfo2-plot` Python 环境与 UTF-8 管道，**所有子命令 `stdout` 均输出单一合法 JSON**，进度日志仅输出至 `stderr`）。
 
@@ -31,7 +31,7 @@ description: 本机首选 OriginPro 2025b/2026 科研绘图、顶刊多图拼版
 严禁把课题数据、配置或产物写进技能仓库目录。首次作图先初始化隔离工作区：
 ```powershell
 pwsh -NoProfile -File $local init-workspace <论文绘图目录>   # 生成 00_raw / 01_configs / 02_build / 03_release + paper_colors.json
-pwsh -NoProfile -File $local doctor                          # 检查 Origin COM 绑定、上游 v9.7.3 版本、桌面/后台进程及 4 端 Junction 健康
+pwsh -NoProfile -File $local doctor                          # 检查 Origin COM 绑定、上游 v9.7.4 版本、桌面/后台进程及 4 端 Junction 健康
 pwsh -NoProfile -File $local doctor --uff-audit              # 只读审计 Origin User Files 模板库/最近文件清洁度（如需清理调 uff-clean --dry-run）
 ```
 
@@ -78,7 +78,7 @@ pwsh -NoProfile -File $local validate .\01_configs\fig_band.json .\01_configs\fi
   ```powershell
   pwsh -NoProfile -File $local build-hybrid --inputs .\00_raw\POSCAR --manifest .\01_configs\run_manifest.json --slide-mode hero_left_1x2 --pptx .\03_release\Fig1_Hybrid.pptx
   ```
-- **E. Origin GUI 手工微调后的零 EMF 失真重导与跨图版式同步（v9.7.3 能力透传）**：
+- **E. Origin GUI 手工微调后的零 EMF 失真重导与跨图版式同步（v9.7.4 能力透传）**：
   ```powershell
   pwsh -NoProfile -File $local export-compose .\03_release\Fig1_tuned.opju -o .\03_release\Fig1_tuned.tif --dpi 600
   pwsh -NoProfile -File$local sync-layout --from .\03_release\Fig1_tuned.opju --to .\03_release\Fig2.opju

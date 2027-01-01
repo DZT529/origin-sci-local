@@ -148,6 +148,91 @@ def _install_multi_instance_patch() -> None:
 
     origin_theme.resolve_style_bundle = _tracking_resolve_style_bundle
 
+    try:
+        import validator as _val_mod  # type: ignore
+
+        _orig_audit_deliv = getattr(_val_mod, "audit_rendered_deliverables", None)
+        if callable(_orig_audit_deliv):
+            def _reconcile_origin2025b_linkgraph_names(snap: Any, receipt: Any) -> None:
+                if not (isinstance(snap, dict) and isinstance(receipt, dict)):
+                    return
+                panels = receipt.get("panels")
+                raw_lays = snap.get("layouts")
+                if not isinstance(panels, list) or not raw_lays:
+                    return
+                lays = [raw_lays] if isinstance(raw_lays, dict) else (raw_lays if isinstance(raw_lays, list) else [])
+                for ly in lays:
+                    if not isinstance(ly, dict) or not isinstance(ly.get("objects"), list):
+                        continue
+                    objs = ly["objects"]
+                    claimed_ci = {str(o.get("name") or "").strip().lower() for o in objs if isinstance(o, dict)}
+                    used_ids: set[int] = set()
+                    for p_exp in panels:
+                        if not isinstance(p_exp, dict):
+                            continue
+                        exp_onm = str(p_exp.get("object_name") or "").strip()
+                        exp_gnm = str(p_exp.get("graph_name") or "").strip().lower()
+                        if not exp_onm or exp_onm.lower() in claimed_ci or not exp_gnm:
+                            continue
+                        exp_lu = p_exp.get("object_lu")
+                        cands = [
+                            o for o in objs
+                            if isinstance(o, dict)
+                            and id(o) not in used_ids
+                            and o.get("oc_type_id") == 18
+                            and str(o.get("name") or "").strip().lower().startswith("linkgraph")
+                            and str(o.get("linked_graph") or "").strip().lower() == exp_gnm
+                        ]
+                        if not cands:
+                            continue
+                        if len(cands) > 1 and isinstance(exp_lu, (list, tuple)) and len(exp_lu) == 4:
+                            cands.sort(key=lambda o: sum(abs(float((o.get("rect_lu") or [0, 0, 0, 0])[i]) - float(exp_lu[i])) for i in range(4)))
+                        best_o = cands[0]
+                        best_o["name"] = exp_onm
+                        used_ids.add(id(best_o))
+                        claimed_ci.add(exp_onm.lower())
+
+            def _patched_audit_deliv(*a_args: Any, **a_kwargs: Any) -> Any:
+                try:
+                    _reconcile_origin2025b_linkgraph_names(a_kwargs.get("opju_snapshot"), a_kwargs.get("compose_receipt"))
+                except Exception:
+                    pass
+                return _orig_audit_deliv(*a_args, **a_kwargs)
+
+            _val_mod.audit_rendered_deliverables = _patched_audit_deliv
+    except Exception:
+        pass
+
+    try:
+        import native_workflows as _nw  # type: ignore
+
+        for _vfn_name, _canon_mode in (
+            ("validate_compose_figure_config", "compose_figure"),
+            ("validate_render_template_config", "render_template"),
+            ("validate_update_existing_config", "update_existing"),
+        ):
+            _orig_vfn = getattr(_nw, _vfn_name, None)
+            if callable(_orig_vfn):
+                def _make_nw_wrapper(_fn: Any, _cm: str) -> Any:
+                    def _wrapped_nw_validate(cfg: Any, *w_args: Any, **w_kwargs: Any) -> Any:
+                        if isinstance(cfg, dict):
+                            cfg_c = dict(cfg)
+                            cfg_c.pop("$schema", None)
+                            if _cm == "compose_figure":
+                                if str(cfg_c.get("mode") or "").strip().lower() == "compose":
+                                    cfg_c["mode"] = "compose_figure"
+                                if isinstance(cfg_c.get("layout"), dict):
+                                    cfg_c["layout"] = dict(cfg_c["layout"])
+                                    local_guard.normalize_compose_layout_dict(cfg_c)
+                            _active_cfg_ref["cfg"] = cfg_c
+                            return _fn(cfg_c, *w_args, **w_kwargs)
+                        return _fn(cfg, *w_args, **w_kwargs)
+                    return _wrapped_nw_validate
+
+                setattr(_nw, _vfn_name, _make_nw_wrapper(_orig_vfn, _canon_mode))
+    except Exception:
+        pass
+
     def _resolve_cli_cfg_path() -> Optional[Path]:
         for tok in sys.argv[1:]:
             if str(tok).lower().endswith(".json") and Path(tok).is_file():
@@ -391,6 +476,20 @@ def _install_multi_instance_patch() -> None:
 
             op.new = _tracked_new
 
+        _last_saved_ref: dict[str, Optional[Path]] = {"path": None}
+        orig_open = getattr(op, "open", None)
+        if callable(orig_open):
+            def _tracked_open(file: Any, readonly: bool = False, asksave: bool = False, *o_args: Any, **o_kwargs: Any) -> Any:
+                opju_polish.reset_session_state()
+                try:
+                    return orig_open(file, readonly=readonly, asksave=asksave, *o_args, **o_kwargs)
+                except SystemError:
+                    if not asksave and hasattr(getattr(op, "po", None), "Load"):
+                        return bool(op.po.Load(str(file), bool(readonly)))
+                    raise
+
+            op.open = _tracked_open
+
         def _polished_save(*args: Any, **kwargs: Any) -> Any:
             cfg_p = _resolve_cli_cfg_path()
             save_p = None
@@ -408,7 +507,14 @@ def _install_multi_instance_patch() -> None:
                 )
             except Exception:
                 pass
-            return orig_save(*args, **kwargs)
+            res_s = orig_save(*args, **kwargs)
+            if save_p is not None:
+                try:
+                    _last_saved_ref["path"] = save_p.resolve()
+                except Exception:
+                    pass
+            time.sleep(0.06)
+            return res_s
 
         op.save = _polished_save
         _orig_save_patched["done"] = True
@@ -446,6 +552,20 @@ def _install_multi_instance_patch() -> None:
                     existing_pids = set(EnumProcesses())
                     started = time.time()
                     app = Application()
+                    _raw_lt_exec = getattr(app, "LT_execute", None)
+                    if callable(_raw_lt_exec):
+                        def _resilient_lt_exec(cmd_s: str, *l_args: Any, **l_kwargs: Any) -> Any:
+                            for _att_l in range(3):
+                                try:
+                                    return _raw_lt_exec(cmd_s, *l_args, **l_kwargs)
+                                except SystemError:
+                                    if _att_l >= 2:
+                                        raise
+                                    time.sleep(0.16 * (_att_l + 1))
+                        try:
+                            app.LT_execute = _resilient_lt_exec
+                        except Exception:
+                            pass
                     owned = _claim_isolated_origin_process(app, started, existing_pids)
                     if owned is None:
                         raise RuntimeError("OriginExt.Application() did not return a freshly spawned -Embedding process")

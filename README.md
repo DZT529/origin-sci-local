@@ -1,6 +1,6 @@
 # origin-sci-local
 
-Decoupled local scientific plotting & publication-figure extension on top of `origin-sci-pipeline` (OriginPro 2025b / 2026 COM automation on Windows).
+Decoupled local scientific plotting & publication-figure extension (`v1.9.1`) on top of `origin-sci-pipeline v9.7.4` (OriginPro 2025b / 2026 COM automation on Windows).
 
 ## 8 Data Scenarios: Theme & Palette Showcase
 
@@ -40,11 +40,12 @@ pwsh -NoProfile -File $local self-test --quick
 # 2. Initialize a clean paper workspace
 pwsh -NoProfile -File $local init-workspace D:\Papers\My_HfO2_Paper\figures
 
-# 3. Scaffold with real data + paper-wide entity color lock
-pwsh -NoProfile -File $local init-preset tpl_neb_barrier --target journal --theme nature_editorial_open --data .\neb.dat --color-lock --out .\fig1a.json
-pwsh -NoProfile -File $local init-preset tpl_mlip_error_cdf --target journal --theme nature_editorial_open --data .\cdf.csv --color-lock --out .\fig1b.json
+# 3. Auto-compile guardrail-clean configs from raw scientific data (8 physics scenes + 9 guardrails + square_1x1 parity)
+pwsh -NoProfile -File $local doctor --uff-audit
+pwsh -NoProfile -File $local init-preset auto --data .\parity.csv --intent "DFT vs DPA-3 energy parity" --color-lock --out .\fig1a.json
+pwsh -NoProfile -File $local init-preset tpl_neb_barrier --target journal --theme nature_editorial_open --data .\neb.dat --color-lock --out .\fig1b.json
 
-# 4. One-command plot + 180 mm journal composite (PNG + PDF), or embed editable OLE into PPTX
+# 4. One-command plot + 180 mm journal composite (PNG + PDF or native Origin LayoutPage compose_figure), or embed editable OLE into PPTX
 pwsh -NoProfile -File $local plot-and-compose .\fig1a.json .\fig1b.json --layout 1x2 --width-mm 180 --tag-style nature --target journal --out .\Fig1_Composite.png
 pwsh -NoProfile -File $local plot-and-embed .\fig1a.json .\fig1b.json --mode release --target ppt --pptx .\slides.pptx --slide-mode grid_1x2 --deck-title "Results Overview" --auto-heal 0
 ```

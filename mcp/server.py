@@ -224,8 +224,15 @@ WORKER = PersistentOriginWorker(idle_s=60, recycle_every=4)
 TOOLS: List[Dict[str, Any]] = [
     {
         "name": "origin_doctor",
-        "description": "Check OriginPro COM registration, installed Origin versions (2025/2026) with switch-origin guidance, Python environment, and interactive vs -Embedding Origin sessions without launching Origin.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "description": "Check OriginPro COM registration, installed Origin versions (2025/2026), upstream v9.7.3 health, optional Origin User Files Folder (UFF) hygiene audit, Python environment, and interactive vs -Embedding Origin sessions without launching Origin.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "uff_audit": {"type": "boolean", "default": False, "description": "Run read-only Origin User Files Folder (UFF) hygiene audit (--uff-audit)."},
+                "live": {"type": "boolean", "default": False, "description": "Run live Origin COM probe (--live)."},
+            },
+            "additionalProperties": False,
+        },
     },
     {
         "name": "origin_inspect",
@@ -236,6 +243,11 @@ TOOLS: List[Dict[str, Any]] = [
                 "path": {"type": "string", "description": "Path to CSV/Excel/OPJU file."},
                 "suggest": {"type": "boolean", "default": True},
                 "intent_hint": {"type": "string", "description": "Optional natural-language physics/plotting intent hint."},
+                "compile_config_out": {"type": "string", "description": "Optional output .json path to auto-compile a guardrail-clean figure config via init-preset auto."},
+                "target": {"type": "string", "enum": ["journal", "ppt"], "default": "journal"},
+                "theme": {"type": "string", "description": "Optional publication theme override when compile_config_out is set."},
+                "aspect": {"type": "string", "enum": ["standard", "wide_2x1", "dos_narrow", "square_1x1"], "default": "standard"},
+                "color_lock": {"type": ["boolean", "string"], "default": False},
             },
             "required": ["path"],
             "additionalProperties": False,
@@ -267,7 +279,8 @@ TOOLS: List[Dict[str, Any]] = [
                 "auto_heal": {"type": "integer", "default": 0},
                 "auto_audit": {"type": "boolean", "default": True},
                 "resume": {"type": "boolean", "default": False, "description": "Skip configs whose config+data+engine SHA-256 already passed."},
-                "compose_out": {"type": "string", "description": "Optional composite PNG path (e.g. Fig1_Composite.png); also writes matching .pdf."},
+                "compose_out": {"type": "string", "description": "Optional composite output path (.png/.pdf for raster_stitch, or .tif/.opju for native origin_layout)."},
+                "compose_mode": {"type": "string", "enum": ["raster_stitch", "origin_layout"], "default": "raster_stitch", "description": "Composite engine: 'raster_stitch' (PIL/PyMuPDF PNG+PDF) or 'origin_layout' (upstream v9.7.4 native editable Origin LayoutPage compose_figure)."},
                 "compose_layout": {"type": "string", "enum": ["auto", "1x2", "1x3", "2x2", "2x3", "3x2", "band_dos", "hero_left_1x2", "hero_top_1x2", "hero_top_1x3", "mosaic_2plus3"], "default": "1x2"},
                 "compose_width_mm": {"type": "number", "default": 180.0},
                 "tag_style": {"type": "string", "enum": ["nature", "science", "paren"], "default": "nature"},
@@ -338,7 +351,12 @@ def _embed_run_projects(items: List[Dict[str, Any]], args: Dict[str, Any]) -> Di
 
 def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if name == "origin_doctor":
-        return _run_cmd(["pwsh", "-NoProfile", "-File", str(INVOKE_LOCAL_PS1), "doctor"], timeout_s=60)
+        doc_cmd = ["pwsh", "-NoProfile", "-File", str(INVOKE_LOCAL_PS1), "doctor"]
+        if args.get("uff_audit"):
+            doc_cmd.append("--uff-audit")
+        if args.get("live"):
+            doc_cmd.append("--live")
+        return _run_cmd(doc_cmd, timeout_s=90 if args.get("live") else 60)
 
     if name == "origin_inspect":
         p = Path(str(args["path"]))
@@ -347,7 +365,20 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         is_origin_asset = p.suffix.lower() in (".opju", ".opj", ".otpu", ".otp", ".oth")
         ing: Optional[Dict[str, Any]] = None
         intent_plan: Optional[Dict[str, Any]] = None
+        compiled_auto: Optional[Dict[str, Any]] = None
         intent_hint = str(args.get("intent_hint") or "").strip()
+        compile_out_raw = str(args.get("compile_config_out") or "").strip()
+        if compile_out_raw and p.is_file() and not is_origin_asset:
+            compiled_auto = local_guard.init_preset(
+                "auto",
+                Path(compile_out_raw),
+                target=str(args.get("target") or "journal"),
+                theme_name=str(args.get("theme") or "").strip() or None,
+                data_path=p,
+                aspect=str(args.get("aspect") or "standard"),
+                color_lock=args.get("color_lock", False),
+                intent_hint=intent_hint,
+            )
         if p.is_file() and not is_origin_asset:
             try:
                 import data_adapter  # type: ignore
@@ -378,7 +409,9 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                         "style_recommendation": rec,
                         "physics_intent_plan": intent_plan,
                     }
-                    return {"exit_code": 0, "stdout": json.dumps(out_ing, ensure_ascii=False, indent=2), "stderr": ""}
+                    if compiled_auto is not None:
+                        out_ing["compiled_config"] = compiled_auto
+                    return {"exit_code": 0 if (compiled_auto is None or compiled_auto.get("status") == "ok") else 10, "stdout": json.dumps(out_ing, ensure_ascii=False, indent=2), "stderr": ""}
             except Exception:
                 ing = None
                 intent_plan = None
@@ -386,11 +419,16 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if args.get("suggest", True):
             cmd.append("--suggest")
         up_res = _run_cmd(cmd, timeout_s=90)
-        if up_res["exit_code"] == 0 and intent_plan is not None and up_res.get("stdout"):
+        if up_res["exit_code"] == 0 and (intent_plan is not None or compiled_auto is not None) and up_res.get("stdout"):
             try:
                 up_obj = json.loads(up_res["stdout"])
                 if isinstance(up_obj, dict):
-                    up_obj["physics_intent_plan"] = intent_plan
+                    if intent_plan is not None:
+                        up_obj["physics_intent_plan"] = intent_plan
+                    if compiled_auto is not None:
+                        up_obj["compiled_config"] = compiled_auto
+                        if compiled_auto.get("status") != "ok":
+                            up_res["exit_code"] = 10
                     up_res["stdout"] = json.dumps(up_obj, ensure_ascii=False, indent=2)
             except Exception:
                 pass
@@ -430,8 +468,67 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         target = str(args.get("target", "journal"))
         workers = int(args.get("workers", 1))
         compose_out = str(args.get("compose_out") or "").strip()
+        compose_mode = str(args.get("compose_mode") or "raster_stitch").strip().lower()
         embed_pptx = str(args.get("embed_pptx") or "").strip()
-        use_cli_workflow = bool(compose_out or embed_pptx or args.get("resume") or not args.get("keep_alive", False))
+        if compose_out and compose_mode == "origin_layout":
+            if WORKER.is_active():
+                WORKER.shutdown()
+            run_sub = [
+                "run-parallel", *[str(c) for c in cfgs],
+                "--target", target,
+                "--auto-heal", str(int(args.get("auto_heal", 0))),
+                "--timeout-s", str(int(args.get("timeout_s", 120))),
+                "--quiet",
+            ]
+            if args.get("resume"):
+                run_sub.append("--resume")
+            if not args.get("auto_audit", True):
+                run_sub.append("--no-post-audit")
+            panel_res = _run_cmd(["pwsh", "-NoProfile", "-File", str(INVOKE_LOCAL_PS1), *run_sub], timeout_s=max(240, int(args.get("timeout_s", 120)) * max(2, len(cfgs))))
+            if panel_res["exit_code"] != 0:
+                return panel_res
+            batch_obj = json.loads(panel_res["stdout"])
+            panel_opjus = [str((it.get("result") or {}).get("opju") or "") for it in (batch_obj.get("items") or [])]
+            if not panel_opjus or any(not op_p or not Path(op_p).is_file() for op_p in panel_opjus):
+                return {"exit_code": 2, "stdout": json.dumps({"status": "error", "error_code": "MISSING_PANEL_OPJU", "batch_run": batch_obj}, ensure_ascii=False, indent=2), "stderr": ""}
+            lay_tok = str(args.get("compose_layout", "1x2")).strip().lower()
+            grid_map = {"1x2": (1, 2), "1x3": (1, 3), "2x2": (2, 2), "2x3": (2, 3), "3x2": (3, 2)}
+            nr_c, nc_c = grid_map.get(lay_tok, (1, max(1, len(panel_opjus))))
+            if nr_c * nc_c < len(panel_opjus):
+                nr_c = int((len(panel_opjus) + nc_c - 1) // nc_c)
+            w_mm_c = float(args.get("compose_width_mm", 180.0))
+            h_mm_c = max(65.0, min(320.0, round(w_mm_c * (0.44 * nr_c / max(1.0, float(nc_c) / 2.0)), 2)))
+            t_style_map = {"nature": ("lower", True, "Arial"), "science": ("upper", True, "Arial"), "paren": ("paren_lower", True, "Arial")}
+            pt_st, pt_bd, pt_fn = t_style_map.get(str(args.get("tag_style", "nature")).lower(), ("lower", True, "Arial"))
+            out_p_c = Path(compose_out).resolve()
+            out_p_c.parent.mkdir(parents=True, exist_ok=True)
+            comp_cfg = {
+                "mode": "compose_figure",
+                "title": out_p_c.stem,
+                "layout_name": "ComposeFig",
+                "output_dir": str(out_p_c.parent),
+                "canvas": {"width_mm": w_mm_c, "height_mm": h_mm_c, "margin_mm": 2.5, "gap_mm": 3.0},
+                "layout": {"type": "grid", "rows": nr_c, "cols": nc_c},
+                "panel_tags": {"enabled": True, "auto": True, "style": pt_st, "font": pt_fn, "bold": pt_bd, "size_pt": 9.5, "color": "#000000", "anchor": "slot_top_left", "offset_mm": [0.8, 0.4]},
+                "panels": [
+                    {"panel_id": f"panel_{idx_p + 1}", "kind": "opju_graph", "source_opju": op_p, "graph_index": 0, "row": idx_p // nc_c, "col": idx_p % nc_c}
+                    for idx_p, op_p in enumerate(panel_opjus)
+                ],
+                "export": {"formats": ["tif"], "dpi": 600 if target == "journal" else 300, "compression": "lzw", "crop": "page", "build_opju": True},
+                "verify_reopen": True,
+            }
+            tmp_comp_dir = Path(tempfile.mkdtemp(prefix="sciorigin_mcp_comp_"))
+            try:
+                comp_cfg_p = tmp_comp_dir / "compose_layout_cfg.json"
+                comp_cfg_p.write_text(json.dumps(comp_cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                comp_res = _run_cmd(["pwsh", "-NoProfile", "-File", str(INVOKE_LOCAL_PS1), "run", str(comp_cfg_p), "--target", target, "--quiet"], timeout_s=max(180, int(args.get("timeout_s", 120))))
+                if comp_res["exit_code"] != 0:
+                    return comp_res
+                merged_ol = {"status": "ok", "workflow": "origin_layout_compose", "compose_result": json.loads(comp_res["stdout"]), "batch_run": batch_obj}
+                return {"exit_code": 0, "stdout": json.dumps(merged_ol, ensure_ascii=False, indent=2), "stderr": ""}
+            finally:
+                shutil.rmtree(tmp_comp_dir, ignore_errors=True)
+        use_cli_workflow = bool(compose_out or embed_pptx or args.get("resume") or (not args.get("keep_alive", False) and not WORKER.is_active()))
         if use_cli_workflow:
             if WORKER.is_active():
                 WORKER.shutdown()
@@ -591,7 +688,7 @@ def main() -> None:
                     "result": {
                         "protocolVersion": "2024-11-05",
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "origin-sci-local", "version": "1.4.0"},
+                        "serverInfo": {"name": "origin-sci-local", "version": local_guard.SKILL_VERSION},
                     },
                 })
             elif method == "notifications/initialized":

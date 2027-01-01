@@ -10,8 +10,154 @@
     "mode": {
       "type": "string"
     },
+    "subtype": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "title": {
       "type": "string"
+    },
+    "style_preset": {
+      "type": [
+        "string",
+        "object"
+      ]
+    },
+    "nrows": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "ncols": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "width_ratios": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "height_ratios": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    },
+    "width_mm": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "height_mm": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "show_legend": {
+      "type": "boolean"
+    },
+    "build_opju": {
+      "type": "boolean"
+    },
+    "template_override": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "layout_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,12}$"
+    },
+    "output_opju_name": {
+      "type": "string"
+    },
+    "canvas": {
+      "type": "object",
+      "properties": {
+        "width_mm": {
+          "type": "number",
+          "minimum": 40,
+          "maximum": 350
+        },
+        "height_mm": {
+          "type": "number",
+          "minimum": 40,
+          "maximum": 350
+        },
+        "margin_mm": {
+          "type": [
+            "number",
+            "object"
+          ]
+        },
+        "gap_mm": {
+          "type": "number"
+        },
+        "gap_x_mm": {
+          "type": "number"
+        },
+        "gap_y_mm": {
+          "type": "number"
+        }
+      }
+    },
+    "panel_tags": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "auto": {
+          "type": "boolean"
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "lower",
+            "upper",
+            "paren_lower",
+            "paren_upper"
+          ]
+        },
+        "font": {
+          "type": "string"
+        },
+        "bold": {
+          "type": "boolean"
+        },
+        "size_pt": {
+          "type": "number"
+        },
+        "color": {
+          "type": "string"
+        },
+        "anchor": {
+          "type": "string",
+          "enum": [
+            "slot_top_left",
+            "object_top_left",
+            "frame_top_left",
+            "column_left_above_frame"
+          ]
+        },
+        "offset_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "verify_reopen": {
+      "type": "boolean"
+    },
+    "meta": {
+      "type": "object"
     },
     "hide_title": {
       "type": "boolean",
@@ -427,6 +573,83 @@
           ]
         }
       }
+    },
+    "locale": {
+      "type": "string"
+    },
+    "energy_reference": {
+      "type": "string"
+    },
+    "fermi_energy": {
+      "type": "number"
+    },
+    "energy_unit": {
+      "type": "string"
+    },
+    "y_limits": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "y_major_step": {
+      "type": "number"
+    },
+    "k": {
+      "type": "array",
+      "items": {
+        "type": [
+          "number",
+          "null"
+        ]
+      }
+    },
+    "k_col": {
+      "type": [
+        "string",
+        "integer"
+      ]
+    },
+    "k_path": {
+      "type": "object"
+    },
+    "bands": {
+      "type": [
+        "array",
+        "object"
+      ]
+    },
+    "band_groups": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "fermi_line": {
+      "type": [
+        "boolean",
+        "object"
+      ]
+    },
+    "fermi_line_color": {
+      "type": "string"
+    },
+    "fermi_line_style": {
+      "type": "string"
+    },
+    "fermi_line_width_pt": {
+      "type": "number"
+    },
+    "gap": {
+      "type": "object"
+    },
+    "dos": {
+      "type": "object"
+    },
+    "dos_gap_mm": {
+      "type": "number"
     }
   },
   "additionalProperties": true
