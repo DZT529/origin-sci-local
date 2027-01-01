@@ -1302,3 +1302,33 @@ def test_v191_upstream_v974_fusion_band_structure_grid_and_compose(tmp_path: Pat
         assert any("Legend.left = 72.15" in c for c in exec_cmds), exec_cmds
     finally:
         opju_polish._query_layer_and_obj_page_pct = orig_m
+
+def test_ppt_unscaled_typography_and_demo_watermark_detection(tmp_path: Path) -> None:
+    class _StubPptUnscaledApp:
+        def LT_evaluate(self, expr: str) -> float:
+            return {"layer.fixed": 0.0, "layer.factor": 0.8, "layer.x.label.pt": 26.0}.get(expr, 0.0)
+
+    app_u = _StubPptUnscaledApp()
+    leg_fs = opju_polish._resolve_layer_leg_fsize(app_u, 18.0, 16.5, is_ppt=True)
+    title_fs = opju_polish._resolve_layer_title_fsize(app_u, is_ppt=True, default_fs=18.0)
+    assert 23.0 <= leg_fs <= 26.5
+    assert title_fs > leg_fs and title_fs >= 28.0
+
+    import numpy as np
+    from PIL import Image
+
+    arr = np.full((300, 400, 3), 255, dtype=np.uint8)
+    # Central dark plot frame away from outer border
+    arr[60:240, 80:320] = [31, 36, 43]
+    arr[64:236, 84:316] = [255, 255, 255]
+    # Tiled pure-cyan (#00FFFF) demo watermark pixels including near border
+    arr[0:2, 10:110] = [0, 255, 255]
+    arr[100:120, 120:200] = [0, 255, 255]
+    png_p = tmp_path / "demo_watermarked.png"
+    Image.fromarray(arr, mode="RGB").save(png_p)
+
+    rep = local_guard.audit_png_edge_clip(png_p)
+    assert rep["status"] == "ok", rep
+    assert rep["cyan_demo_px"] == 1800
+    assert any(w["code"] == "ORIGIN_DEMO_WATERMARK_DETECTED" for w in rep["warnings"])
+    assert rep["visual_quality"]["aesthetic_score"] <= 75.0

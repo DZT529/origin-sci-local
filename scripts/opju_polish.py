@@ -694,13 +694,38 @@ def _resolve_layer_leg_fsize(
     is_ppt: bool,
 ) -> float:
     """Compute Legend.fsize respecting `layer.fixed == 1` (true physical points) vs legacy unscaled layers."""
-    if is_ppt:
-        return 18.0
     is_fix, fac = _is_layer_fixed_scale(app)
+    if is_ppt:
+        if is_fix:
+            true_pt = max(14.0, float(cfg_pt) if cfg_pt > 0.0 else 16.5)
+            return round(true_pt / max(0.1, fac), 2)
+        try:
+            x_pt = float(app.LT_evaluate("layer.x.label.pt") or 0.0)
+        except Exception:
+            x_pt = 0.0
+        if math.isfinite(x_pt) and x_pt >= 19.0:
+            return round(min(26.5, max(23.0, x_pt * 0.94)), 1)
+        return 23.5
     if is_fix:
         true_pt = max(7.0, float(cfg_pt) if cfg_pt > 0.0 else 7.2)
         return round(true_pt / max(0.1, fac), 2)
     return round(float(logical_fs), 1)
+
+
+def _resolve_layer_title_fsize(app: Any, is_ppt: bool, default_fs: float = 10.0) -> float:
+    """Compute layer-attached GraphTitle.fsize so PPT fixed=0 layers keep title > axis title > ticks > legend."""
+    if not is_ppt:
+        return float(default_fs)
+    is_fix, fac = _is_layer_fixed_scale(app)
+    if is_fix:
+        return round(19.5 / max(0.1, fac), 1)
+    try:
+        x_pt = float(app.LT_evaluate("layer.x.label.pt") or 0.0)
+    except Exception:
+        x_pt = 0.0
+    if math.isfinite(x_pt) and x_pt >= 19.0:
+        return round(min(32.0, max(26.0, x_pt * 1.15)), 1)
+    return 28.0
 
 
 def _build_fixed_scale_lock_lt(
@@ -1270,8 +1295,12 @@ def polish_live_project(
                     try:
                         gl = gp[0]
                         if gl is not None:
+                            try:
+                                gl.activate()
+                            except Exception:
+                                pass
                             rich_title = format_origin_richtext(title_txt).replace('"', "'")
-                            fsize = 17 if meta["journal_spec"] == "presentation_4_3" else 10
+                            fsize = _resolve_layer_title_fsize(app, meta["journal_spec"] == "presentation_4_3", 10.0)
                             ink_cmd = "GraphTitle.color = color(31, 36, 43); " if meta.get("soft_ink") else ""
                             gl.lt_exec(
                                 f'label -s -n GraphTitle "\\b({rich_title})"; '
@@ -1358,6 +1387,12 @@ def polish_live_project(
                     is_mp_arch = len(meta.get("panels") or []) > 1
                     is_dualy_arch = (not is_mp_arch) and (len(gp) == 2)
                     op.lt_exec(f'win -a "{gname}"; page.color = color(255, 255, 255);')
+                    if is_ppt and len(gp) > 0:
+                        try:
+                            gp[0].activate()
+                            title_fs = _resolve_layer_title_fsize(app, True, 18.0)
+                        except Exception:
+                            title_fs = 28.0
                     if arch == "nature_editorial_open":
                         lw_ed = "1.4" if is_ppt else "0.9"
                         for li_a, gl in enumerate(gp):
@@ -2112,7 +2147,9 @@ def polish_live_project(
                                                         plot_cursor += 1
                                         except Exception:
                                             pass
-                                        want_bold_axis = is_ppt_page or (meta.get("cfg_font_weight") == "bold" and arch not in _open_l_archs)
+                                        want_bold_axis = (meta.get("cfg_font_weight") == "bold" and arch not in _open_l_archs) or (
+                                            is_ppt_page and meta.get("cfg_font_weight") != "normal" and arch not in _open_l_archs
+                                        )
                                         # Harmonize DataPlot XYL label overlays (e.g. dumbbell +delta labels) from Times New Roman to Arial via Origin C (avoiding PyOrigin Theme C-API)
                                         try:
                                             if _ensure_origin_c_helpers(app):
@@ -2136,7 +2173,16 @@ def polish_live_project(
                                                     inner_t = esc_t[3:-1]
                                                     if inner_t.count("(") == inner_t.count(")"):
                                                         esc_t = inner_t
-                                                fs_guard = "" if is_ppt_page else f"if ({obj_nm}.fsize < {_ax_fl_th}) {{ {obj_nm}.fsize = {_ax_fl_tg}; }}; "
+                                                fs_guard = ""
+                                                if is_ppt_page and not _is_fix_ax:
+                                                    try:
+                                                        _x_lbl_pt = float(app.LT_evaluate("layer.x.label.pt") or 0.0)
+                                                    except Exception:
+                                                        _x_lbl_pt = 0.0
+                                                    if math.isfinite(_x_lbl_pt) and _x_lbl_pt >= 18.0:
+                                                        fs_guard = f"if ({obj_nm}.fsize > {round(_x_lbl_pt * 1.12, 2)}) {{ {obj_nm}.fsize = {round(_x_lbl_pt * 1.08, 1)}; }}; "
+                                                elif not is_ppt_page:
+                                                    fs_guard = f"if ({obj_nm}.fsize < {_ax_fl_th}) {{ {obj_nm}.fsize = {_ax_fl_tg}; }}; "
                                                 if esc_t != cur_t or fs_guard:
                                                     gl.lt_exec(f'if (exist({obj_nm}, 16)) {{ {obj_nm}.text$ = "{esc_t}"; {fs_guard}}};')
                                                     legend_polished = True
@@ -2154,7 +2200,9 @@ def polish_live_project(
                                             except Exception:
                                                 pass
                                         cur_leg = str(op.get_lt_str("Legend.text$") or "")
-                                        want_bold_leg = is_ppt_page or (meta.get("cfg_font_weight") == "bold" and arch not in _open_l_archs and arch != "science_crisp_box")
+                                        want_bold_leg = (meta.get("cfg_font_weight") == "bold" and arch not in _open_l_archs and arch != "science_crisp_box") or (
+                                            is_ppt_page and meta.get("cfg_font_weight") != "normal" and arch not in _open_l_archs and arch != "science_crisp_box"
+                                        )
                                         if cur_leg and want_bold_leg:
                                             import re as _re
                                             # Wrap each legend entry's text after \l(...) in \b(...) if not already bolded

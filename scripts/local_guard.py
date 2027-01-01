@@ -1451,19 +1451,24 @@ def audit_png_edge_clip(
     bg = np.median(corners, axis=0)
 
     fg_mask = np.max(np.abs(arr - bg), axis=-1) > diff_thresh
-    t_band = fg_mask[:band_px, :]
-    l_band = fg_mask[:, :band_px]
-    b_band = arr[-band_px:, :, :]
-    r_band = arr[:, -band_px:, :]
+    total_px = max(1, w * h)
+    cyan_mask = (arr[:, :, 0] <= 12) & (arr[:, :, 1] >= 242) & (arr[:, :, 2] >= 242)
+    cyan_demo_px = int(np.sum(cyan_mask))
+    cyan_demo_pct = round(100.0 * cyan_demo_px / total_px, 2)
+    has_demo_wm = cyan_demo_px >= max(1200, int(total_px * 0.004)) and cyan_demo_pct <= 18.0
+    eff_fg_mask = (fg_mask & ~cyan_mask) if has_demo_wm else fg_mask
+    t_band = eff_fg_mask[:band_px, :]
+    l_band = eff_fg_mask[:, :band_px]
+    b_band = eff_fg_mask[-band_px:, :]
+    r_band = eff_fg_mask[:, -band_px:]
     top_ink_px = int(np.sum(t_band))
     left_ink_px = int(np.sum(l_band))
-    bottom_ink_px = int(np.sum(np.max(np.abs(b_band - bg), axis=-1) > diff_thresh))
-    right_ink_px = int(np.sum(np.max(np.abs(r_band - bg), axis=-1) > diff_thresh))
+    bottom_ink_px = int(np.sum(b_band))
+    right_ink_px = int(np.sum(r_band))
 
-    total_px = max(1, w * h)
-    fg_count = int(np.sum(fg_mask))
+    fg_count = int(np.sum(eff_fg_mask))
     ink_density_pct = round(100.0 * fg_count / total_px, 2)
-    ys, xs = np.where(fg_mask)
+    ys, xs = np.where(eff_fg_mask)
     if len(xs) > 0 and len(ys) > 0:
         x0, x1 = int(xs.min()), int(xs.max())
         y0, y1 = int(ys.min()), int(ys.max())
@@ -1524,6 +1529,14 @@ def audit_png_edge_clip(
             "code": "PNG_HIGH_INK_CLUTTER",
             "message": f"High foreground ink density ({ink_density_pct}% > 42%); reduce marker density or background clutter.",
         })
+    if has_demo_wm:
+        warnings.append({
+            "code": "ORIGIN_DEMO_WATERMARK_DETECTED",
+            "message": (
+                f"Detected {cyan_demo_px} pure-cyan (#00FFFF) pixels ({cyan_demo_pct}% of canvas) in {png_path.name}, "
+                "characteristic of Origin Evaluation/Demo mode tiled 'd e m o' watermark. Check active COM Origin64.exe license activation."
+            ),
+        })
 
     score = 100.0
     if blocking:
@@ -1536,6 +1549,8 @@ def audit_png_edge_clip(
         score -= 12.0
     if min_margin < 1.0:
         score -= 8.0
+    if has_demo_wm:
+        score -= 25.0
     aesthetic_score = round(max(0.0, min(100.0, score)), 1)
 
     return {
@@ -1544,6 +1559,7 @@ def audit_png_edge_clip(
         "size_bytes": size_bytes,
         "size_px": [w, h],
         "band_px": band_px,
+        "cyan_demo_px": cyan_demo_px,
         "top_ink_px": top_ink_px,
         "left_ink_px": left_ink_px,
         "bottom_ink_px": bottom_ink_px,
@@ -1609,7 +1625,7 @@ def post_audit_configs(
         opju_checks = [{"path": str(p), "size_bytes": p.stat().st_size, "ok": p.stat().st_size > 0} for p in opjus]
         tif_checks = [{"path": str(p), "size_bytes": p.stat().st_size, "ok": p.stat().st_size > 0} for p in tifs]
         pdf_checks = [audit_pdf(p, expected_width_mm=exp_w, min_font_pt=min_font_pt) for p in pdfs]
-        png_checks = [audit_png_edge_clip(p) for p in pngs]
+        png_checks = [audit_png_edge_clip(p) for p in (pngs if pngs else tifs)]
         artifact_paths = {
             "opju": [str(p) for p in opjus],
             "pdf": [str(p) for p in pdfs],
