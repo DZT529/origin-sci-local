@@ -21,4 +21,7 @@ env/local_config.json
 *.tmp.*
 
 !docs/*.png
-
+.ruff_cache/
+!assets/*.png
+!assets/*.jpg
+!assets/*.svg
