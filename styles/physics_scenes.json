@@ -1,7 +1,7 @@
 {
   "_meta": {
-    "description": "Unified physical & figures4papers statistical scene registry (v1.10.0): maps table fingerprints, column roles, and natural-language intent across all 52 upstream Origin modes, 27 local templates, and 9 figures4papers archetypes.",
-    "version": "1.10.0"
+    "description": "Unified physical & figures4papers statistical scene registry (v1.10.1): maps table fingerprints, column roles, and natural-language intent across all 52 upstream Origin modes, 27 local templates, and 9 figures4papers archetypes.",
+    "version": "1.10.1"
   },
   "scenes": {
     "band_pdos": {

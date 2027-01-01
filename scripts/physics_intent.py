@@ -192,6 +192,12 @@ def _score_scenes(
         scores["phonon_dispersion_phdos"] += 2.5
         reasons["phonon_dispersion_phdos"].append("Detected negative frequency values (imaginary/soft modes).")
 
+    # 1b. Auto-detect k + VB/CB/*_up/*_dn band table without prompt keywords
+    if x_st.get("is_numeric") and x_hdr in ("k", "k_dist", "kpath", "k_path", "k (1/a)", "q"):
+        if sum(1 for yh in y_hdrs if re.search(r"(?:^|[_\s\-])(vb\d*|cb\d*|band\d*|eig\d*|up|dn|down)(?:$|[_\s\-])", yh)) >= 2:
+            scores["band_pdos"] += 5.2
+            reasons["band_pdos"].append("Numeric k-axis paired with VB/CB or spin-polarized band columns.")
+
     # 2. Electronic Band + PDOS
     if any(tok in combined for tok in ("pdos", "tdos", "dos", "band_structure", "band structure", "k-path", "k_path", "kpath", "能带", "态密度", "o 2p", "hf 5d")):
         scores["band_pdos"] += 4.0
@@ -236,8 +242,8 @@ def _score_scenes(
                 scores["mlip_parity"] += 2.0
                 reasons["mlip_parity"].append(f"Strong y=x identity correlation (R2_id={pm['r2_identity']}, MAE={pm['mae']}).")
 
-    # 5. NEB / Migration pathway
-    if format_detected == "vasp_neb" or any(tok in combined for tok in ("neb", "reaction coord", "reaction_coord", "migration", "barrier", "saddle", "势垒", "迁移", "过渡态", "mep")):
+    # 5. NEB / Migration pathway (requires vasp_neb OR numeric X coordinate, never categorical group/step rows)
+    if format_detected == "vasp_neb" or (x_st.get("is_numeric", True) and any(tok in combined for tok in ("neb", "reaction coord", "reaction_coord", "migration", "barrier", "saddle", "势垒", "迁移", "过渡态", "mep"))): 
         scores["neb_pathway"] += 5.0
         reasons["neb_pathway"].append("Detected VASP NEB format or reaction-coordinate migration barrier keywords.")
     if x_st.get("is_numeric") and -0.05 <= float(x_st.get("min", -1.0)) <= 0.05 and 0.95 <= float(x_st.get("max", 0.0)) <= 1.05:
@@ -286,41 +292,105 @@ def _score_scenes(
         scores["md_rdf"] += 2.5
         reasons["md_rdf"].append("Pair distance r paired with g(r) intensity.")
 
-    # 9-17. Extended Cross-Science & figures4papers Statistical/Benchmark Scenes (v1.10.0)
+    # 9-17. Extended Cross-Science & figures4papers Statistical/Benchmark Scenes (v1.10.1 Adversarial-Hardened)
     n_cols = len(headers)
     n_rows = len(table_rows) if table_rows is not None else max((len(x) for x in col_nums), default=0)
     col0_is_cat = bool(n_cols >= 2 and col_stats and not col_stats[0].get("is_numeric", True) and n_rows >= 2)
     num_idxs = [i for i in range(1 if col0_is_cat else 0, min(n_cols, len(col_stats))) if col_stats[i].get("is_numeric")]
+    cat_vals_col0 = [str(r[0]).strip() for r in (table_rows or []) if r and str(r[0]).strip()] if col0_is_cat else []
+    uniq_col0 = set(cat_vals_col0)
+    has_repeated_groups = bool(col0_is_cat and len(cat_vals_col0) >= 6 and 2 <= len(uniq_col0) <= len(cat_vals_col0) // 2)
 
     # 9. Ablation / Heterogeneity / Event-Study 95% CI Forest Plot (figures4papers statistical rule)
-    if any(tok in combined for tok in ("forest", "heterogeneity", "event study", "event-study", "coefficient plot", "95% ci", "odds ratio", "hazard ratio", "异质性", "回归系数", "事件研究", "森林图", "置信区间")):
+    if any(tok in combined for tok in ("forest", "heterogeneity", "event study", "event-study", "coefficient plot", "95% ci", "odds ratio", "hazard ratio", "异质性", "回归系数", "事件研究", "动态效应", "森林图", "置信区间", "did")):
         scores["ablation_forest_ci"] += 5.2
-        reasons["ablation_forest_ci"].append("Intent/headers match horizontal coefficient / 95% CI forest plot (figures4papers rule).")
+        reasons["ablation_forest_ci"].append("Intent/headers match coefficient / event-study / 95% CI plot (figures4papers rule).")
     has_ci_lh = any(re.search(r"\b(ci_?low?|lower|lo_?95|min_?ci)\b", h) for h in h_low) and any(
         re.search(r"\b(ci_?high?|upper|hi_?95|max_?ci)\b", h) for h in h_low
     )
     has_est_se = any(re.search(r"\b(est|estimate|coef|beta|effect|bias)\b", h) for h in h_low) and any(
         re.search(r"\b(se|sd|std|err|error|ci|ci95)\b", h) for h in h_low
     )
-    if col0_is_cat and (has_ci_lh or has_est_se):
-        scores["ablation_forest_ci"] += 5.5
-        reasons["ablation_forest_ci"].append("Categorical rows paired with point estimate + CI/SE columns.")
+    if (col0_is_cat or any(k in x_hdr for k in ("event_time", "rel_time", "period", "lag", "lead"))) and (has_ci_lh or has_est_se):
+        scores["ablation_forest_ci"] += 5.8
+        reasons["ablation_forest_ci"].append("Rows paired with point estimate + CI/SE interval columns.")
 
-    # 10. Paired Before/After or DFT-vs-Model Error Cancellation Dumbbell
+    # 10. Volcano & Free-Energy Step Diagram (zero-jargon structural detection!)
+    has_volcano_cols = any(k in h_join for k in ("log2fc", "logfc", "fold_change", "foldchange")) and any(
+        k in h_join for k in ("pval", "p_val", "pvalue", "padj", "p_adj", "fdr", "qval", "neg_log10_p")
+    )
+    has_step_intermediates = bool(
+        col0_is_cat
+        and (
+            sum(1 for cv in cat_vals_col0 if ("*" in cv or "(g)" in cv.lower() or cv.upper() in ("IS", "TS", "FS", "IM1", "IM2"))) >= 2
+            or any(tok in x_hdr for tok in ("reaction coord", "step", "intermediate", "pathway", "state", "反应坐标", "中间态", "台阶"))
+        )
+        and any(tok in combined for tok in ("ev", "energy", "gibbs", "dg", "台阶", "自由能", "中间态", "reaction"))
+    )
+    if has_volcano_cols:
+        scores["catalysis_free_energy_or_volcano"] += 6.8
+        extra["force_mode"] = "volcano_plot"
+        reasons["catalysis_free_energy_or_volcano"].append("Detected log2FC + p-value/FDR volcano table structure.")
+    if has_step_intermediates or any(tok in combined for tok in ("free energy", "gibbs", "energy step", "volcano", "sabatier", "自由能", "台阶图", "决速步", "火山图")):
+        scores["catalysis_free_energy_or_volcano"] += 6.2 if has_step_intermediates else 5.2
+        if has_step_intermediates:
+            extra["force_mode"] = "free_energy_diagram"
+        reasons["catalysis_free_energy_or_volcano"].append("Detected discrete reaction intermediates / free-energy step or volcano intent.")
+
+    # 11. Statistical Distribution: Long-format repeated groups OR Wide-format replicate samples
+    is_sample_id_col0 = bool(
+        col0_is_cat
+        and n_rows >= 5
+        and (
+            any(k in x_hdr for k in ("sample", "rep", "replicate", "seed", "trial", "run", "fold", "样本"))
+            or all(re.match(r"^(?:s|rep|r|run|id|sample)[_\-]?\d+$", cv.lower()) for cv in cat_vals_col0[:6])
+        )
+    )
+    if has_repeated_groups:
+        scores["distribution_raincloud_violin"] += 6.4
+        reasons["distribution_raincloud_violin"].append(f"Long-format replicate table ({len(cat_vals_col0)} rows across {len(uniq_col0)} repeated groups).")
+    if is_sample_id_col0 and (len(num_idxs) >= 2) and (n_rows >= 6 or any(k in combined for k in ("分布", "distribution", "violin", "box", "spread", "波动"))):
+        scores["distribution_raincloud_violin"] += 6.0
+        reasons["distribution_raincloud_violin"].append(f"Wide-format replicate sample rows ({n_rows} samples x {len(num_idxs)} groups).")
+    if any(tok in combined for tok in ("violin", "raincloud", "boxplot", "box_jitter", "小提琴", "雨云图", "箱线图", "样本分布", "误差分布")):
+        scores["distribution_raincloud_violin"] += 5.4
+        reasons["distribution_raincloud_violin"].append("Intent matches group distribution violin/raincloud/box-jitter plot.")
+
+    # 12. 4D Bubble & Pareto Frontier: detect heterogeneous cost + score + size columns WITHOUT requiring bubble keyword!
+    has_cost_col = any(re.search(r"(latency|time|ms\b|s/step|flops|gflops|tflops|cost|price|energy_cost|delay|延迟|耗时|算力)", h) for h in h_low)
+    has_score_col = any(re.search(r"(acc|accuracy|f1|auroc|auc|bleu|rouge|score|perf|mae|rmse|pct|精度|准确率|得分)", h) for h in h_low)
+    has_size_col = any(re.search(r"(param|params|size|mem|memory|vram|mb\b|gb\b|weight|参数量|体积|显存)", h) for h in h_low)
+    if col0_is_cat and len(num_idxs) in (3, 4) and has_cost_col and has_score_col and has_size_col:
+        scores["multidim_bubble_pareto"] += 6.5
+        reasons["multidim_bubble_pareto"].append("Categorical models with heterogeneous (Cost/Latency, Score/Accuracy, Size/Params) columns -> 4D Pareto Bubble.")
+    if any(tok in combined for tok in ("bubble", "pareto", "4d scatter", "气泡图", "帕累托", "精度延迟", "算力权衡")):
+        scores["multidim_bubble_pareto"] += 5.4
+        reasons["multidim_bubble_pareto"].append("Intent matches 4D performance-cost-size bubble / Pareto frontier.")
+
+    # 13. Radar Multi-Metric Capability Profile (recognizes natural 多维度/综合能力/全面对比 + >=4 dimensions)
+    has_multidim_phrase = any(tok in combined for tok in ("radar", "spider", "雷达图", "蛛网图", "多维", "综合能力", "能力画像", "全面对比", "各维度", "multi-dimension", "holistic", "capability profile"))
+    if any(tok in combined for tok in ("radar", "spider", "雷达图", "蛛网图")):
+        scores["f4p_radar_profile"] += 5.8
+        reasons["f4p_radar_profile"].append("Explicit radar/spider capability profile requested.")
+    elif col0_is_cat and has_multidim_phrase and (n_rows >= 4 or len(num_idxs) >= 4):
+        scores["f4p_radar_profile"] += 5.4
+        reasons["f4p_radar_profile"].append("Multi-dimensional capability table (>=4 dimensions) with holistic/multi-dim comparison intent.")
+
+    # 14. Paired Before/After or DFT-vs-Model Error Cancellation Dumbbell
     if any(tok in combined for tok in ("dumbbell", "before after", "before/after", "error cancellation", "paired delta", "哑铃图", "前后对比", "配对差值", "误差抵消", "误差拆解")):
-        scores["paired_dumbbell_delta"] += 5.0
+        scores["paired_dumbbell_delta"] += 5.2
         reasons["paired_dumbbell_delta"].append("Intent/headers match paired before/after or error-cancellation dumbbell plot.")
-    if col0_is_cat and len(num_idxs) == 2 and not has_ci_lh and not has_est_se and 2 <= n_rows <= 25:
+    if col0_is_cat and not has_repeated_groups and not is_sample_id_col0 and not has_step_intermediates and not has_volcano_cols and len(num_idxs) == 2 and not (has_ci_lh or has_est_se) and 2 <= n_rows <= 25:
         h1, h2 = h_low[num_idxs[0]], h_low[num_idxs[1]]
         paired_kw = any(k in f"{h1} {h2}" for k in ("before", "after", "dft", "model", "apparent", "baseline", "ours", "proposed", "pre", "post", "init", "final"))
         scores["paired_dumbbell_delta"] += 4.6 if paired_kw else 3.6
-        reasons["paired_dumbbell_delta"].append(f"Categorical items ({n_rows}) with 2 paired state columns ('{headers[num_idxs[0]]}' vs '{headers[num_idxs[1]]}').")
+        reasons["paired_dumbbell_delta"].append(f"Categorical items ({n_rows}) with 2 paired state columns ({headers[num_idxs[0]]!r} vs {headers[num_idxs[1]]!r}).")
 
-    # 11. Composition Breakdown (100% / Stacked Bar, figure_ophthal_review / figure_CellSpliceNet)
+    # 15. Composition Breakdown (100% / Stacked Bar)
     if any(tok in combined for tok in ("composition", "100% stacked", "stacked bar", "proportion", "breakdown", "构成图", "占比", "组分分解", "堆叠柱")):
         scores["f4p_composition_breakdown"] += 4.8
         reasons["f4p_composition_breakdown"].append("Intent/headers match part-to-whole composition breakdown.")
-    if col0_is_cat and len(num_idxs) >= 2 and table_rows:
+    if col0_is_cat and not has_repeated_groups and len(num_idxs) >= 2 and table_rows:
         r_sums = []
         non_neg = True
         for r in table_rows:
@@ -334,12 +404,7 @@ def _score_scenes(
             scores["f4p_composition_breakdown"] += 5.6
             reasons["f4p_composition_breakdown"].append("Categorical row sums equal 100% / 1.0 across non-negative component columns.")
 
-    # 12. Radar Multi-Metric Capability Profile (figure_VIGIL)
-    if any(tok in combined for tok in ("radar", "spider", "雷达图", "蛛网图", "多维能力", "能力画像")):
-        scores["f4p_radar_profile"] += 5.5
-        reasons["f4p_radar_profile"].append("Intent explicitly requests multi-spoke radar capability profile.")
-
-    # 13. 2D Matrix / Correlation / Confusion / Attention Heatmap (figure_RNAGenScape)
+    # 16. 2D Matrix / Correlation / Confusion / Attention Heatmap
     if any(tok in combined for tok in ("heatmap", "confusion matrix", "correlation matrix", "attention matrix", "error matrix", "热图", "热力图", "混淆矩阵", "相关性矩阵", "注意力矩阵", "误差矩阵")):
         scores["matrix_correlation_heatmap"] += 5.4
         reasons["matrix_correlation_heatmap"].append("Intent/headers match 2D matrix/correlation/confusion heatmap.")
@@ -350,28 +415,19 @@ def _score_scenes(
             scores["matrix_correlation_heatmap"] += 5.8
             reasons["matrix_correlation_heatmap"].append(f"Symmetric {n_rows}x{n_rows} labeled matrix detected.")
 
-    # 14. Categorical Multi-Method Quantitative Benchmark Bar (figure_ImmunoStruct / figure_brainteaser)
+    # 17. Categorical Multi-Method Quantitative Benchmark Bar
     if any(tok in combined for tok in ("grouped bar", "bar chart", "benchmark", "sota", "ablation bar", "对比柱状图", "柱状图", "多方法对比", "基准测试")):
         scores["f4p_categorical_benchmark"] += 4.2
         reasons["f4p_categorical_benchmark"].append("Intent/headers match figures4papers quantitative grouped bar benchmark.")
-    if col0_is_cat and len(num_idxs) >= 3 and not (has_ci_lh or has_est_se) and 2 <= n_rows <= 30:
+    if (
+        col0_is_cat
+        and len(num_idxs) >= 3
+        and not (has_ci_lh or has_est_se or has_volcano_cols or has_step_intermediates or has_repeated_groups or is_sample_id_col0)
+        and not (has_cost_col and has_score_col and has_size_col)
+        and 2 <= n_rows <= 30
+    ):
         scores["f4p_categorical_benchmark"] += 3.9
         reasons["f4p_categorical_benchmark"].append(f"Categorical table ({n_rows} categories x {len(num_idxs)} series) matches grouped benchmark comparison.")
-
-    # 15. Statistical Distribution (Violin / Raincloud / Box + Jitter)
-    if any(tok in combined for tok in ("violin", "raincloud", "boxplot", "box_jitter", "小提琴", "雨云图", "箱线图", "样本分布")):
-        scores["distribution_raincloud_violin"] += 5.2
-        reasons["distribution_raincloud_violin"].append("Intent matches full distribution violin/raincloud/box-jitter plot.")
-
-    # 16. 4D Bubble & Pareto Frontier (figure_Dispersion)
-    if any(tok in combined for tok in ("bubble", "pareto", "4d scatter", "flops", "气泡图", "帕累托", "精度延迟", "算力权衡")):
-        scores["multidim_bubble_pareto"] += 5.0
-        reasons["multidim_bubble_pareto"].append("Intent/headers match 4D performance-cost-size bubble / Pareto plot.")
-
-    # 17. Free-Energy Step Diagram / Volcano Plot
-    if any(tok in combined for tok in ("free energy", "gibbs", "energy step", "volcano", "log2fc", "sabatier", "自由能", "台阶图", "决速步", "火山图")):
-        scores["catalysis_free_energy_or_volcano"] += 5.2
-        reasons["catalysis_free_energy_or_volcano"].append("Intent/headers match catalysis free-energy step diagram or volcano plot.")
 
     best_scene = max(scores, key=lambda k: scores[k])
     best_score = scores[best_scene]
@@ -562,11 +618,12 @@ def analyze_physics_intent(
         rows=table_rows,
         top_k=5,
     )
-    rec_mode = str(scene_spec.get("recommended_mode") or (catalog_matches[0]["mode"] if catalog_matches else "chart_grammar"))
-    if scene_id == "catalysis_free_energy_or_volcano" and catalog_matches and catalog_matches[0]["mode"] == "volcano_plot":
+    rec_mode = str(extra.get("force_mode") or scene_spec.get("recommended_mode") or (catalog_matches[0]["mode"] if catalog_matches else "chart_grammar"))
+    if scene_id == "catalysis_free_energy_or_volcano" and (extra.get("force_mode") == "volcano_plot" or (catalog_matches and catalog_matches[0]["mode"] == "volcano_plot")):
         rec_mode = "volcano_plot"
     elif scene_id == "general_scientific" and catalog_matches and catalog_matches[0]["confidence"] >= 0.72:
         rec_mode = catalog_matches[0]["mode"]
+        confidence = max(confidence, float(catalog_matches[0]["confidence"]))
     f4p_arch = next((m["figures4papers_archetype"] for m in catalog_matches if m.get("figures4papers_archetype")), None)
 
     hero_desc = ", ".join(hero_cols) if hero_cols else (headers[1] if len(headers) > 1 else "主观测量")

@@ -275,7 +275,11 @@ TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "configs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "configs": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Compiled figure JSON config paths."},
+                "data_files": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional raw CSV/Excel/VASP/LAMMPS data files to auto-compile into native Origin configs before rendering."},
+                "intent_hint": {"type": "string", "default": "", "description": "Optional natural-language intent hint when data_files are passed."},
+                "journal": {"type": "string", "default": "nature", "description": "Target venue hint (e.g. nature, neurips, icml, prl, joule) when data_files are passed."},
+                "color_lock": {"type": ["boolean", "string"], "default": False, "description": "Optional entity color-lock flag or JSON path when data_files are passed."},
                 "target": {"type": "string", "enum": ["auto", "journal", "ppt"], "default": "journal"},
                 "auto_heal": {"type": "integer", "default": 0},
                 "auto_audit": {"type": "boolean", "default": True},
@@ -291,7 +295,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "timeout_s": {"type": "integer", "default": 300},
                 "keep_alive": {"type": "boolean", "default": False, "description": "Keep background Origin COM worker warm after plotting (default false: exit immediately with 0 residual PIDs)."},
             },
-            "required": ["configs"],
+            "required": [],
             "additionalProperties": False,
         },
     },
@@ -474,7 +478,28 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return _run_cmd(cmd, timeout_s=90)
 
     if name == "origin_run_batch":
-        cfgs = [Path(str(c)) for c in args["configs"]]
+        cfgs = [Path(str(c)) for c in (args.get("configs") or [])]
+        raw_dfs = [Path(str(d)) for d in (args.get("data_files") or [])]
+        eff_tgt_auto = "ppt" if str(args.get("target", "journal")) == "ppt" else "journal"
+        for df_p in raw_dfs:
+            if not df_p.is_file():
+                return {"exit_code": 10, "stdout": json.dumps({"status": "error", "error_code": "FILE_NOT_FOUND", "path": str(df_p)}, ensure_ascii=False, indent=2), "stderr": ""}
+            out_d_df = df_p.resolve().parent / f"out_{df_p.stem}"
+            out_d_df.mkdir(parents=True, exist_ok=True)
+            auto_cfg_p = out_d_df / f"{df_p.stem}_auto.json"
+            local_guard.init_preset(
+                "auto",
+                auto_cfg_p,
+                target=eff_tgt_auto,
+                output_dir=str(out_d_df),
+                data_path=df_p.resolve(),
+                color_lock=args.get("color_lock", False),
+                intent_hint=str(args.get("intent_hint") or ""),
+                journal=str(args.get("journal") or "nature"),
+            )
+            cfgs.append(auto_cfg_p)
+        if not cfgs:
+            return {"exit_code": 10, "stdout": json.dumps({"status": "error", "error_code": "NO_INPUTS", "message": "Provide at least one path in 'configs' or 'data_files'."}, ensure_ascii=False, indent=2), "stderr": ""}
         target = str(args.get("target", "journal"))
         workers = int(args.get("workers", 1))
         compose_out = str(args.get("compose_out") or "").strip()

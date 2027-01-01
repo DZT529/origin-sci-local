@@ -1004,7 +1004,7 @@ def detect_band_discontinuities_and_spin(
 ) -> Dict[str, Any]:
     """Auto-detect non-uniform k-path breaks (`break_before_rows`) and spin-polarized column pairs."""
     res: Dict[str, Any] = {}
-    if col_nums and len(col_nums[0]) >= 6:
+    if col_nums and len(col_nums[0]) >= 4:
         ks = list(col_nums[0])
         dks = [abs(ks[i] - ks[i - 1]) for i in range(1, len(ks))]
         pos_dks = sorted(d for d in dks if d > 1e-7)

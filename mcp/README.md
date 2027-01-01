@@ -1,4 +1,4 @@
-# OriginSci Local MCP（v1.10.0 精简 6 工具 + 物理意图自动编译 + 原生 LayoutPage 拼版 + 常驻热会话）
+# OriginSci Local MCP（v1.10.1 精简 6 工具 + 物理意图自动编译 + 原生 LayoutPage 拼版 + 常驻热会话）
 
 纯 Python 标准库 JSON-RPC 2.0 `stdio` MCP 服务，直接运行在 `hfo2-plot` Python 环境下（构建于上游 `origin-sci-pipeline v9.7.4`），零外部 MCP SDK 依赖。
 

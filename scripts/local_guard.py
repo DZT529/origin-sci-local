@@ -27,7 +27,7 @@ RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
 LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
 SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
-SKILL_VERSION = "1.10.0"
+SKILL_VERSION = "1.10.1"
 SHARED_STATE_DIR = Path(os.path.expanduser("~")) / ".origin_sci_local"
 SHARED_YIELD_FILE = SHARED_STATE_DIR / "com.yield"
 
@@ -883,6 +883,28 @@ def validate_config(
                 "code": "LOCAL_INVALID_CALLOUT",
                 "message": f"callouts[{ci}] requires non-empty 'text' and numeric 'x', 'y' coordinates.",
             })
+
+    if str(cfg.get("mode") or "chart_grammar") == "chart_grammar" and isinstance(cfg.get("panels"), list) and cfg["panels"]:
+        has_ext_file = bool(cfg.get("input_file") or cfg.get("data_path") or cfg.get("data_file"))
+        if not has_ext_file:
+            total_pts = 0
+            for pnl_chk in cfg["panels"]:
+                if not isinstance(pnl_chk, dict):
+                    continue
+                if pnl_chk.get("csv") or pnl_chk.get("input_file") or pnl_chk.get("data_file"):
+                    total_pts += 1
+                    continue
+                for lyr_chk in (pnl_chk.get("layers") or []):
+                    if not isinstance(lyr_chk, dict):
+                        continue
+                    for s_chk in (lyr_chk.get("series") or []):
+                        if isinstance(s_chk, dict):
+                            total_pts += len(s_chk.get("y") or s_chk.get("values") or s_chk.get("matrix_z") or [])
+            if total_pts == 0:
+                blocking.append({
+                    "code": "EMPTY_PLOTTED_DATA",
+                    "message": "chart_grammar config contains 0 plotted data points across all panels/layers (check categorical X vs numeric extraction).",
+                })
 
     return {
         "status": "ok" if not blocking else "error",
@@ -2269,6 +2291,24 @@ def main() -> int:
     p_intent.add_argument("--journal", default="nature")
     p_intent.add_argument("--sheet", default=None)
 
+    p_auto = sub.add_parser("auto-plot")
+    p_auto.add_argument("data", type=Path, help="Input raw data file (CSV/Excel/VASP neb.dat/LAMMPS log or rdf)")
+    p_auto.add_argument("--out-dir", "-o", dest="out_dir", default=None, help="Output build directory")
+    p_auto.add_argument("--config-out", dest="config_out", type=Path, default=None, help="Optional explicit path for compiled JSON config")
+    p_auto.add_argument("--target", choices=("journal", "ppt"), default="journal")
+    p_auto.add_argument("--title", default=None)
+    p_auto.add_argument("--intent", default="")
+    p_auto.add_argument("--journal", default="nature")
+    p_auto.add_argument("--theme", default=None)
+    p_auto.add_argument("--style-preset", dest="style_preset", default=None)
+    p_auto.add_argument("--palette", default=None)
+    p_auto.add_argument("--sheet", default=None)
+    p_auto.add_argument("--x-col", dest="x_col", default=None)
+    p_auto.add_argument("--y-cols", dest="y_cols", nargs="+", default=None)
+    p_auto.add_argument("--aspect", choices=("standard", "wide_2x1", "dos_narrow", "square_1x1"), default="standard")
+    p_auto.add_argument("--color-lock", dest="color_lock", nargs="?", const="true", default=None)
+    p_auto.add_argument("--dry-run", dest="dry_run", action="store_true", help="Compile and validate without launching Origin")
+
     args = parser.parse_args()
     if args.cmd == "validate":
         res = validate_config(args.config, target=args.target, fix=args.fix, default_journal_spec=args.default_journal_spec)
@@ -2411,6 +2451,77 @@ def main() -> int:
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
+    if args.cmd == "auto-plot":
+        if not args.data.is_file():
+            print(json.dumps({"status": "error", "error_code": "FILE_NOT_FOUND", "path": str(args.data)}, ensure_ascii=False, indent=2))
+            return 10
+        out_dir_p = Path(args.out_dir).resolve() if args.out_dir else (args.data.resolve().parent / f"out_{args.data.stem}")
+        out_dir_p.mkdir(parents=True, exist_ok=True)
+        cfg_p = args.config_out.resolve() if args.config_out else (out_dir_p / f"{args.data.stem}_auto.json")
+        cl_val: Any = False
+        if args.color_lock is not None:
+            cl_val = True if str(args.color_lock).lower() in ("true", "1", "yes", "") else str(args.color_lock)
+        init_res = init_preset(
+            "auto",
+            cfg_p,
+            title=args.title,
+            target=args.target,
+            output_dir=str(out_dir_p),
+            theme_name=args.theme,
+            style_preset=args.style_preset,
+            palette_name=args.palette,
+            data_path=args.data.resolve(),
+            sheet=args.sheet,
+            x_col=args.x_col,
+            y_cols=args.y_cols,
+            aspect=args.aspect,
+            color_lock=cl_val,
+            intent_hint=args.intent,
+            journal=args.journal,
+        )
+        if init_res.get("status") != "ok":
+            print(json.dumps(init_res, ensure_ascii=False, indent=2))
+            return 10
+        val_res = validate_config(cfg_p, target=args.target, fix=True)
+        compiled_cfg = _load_json(cfg_p)
+        payload_ap: Dict[str, Any] = {
+            "status": val_res["status"],
+            "execution_stage": "dry_run_validated" if args.dry_run else "rendered",
+            "scene_id": init_res.get("scene_id"),
+            "scene_confidence": init_res.get("scene_confidence"),
+            "compiled_mode": compiled_cfg.get("mode"),
+            "theme": init_res.get("theme"),
+            "target": args.target,
+            "config_path": str(cfg_p),
+            "output_dir": str(out_dir_p),
+            "physical_intent_brief_lines": init_res.get("physical_intent_brief_lines", []),
+            "validation": val_res,
+        }
+        if val_res["status"] != "ok":
+            print(json.dumps(payload_ap, ensure_ascii=False, indent=2))
+            return 10
+        if args.dry_run:
+            print(json.dumps(payload_ap, ensure_ascii=False, indent=2))
+            return 0
+        mf_p = out_dir_p / "run_manifest.json"
+        runner_py = LOCAL_ROOT / "scripts" / "parallel_runner.py"
+        proc = subprocess.run(
+            [resolve_python_exe(), "-B", str(runner_py), "--target", args.target, "--fix", "--quiet", "--manifest-out", str(mf_p), str(cfg_p)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if mf_p.is_file():
+            mf_obj = _load_json(mf_p)
+            payload_ap["run_manifest"] = mf_obj
+            arts = mf_obj.get("artifacts") or []
+            payload_ap["status"] = "ok" if (proc.returncode == 0 and arts and arts[0].get("ok")) else "error"
+        else:
+            payload_ap["status"] = "error"
+            payload_ap["runner_stderr"] = proc.stderr[-1000:]
+        print(json.dumps(payload_ap, ensure_ascii=False, indent=2))
+        return 0 if payload_ap["status"] == "ok" else 2
     return 1
 
 

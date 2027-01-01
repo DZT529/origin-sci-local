@@ -71,13 +71,13 @@ if ($RawArgs.Count -eq 0 -or $RawArgs[0] -in @("help", "--help", "-h", "/?")) {
     $helpObj = [ordered]@{
         status      = "ok"
         skill       = "origin-sci-local"
-        version     = "1.10.0"
+        version     = "1.10.1"
         python_exe  = $Py
         commands    = [ordered]@{
             workspace_and_health = @("init-workspace <dir>", "doctor [--live] [--uff-audit]", "uff-clean [--dry-run|--apply] [--prune-stray-exports]", "uff-rollback --backup-id <ID> [--apply]", "sync-junction [-CheckOnly] [-AllAgents]", "switch-origin", "self-test [--quick|--live]")
             data_and_style       = @("inspect-intent [<file>] [--intent ...] [--journal ...]", "ingest-data <file> [--metrics] [--convert-unit eV_to_meV|meV_to_eV|A_to_nm|nm_to_A]", "recommend-style [--data-type ...] [--journal ...]", "audit-palette --palette <name>", "inspect <file>")
             scaffold_and_guard   = @("init-preset <auto|tpl_id|--list> --target journal|ppt --theme <theme> [--data <file>] [--intent ...] [--aspect standard|wide_2x1|dos_narrow|square_1x1] [--color-lock] --out <cfg.json>", "validate <cfg.json...> [--target journal|ppt] [--fix]")
-            plot_and_deliver     = @("run <cfg.json>", "run-parallel <cfg.json...> [--resume] [--recycle-every 4]", "plot-and-compose <cfg.json...> --layout 1x2 --width-mm 180 --out <composite.png>", "compose --panels <img...> --layout ... --out-png ...", "export-compose <file.opju> -o <out.tif> [--dpi 600]", "sync-layout --from <ref.opju> --to <target.opju> [--panel-map ...] [--export-tif <out.tif>]", "plot-and-embed <cfg.json...> --target ppt --pptx <slides.pptx> --slide-mode grid_1x2", "embed-ppt --opju <file...> --pptx <out.pptx>", "build-hybrid --inputs <POSCAR/.opju...> --pptx <out.pptx>", "audit-pdf <file.pdf>")
+            plot_and_deliver     = @("auto-plot <data_file> [--out-dir <dir>] [--target journal|ppt] [--intent ...] [--journal ...] [--color-lock] [--dry-run]", "run <cfg.json>", "run-parallel <cfg.json...> [--resume] [--recycle-every 4]", "plot-and-compose <cfg.json...> --layout 1x2 --width-mm 180 --out <composite.png>", "compose --panels <img...> --layout ... --out-png ...", "export-compose <file.opju> -o <out.tif> [--dpi 600]", "sync-layout --from <ref.opju> --to <target.opju> [--panel-map ...] [--export-tif <out.tif>]", "plot-and-embed <cfg.json...> --target ppt --pptx <slides.pptx> --slide-mode grid_1x2", "embed-ppt --opju <file...> --pptx <out.pptx>", "build-hybrid --inputs <POSCAR/.opju...> --pptx <out.pptx>", "audit-pdf <file.pdf>")
         }
         exit_codes  = [ordered]@{
             "0"   = "Success"
@@ -175,6 +175,11 @@ if ($SubCmd -eq "audit-palette") {
 
 if ($SubCmd -eq "init-preset") {
     & $Py -B $GuardPy init-preset @PassArray
+    exit $LASTEXITCODE
+}
+
+if ($SubCmd -eq "auto-plot") {
+    & $Py -B $GuardPy auto-plot @PassArray
     exit $LASTEXITCODE
 }
 

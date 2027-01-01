@@ -407,10 +407,10 @@ def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_pat
 
     # 1. Software & version self-consistency (v1.9.0 across pyproject, local_guard, themes, scenario_rules)
     pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.10.0"' in pyproject_txt
-    assert local_guard.SKILL_VERSION == "1.10.0"
+    assert 'version = "1.10.1"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.10.1"
     hc = local_guard.health_check()
-    assert hc["version"] == "1.10.0"
+    assert hc["version"] == "1.10.1"
     assert isinstance(hc["upstream_pipeline_ok"], bool)
     if not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
         assert hc["upstream_pipeline_ok"] is True
@@ -789,7 +789,7 @@ def test_v17_physics_intent_engine_and_five_guardrails(tmp_path: Path):
     sys.path.insert(0, str(REPO_ROOT / "mcp"))
     import server as mcp_server  # noqa: E402
 
-    assert local_guard.SKILL_VERSION == "1.10.0"
+    assert local_guard.SKILL_VERSION == "1.10.1"
 
     # 1. All 8 physical scenes + fallback classification + column role assignment
     cases = [
@@ -1436,3 +1436,68 @@ def test_v110_unified_52mode_and_figures4papers_semantic_matching(tmp_path: Path
     assert q_volc["recommended_mode"] == "volcano_plot"
     q_rad = physics_intent.analyze_physics_intent(None, intent_hint="多模型五维能力对比雷达图 figure_VIGIL")
     assert q_rad["recommended_mode"] == "polar_radar_plot"
+
+def test_v1101_adversarial_zero_jargon_and_auto_plot_cli(tmp_path: Path) -> None:
+    import sys
+    if str(SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS_DIR))
+    import chart_templates
+
+    cases = [
+        ("fe.csv", "Reaction Coordinate,Pristine (eV),Vo (eV)\n* + H2O,0.0,0.0\n*OH + *H,0.68,0.22\n*O + H2,1.45,0.74\nO2(g),1.23,1.23\n", "", "free_energy_diagram"),
+        ("volc.csv", "Gene,log2FC,pvalue\nG1,2.85,0.0001\nG2,-1.92,0.0008\nG3,0.14,0.62\nG4,3.41,0.00001\n", "", "volcano_plot"),
+        ("v_long.csv", "Group,Barrier_Error_meV\nNEP4,142\nNEP4,158\nNEP4,131\nMACE,74\nMACE,82\nMACE,68\nDPA3,24\nDPA3,28\nDPA3,21\n", "", "stat_violin_raincloud"),
+        ("v_wide.csv", "SampleID,NEP4,MACE,DPA-3\nS1,142,74,24\nS2,158,82,28\nS3,131,68,21\nS4,169,79,26\nS5,151,75,25\nS6,163,80,23\n", "", "stat_violin_raincloud"),
+        ("bub.csv", "Model,Latency_ms,Accuracy_pct,Params_M\nNEP4,1.2,81.4,0.8\nMACE-S,4.8,89.2,3.5\nMACE-L,14.5,91.0,12.0\nDPA-3,3.1,93.8,4.2\n", "", "bubble_4d_scatter"),
+        ("rad.csv", "Capability,DPA-3,MACE,NEP4\nBulk,95,88,82\nNEB,93,81,69\nCharged,91,79,61\nSlab,94,85,74\nMD,96,84,90\n", "多维度综合能力对比", "polar_radar_plot"),
+        ("band.csv", "k,VB_up,CB_up,VB_dn,CB_dn\n0.0,-0.5,2.1,-0.6,2.3\n0.1,-0.2,1.8,-0.3,2.0\n0.2,0.0,1.5,-0.1,1.7\n0.2,-0.4,1.9,-0.5,2.1\n0.3,-0.7,2.2,-0.8,2.4\n", "", "band_structure"),
+        ("did.csv", "event_time,estimate,ci_low,ci_high\n-2,-0.02,-0.10,0.06\n-1,0.0,0.0,0.0\n0,0.18,0.08,0.28\n1,0.31,0.20,0.42\n", "DID动态效应", "forest_ablation_plot"),
+        ("tern.csv", "Hf_pct,O_pct,La_pct\n33.3,66.7,0.0\n30.0,60.0,10.0\n25.0,55.0,20.0\n", "", "ternary_diagram"),
+    ]
+    for fn, content, hint, exp_mode in cases:
+        cp = tmp_path / fn
+        cp.write_text(content, encoding="utf-8")
+        cfg, _ = chart_templates.build_auto_intent_config(cp, intent_hint=hint)
+        assert cfg["mode"] == exp_mode, f"{fn}: expected {exp_mode}, got {cfg['mode']}"
+        if exp_mode == "band_structure":
+            assert cfg["k_path"]["break_before_rows"] == [3]
+            assert len(cfg["band_groups"]) == 2
+
+    # Color-lock on top-level native mode series
+    cl_csv = tmp_path / "cl_bar.csv"
+    cl_csv.write_text("Path,DFT,DPA-3,NEP4\nP1,1.8,1.85,2.1\nP2,2.3,2.29,2.7\n", encoding="utf-8")
+    cfg_cl, _ = chart_templates.build_auto_intent_config(cl_csv, color_lock=True)
+    cols_cl = [s["color"].upper() for s in cfg_cl["series"]]
+    assert cols_cl == ["#000000", "#008B8B", "#D64045"]
+
+    # EMPTY_PLOTTED_DATA guardrail blocks empty chart_grammar configs
+    empty_cfg_p = tmp_path / "empty_cg.json"
+    empty_cfg_p.write_text(
+        json.dumps({
+            "mode": "chart_grammar",
+            "title": "Empty",
+            "output_dir": str(tmp_path / "out_e"),
+            "journal_spec": "nature_single_89mm",
+            "nrows": 1,
+            "ncols": 1,
+            "panels": [{"panel_id": "p1", "x_axis": {"label": "X"}, "y1_axis": {"label": "Y"}, "layers": []}],
+        }),
+        encoding="utf-8",
+    )
+    v_emp = local_guard.validate_config(empty_cfg_p, target="journal")
+    assert v_emp["status"] == "error"
+    assert any(b["code"] == "EMPTY_PLOTTED_DATA" for b in v_emp["blocking_errors"])
+
+    # 1-command auto-plot --dry-run CLI single-JSON contract
+    invoke_ps1 = SCRIPTS_DIR / "invoke_local.ps1"
+    ap_res = subprocess.run(
+        ["pwsh", "-NoProfile", "-File", str(invoke_ps1), "auto-plot", str( tmp_path / "volc.csv" ), "--out-dir", str(tmp_path / "ap_out"), "--dry-run"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    ap_obj = json.loads(ap_res.stdout)
+    assert ap_obj["status"] == "ok"
+    assert ap_obj["compiled_mode"] == "volcano_plot"
+

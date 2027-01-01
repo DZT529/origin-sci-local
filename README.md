@@ -1,6 +1,6 @@
 # origin-sci-local
 
-Decoupled local scientific plotting & publication-figure extension (`v1.10.0`) on top of `origin-sci-pipeline v9.7.4` (OriginPro 2025b / 2026 COM automation on Windows).
+Decoupled local scientific plotting & publication-figure extension (`v1.10.1`) on top of `origin-sci-pipeline v9.7.4` (OriginPro 2025b / 2026 COM automation on Windows).
 
 ## 8 Data Scenarios: Theme & Palette Showcase
 

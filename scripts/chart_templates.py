@@ -2860,7 +2860,7 @@ def apply_entity_color_lock(cfg: Dict[str, Any], color_lock: Any) -> Dict[str, A
                     ser["marker_style"] = str(spec["marker_style"])
                 if spec.get("line_style") and str(ser.get("line_style") or "").lower() != "none" and str(spec["line_style"]).lower() != "none":
                     ser["line_style"] = str(spec["line_style"])
-    for coll_key in ("groups", "items", "pathways", "curves"):
+    for coll_key in ("series", "band_groups", "groups", "items", "pathways", "curves"):
         for entry in (cfg.get(coll_key) or []):
             if not isinstance(entry, dict):
                 continue
@@ -3045,7 +3045,12 @@ def build_auto_intent_config(
                 continue
             selected_y_indices.append(idx)
 
-    # v1.10.0: Compile native upstream domain modes directly for categorical & figures4papers scenes
+    # v1.10.1: Complete native upstream domain-mode compiler + universal color_lock application
+    def _ret_native(ncfg: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        if color_lock:
+            ncfg = apply_entity_color_lock(ncfg, color_lock)
+        return ncfg, plan
+
     rec_mode = str(plan.get("recommended_mode") or "chart_grammar")
     fig_title_early = title or f"{plan.get('scene_label_zh') or plan.get('scene_label') or dp.stem}"
     cat_col_vals: List[str] = []
@@ -3066,6 +3071,218 @@ def build_auto_intent_config(
                     vals_o.append(float(fv))
         return cats_o, vals_o
 
+    # A. Volcano Plot (log2FC + pval/FDR/neg_log10_p, categorical or numeric gene col)
+    if rec_mode == "volcano_plot" and len(headers) >= 2:
+        fc_i = next((i for i, h in enumerate(headers) if any(k in h.lower() for k in ("log2fc", "logfc", "fold_change", "foldchange"))), None)
+        pv_i = next((i for i, h in enumerate(headers) if any(k in h.lower() for k in ("pval", "p_val", "pvalue", "padj", "p_adj", "fdr", "qval"))), None)
+        nlp_i = next((i for i, h in enumerate(headers) if "neg_log10" in h.lower() or "-log10" in h.lower()), None)
+        if fc_i is not None and (pv_i is not None or nlp_i is not None):
+            y_i = pv_i if pv_i is not None else nlp_i
+            lbl_i = next((i for i in range(len(headers)) if i not in (fc_i, y_i)), None)
+            fcs, yvs, genes = [], [], []
+            for r_idx, r in enumerate(rows):
+                if fc_i < len(r) and y_i is not None and y_i < len(r):
+                    fv, yv = _to_f(r[fc_i]), _to_f(r[y_i])
+                    if fv is not None and yv is not None:
+                        fcs.append(float(fv))
+                        yvs.append(float(yv))
+                        genes.append(str(r[lbl_i]).strip() if (lbl_i is not None and lbl_i < len(r)) else f"P{r_idx+1}")
+            if len(fcs) >= 3:
+                cfg_v: Dict[str, Any] = {
+                    "$schema": SCHEMA_PATH_POSIX,
+                    "mode": "volcano_plot",
+                    "title": fig_title_early,
+                    "output_dir": out_dir,
+                    "theme": t_key,
+                    "style_preset": eff_style,
+                    "journal_spec": jspec,
+                    "genes": genes,
+                    "log2fc": fcs,
+                    "export": exp,
+                }
+                if pv_i is not None:
+                    cfg_v["pval"] = yvs
+                else:
+                    cfg_v["neg_log10_p"] = yvs
+                return _ret_native(cfg_v)
+
+    # B. Free-Energy Step Diagram (categorical intermediates x >=1 pathways)
+    if x_is_categorical and (rec_mode == "free_energy_diagram" or scene_id == "catalysis_free_energy_or_volcano") and len(selected_y_indices) >= 1:
+        steps_lbl = list(cat_col_vals)
+        pws: List[Dict[str, Any]] = []
+        for s_i, yi in enumerate(selected_y_indices):
+            _, vs = _extract_col_floats_aligned(yi)
+            if len(vs) == len(steps_lbl) and len(vs) >= 2:
+                pws.append({"name": _sanitize_series_name(headers[yi]), "steps": vs, "color": pal[s_i % len(pal)]})
+        if pws:
+            return _ret_native({
+                "$schema": SCHEMA_PATH_POSIX,
+                "mode": "free_energy_diagram",
+                "title": fig_title_early,
+                "output_dir": out_dir,
+                "theme": t_key,
+                "style_preset": eff_style,
+                "journal_spec": jspec,
+                "step_labels": steps_lbl,
+                "pathways": pws,
+                "export": exp,
+            })
+
+    # C. Statistical Violin / Raincloud Distribution (BOTH long-format repeated groups AND wide-format sample rows!)
+    if scene_id == "distribution_raincloud_violin" or rec_mode == "stat_violin_raincloud":
+        groups_out: List[Dict[str, Any]] = []
+        y_lbl_v = "Value"
+        if x_is_categorical and len(selected_y_indices) == 1 and len(set(cat_col_vals)) < len(cat_col_vals):
+            # Long format: Group, Value
+            yi = selected_y_indices[0]
+            y_lbl_v = headers[yi].strip()
+            grp_order: List[str] = []
+            grp_vals: Dict[str, List[float]] = {}
+            for r in rows:
+                if x_idx < len(r) and yi < len(r):
+                    gn = str(r[x_idx]).strip()
+                    fv = _to_f(r[yi])
+                    if gn and fv is not None:
+                        if gn not in grp_vals:
+                            grp_order.append(gn)
+                            grp_vals[gn] = []
+                        grp_vals[gn].append(float(fv))
+            for gi, gn in enumerate(grp_order):
+                if len(grp_vals[gn]) >= 2:
+                    groups_out.append({"name": gn, "values": grp_vals[gn], "color": pal[gi % len(pal)]})
+        elif len(selected_y_indices) >= 2:
+            # Wide format: each numeric column is a group
+            y_lbl_v = headers[selected_y_indices[0]].strip()
+            for gi, yi in enumerate(selected_y_indices):
+                vs = [float(v) for r in rows if yi < len(r) for v in (_to_f(r[yi]),) if v is not None]
+                if len(vs) >= 3:
+                    groups_out.append({"name": _sanitize_series_name(headers[yi]), "values": vs, "color": pal[gi % len(pal)]})
+        if len(groups_out) >= 2:
+            return _ret_native({
+                "$schema": SCHEMA_PATH_POSIX,
+                "mode": "stat_violin_raincloud",
+                "subtype": "violin_box",
+                "title": fig_title_early,
+                "output_dir": out_dir,
+                "theme": t_key,
+                "style_preset": eff_style,
+                "journal_spec": jspec,
+                "y_label": y_lbl_v,
+                "hide_ns": True,
+                "groups": groups_out,
+                "export": exp,
+            })
+
+    # D. 4D Bubble & Pareto Frontier (categorical models + Cost/Latency, Score/Accuracy, Size/Params)
+    if (scene_id == "multidim_bubble_pareto" or rec_mode == "bubble_4d_scatter") and len(selected_y_indices) >= 3:
+        cost_i = next((yi for yi in selected_y_indices if re.search(r"(latency|time|ms\b|flops|gflops|cost|delay|延迟|耗时|算力)", headers[yi].lower())), selected_y_indices[0])
+        score_i = next((yi for yi in selected_y_indices if yi != cost_i and re.search(r"(acc|accuracy|f1|auroc|auc|score|perf|mae|rmse|pct|精度|准确率|得分)", headers[yi].lower())), selected_y_indices[1])
+        rem_is = [yi for yi in selected_y_indices if yi not in (cost_i, score_i)]
+        size_i = rem_is[0]
+        col_i = rem_is[1] if len(rem_is) > 1 else None
+        bx, by, bsz, bcol, blbls = [], [], [], [], []
+        for r_idx, r in enumerate(rows):
+            if max(cost_i, score_i, size_i) < len(r):
+                vx, vy, vsz = _to_f(r[cost_i]), _to_f(r[score_i]), _to_f(r[size_i])
+                if vx is not None and vy is not None and vsz is not None:
+                    bx.append(float(vx)); by.append(float(vy)); bsz.append(abs(float(vsz)))
+                    blbls.append(str(r[x_idx]).strip() if x_is_categorical and x_idx < len(r) else f"M{r_idx+1}")
+                    if col_i is not None and col_i < len(r) and _to_f(r[col_i]) is not None:
+                        bcol.append(float(_to_f(r[col_i])))
+        if len(bx) >= 3:
+            cfg_bub: Dict[str, Any] = {
+                "$schema": SCHEMA_PATH_POSIX,
+                "mode": "bubble_4d_scatter",
+                "title": fig_title_early,
+                "output_dir": out_dir,
+                "theme": t_key,
+                "style_preset": eff_style,
+                "journal_spec": jspec,
+                "x": bx,
+                "y": by,
+                "size": bsz,
+                "labels": blbls,
+                "x_label": headers[cost_i].strip(),
+                "y_label": headers[score_i].strip(),
+                "size_label": headers[size_i].strip(),
+                "pareto_frontier": True,
+                "export": exp,
+            }
+            if len(bcol) == len(bx):
+                cfg_bub["color_value"] = bcol
+                cfg_bub["c_label"] = headers[col_i].strip() if col_i is not None else ""
+            return _ret_native(cfg_bub)
+
+    # E. Ternary Simplex Diagram (3 numeric columns summing to 100% / 1.0)
+    if rec_mode == "ternary_diagram" and len(headers) >= 3:
+        t_idxs = [i for i in range(len(headers)) if any(_to_f(r[i]) is not None for r in rows[:5] if i < len(r))][:3]
+        if len(t_idxs) == 3:
+            ta, tb, tc = [], [], []
+            for r in rows:
+                if max(t_idxs) < len(r):
+                    va, vb, vc = _to_f(r[t_idxs[0]]), _to_f(r[t_idxs[1]]), _to_f(r[t_idxs[2]])
+                    if va is not None and vb is not None and vc is not None:
+                        ta.append(float(va)); tb.append(float(vb)); tc.append(float(vc))
+            if len(ta) >= 2:
+                return _ret_native({
+                    "$schema": SCHEMA_PATH_POSIX,
+                    "mode": "ternary_diagram",
+                    "title": fig_title_early,
+                    "output_dir": out_dir,
+                    "theme": t_key,
+                    "style_preset": eff_style,
+                    "journal_spec": jspec,
+                    "a_label": _sanitize_series_name(headers[t_idxs[0]]),
+                    "b_label": _sanitize_series_name(headers[t_idxs[1]]),
+                    "c_label": _sanitize_series_name(headers[t_idxs[2]]),
+                    "series": [{"name": fig_title_early, "a": ta, "b": tb, "c": tc, "color": pal[0]}],
+                    "export": exp,
+                })
+
+    # F. Native v9.7.4 Discontinuous / Spin-Polarized Band Structure
+    if not x_is_categorical and scene_id in ("band_pdos", "phonon_dispersion_phdos") and (axis_sugg.get("break_before_rows") or axis_sugg.get("spin_polarized")):
+        ks_b: List[float] = []
+        b_cols: Dict[int, List[float]] = {yi: [] for yi in selected_y_indices}
+        for r in rows:
+            if x_idx < len(r):
+                kv = _to_f(r[x_idx])
+                yvs_r = {yi: (_to_f(r[yi]) if yi < len(r) else None) for yi in selected_y_indices}
+                if kv is not None and all(v is not None for v in yvs_r.values()):
+                    ks_b.append(float(kv))
+                    for yi, fv in yvs_r.items():
+                        b_cols[yi].append(float(fv))
+        if len(ks_b) >= 4 and b_cols:
+            kp_dict: Dict[str, Any] = {"ticks": [ks_b[0], ks_b[-1]], "labels": [r"\g(G)", r"\g(G)"]}
+            if axis_sugg.get("break_before_rows"):
+                kp_dict["break_before_rows"] = axis_sugg["break_before_rows"]
+            cfg_bs: Dict[str, Any] = {
+                "$schema": SCHEMA_PATH_POSIX,
+                "mode": "band_structure",
+                "title": fig_title_early,
+                "output_dir": out_dir,
+                "theme": t_key,
+                "style_preset": eff_style,
+                "journal_spec": jspec,
+                "k": ks_b,
+                "k_path": kp_dict,
+                "energy_reference": "fermi",
+                "fermi_line": True,
+                "export": exp,
+            }
+            up_set = set(axis_sugg.get("spin_up_cols") or [])
+            dn_set = set(axis_sugg.get("spin_down_cols") or [])
+            if up_set and dn_set:
+                up_b = [b_cols[yi] for yi in selected_y_indices if headers[yi] in up_set]
+                dn_b = [b_cols[yi] for yi in selected_y_indices if headers[yi] in dn_set]
+                cfg_bs["band_groups"] = [
+                    {"name": "Spin ↑", "bands": up_b, "color": "#1D4ED8", "line_style": "solid"},
+                    {"name": "Spin ↓", "bands": dn_b, "color": "#DC2626", "line_style": "dash"},
+                ]
+            else:
+                cfg_bs["bands"] = [b_cols[yi] for yi in selected_y_indices]
+            return _ret_native(cfg_bs)
+
+    # G. Paired Dumbbell (Before/After or DFT/Model)
     if x_is_categorical and scene_id == "paired_dumbbell_delta" and len(selected_y_indices) >= 2:
         i_b, i_a = selected_y_indices[0], selected_y_indices[1]
         cats_d, xb_d, xa_d = [], [], []
@@ -3074,15 +3291,12 @@ def build_auto_intent_config(
                 ct_s = str(r[x_idx]).strip()
                 vb, va = _to_f(r[i_b]), _to_f(r[i_a])
                 if ct_s and vb is not None and va is not None:
-                    cats_d.append(ct_s)
-                    xb_d.append(float(vb))
-                    xa_d.append(float(va))
+                    cats_d.append(ct_s); xb_d.append(float(vb)); xa_d.append(float(va))
         if len(cats_d) >= 2:
             xl_lbl, xl_u = _strip_unit_from_header(headers[i_a])
             if not xl_u:
                 _, xl_u = _strip_unit_from_header(headers[i_b])
-            x_ax_lbl = f"Difference / Value ({xl_u})" if xl_u else (xl_lbl or "Value")
-            cfg_db: Dict[str, Any] = {
+            return _ret_native({
                 "$schema": SCHEMA_PATH_POSIX,
                 "mode": "dumbbell_slope_plot",
                 "variant": "dumbbell",
@@ -3098,13 +3312,12 @@ def build_auto_intent_config(
                 "before_label": _sanitize_series_name(headers[i_b]),
                 "after_label": _sanitize_series_name(headers[i_a]),
                 "show_delta": True,
-                "x_label": x_ax_lbl,
+                "x_label": f"Difference / Value ({xl_u})" if xl_u else (xl_lbl or "Value"),
                 "export": exp,
-            }
-            return cfg_db, plan
+            })
 
-    if x_is_categorical and scene_id == "ablation_forest_ci" and len(selected_y_indices) >= 2:
-        # Locate estimate column and CI_low/CI_high or SE column
+    # H. Forest / Heterogeneity / DID Event-Study 95% CI Plot (supports BOTH categorical subsamples AND discrete event_time -3..+2!)
+    if scene_id == "ablation_forest_ci" and len(selected_y_indices) >= 2:
         est_i = selected_y_indices[0]
         lo_i: Optional[int] = None
         hi_i: Optional[int] = None
@@ -3135,15 +3348,10 @@ def build_auto_intent_config(
             else:
                 lv, hv = float(ev) - 0.1 * max(1.0, abs(float(ev))), float(ev) + 0.1 * max(1.0, abs(float(ev)))
             if lv is not None and hv is not None:
-                items_f.append({
-                    "name": nm_f,
-                    "estimate": round(float(ev), 6),
-                    "ci_low": round(float(lv), 6),
-                    "ci_high": round(float(hv), 6),
-                    "color": pal[r_idx % len(pal)],
-                })
+                lbl_disp = f"t = {nm_f}" if (not x_is_categorical and "time" in headers[x_idx].lower()) else nm_f
+                items_f.append({"name": lbl_disp, "estimate": round(float(ev), 6), "ci_low": round(float(lv), 6), "ci_high": round(float(hv), 6), "color": pal[r_idx % len(pal)]})
         if len(items_f) >= 2:
-            cfg_fo: Dict[str, Any] = {
+            return _ret_native({
                 "$schema": SCHEMA_PATH_POSIX,
                 "mode": "forest_ablation_plot",
                 "title": fig_title_early,
@@ -3157,12 +3365,10 @@ def build_auto_intent_config(
                 "null_value": 0.0,
                 "items": items_f,
                 "export": exp,
-            }
-            return cfg_fo, plan
+            })
 
+    # I. Multi-Spoke Radar Capability Profile
     if x_is_categorical and scene_id == "f4p_radar_profile" and len(selected_y_indices) >= 2:
-        # If rows >= 3, treat col0 as spokes (categories) and each numeric column as a model series;
-        # if rows < 3 and numeric cols >= 3, transpose so numeric column headers are spokes!
         if len(cat_col_vals) >= 3:
             spokes = list(cat_col_vals)
             ser_r = []
@@ -3179,7 +3385,7 @@ def build_auto_intent_config(
                     if len(vs) == len(spokes) and all(v is not None for v in vs):
                         ser_r.append({"name": str(r[x_idx]).strip(), "y": [float(v) for v in vs if v is not None], "color": pal[r_i % len(pal)]})
         if len(spokes) >= 3 and ser_r:
-            return {
+            return _ret_native({
                 "$schema": SCHEMA_PATH_POSIX,
                 "mode": "polar_radar_plot",
                 "subtype": "radar",
@@ -3191,11 +3397,11 @@ def build_auto_intent_config(
                 "categories": spokes,
                 "series": ser_r,
                 "export": exp,
-            }, plan
+            })
 
+    # J. 2D Matrix / Correlation / Confusion Heatmap
     if x_is_categorical and scene_id == "matrix_correlation_heatmap" and len(selected_y_indices) >= 2:
-        y_lbls_m: List[str] = []
-        mat_z: List[List[float]] = []
+        y_lbls_m, mat_z = [], []
         x_lbls_m = [_sanitize_series_name(headers[yi]) for yi in selected_y_indices]
         for r in rows:
             if x_idx < len(r):
@@ -3205,7 +3411,7 @@ def build_auto_intent_config(
                     mat_z.append([float(v) for v in vs if v is not None])
         if len(mat_z) >= 2:
             has_neg_m = any(v < 0 for row_z in mat_z for v in row_z) and any(v > 0 for row_z in mat_z for v in row_z)
-            return {
+            return _ret_native({
                 "$schema": SCHEMA_PATH_POSIX,
                 "mode": "matrix_heatmap",
                 "title": fig_title_early,
@@ -3215,18 +3421,12 @@ def build_auto_intent_config(
                 "journal_spec": jspec,
                 "center_zero": has_neg_m,
                 "show_value_labels": len(mat_z) * len(x_lbls_m) <= 64,
-                "series": [{
-                    "name": fig_title_early,
-                    "matrix_x": list(range(1, len(x_lbls_m) + 1)),
-                    "matrix_y": list(range(1, len(y_lbls_m) + 1)),
-                    "matrix_z": mat_z,
-                    "x_labels": x_lbls_m,
-                    "y_labels": y_lbls_m,
-                }],
+                "series": [{"name": fig_title_early, "matrix_x": list(range(1, len(x_lbls_m) + 1)), "matrix_y": list(range(1, len(y_lbls_m) + 1)), "matrix_z": mat_z, "x_labels": x_lbls_m, "y_labels": y_lbls_m}],
                 "export": exp,
-            }, plan
+            })
 
-    if x_is_categorical and scene_id in ("f4p_categorical_benchmark", "f4p_composition_breakdown", "general_scientific") and len(selected_y_indices) >= 1:
+    # K. Categorical Benchmark Grouped Bar & 100% Composition Breakdown
+    if x_is_categorical and len(selected_y_indices) >= 1:
         cats_b = list(cat_col_vals)
         ser_b: List[Dict[str, Any]] = []
         for s_i, yi in enumerate(selected_y_indices):
@@ -3254,7 +3454,7 @@ def build_auto_intent_config(
             }
             if bar_mode == "bar_grouped_gradient" and axis_sugg.get("focused_y_limits"):
                 cfg_bar["y_limits"] = axis_sugg["focused_y_limits"]
-            return cfg_bar, plan
+            return _ret_native(cfg_bar)
 
     positive_y = (scene_id == "arrhenius_transport") or (
         scene_id == "device_iv_transfer" and axis_sugg.get("y1_scale") == "log10"
