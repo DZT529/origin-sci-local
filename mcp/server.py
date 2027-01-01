@@ -27,6 +27,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+os.environ.setdefault("PYTHONNOUSERSITE", "1")
 LOCAL_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = LOCAL_ROOT / "scripts"
 INVOKE_LOCAL_PS1 = SCRIPTS_DIR / "invoke_local.ps1"
@@ -280,6 +281,8 @@ TOOLS: List[Dict[str, Any]] = [
                 "intent_hint": {"type": "string", "default": "", "description": "Optional natural-language intent hint when data_files are passed."},
                 "journal": {"type": "string", "default": "nature", "description": "Target venue hint (e.g. nature, neurips, icml, prl, joule) when data_files are passed."},
                 "color_lock": {"type": ["boolean", "string"], "default": False, "description": "Optional entity color-lock flag or JSON path when data_files are passed."},
+                "merge_mode": {"type": "string", "enum": ["auto", "overlay", "multipanel"], "default": "auto", "description": "Multi-file fusion mode when >=2 data_files are passed."},
+                "dry_run": {"type": "boolean", "default": False, "description": "Compile and validate without launching Origin."},
                 "target": {"type": "string", "enum": ["auto", "journal", "ppt"], "default": "journal"},
                 "auto_heal": {"type": "integer", "default": 0},
                 "auto_audit": {"type": "boolean", "default": True},
@@ -500,6 +503,14 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             cfgs.append(auto_cfg_p)
         if not cfgs:
             return {"exit_code": 10, "stdout": json.dumps({"status": "error", "error_code": "NO_INPUTS", "message": "Provide at least one path in 'configs' or 'data_files'."}, ensure_ascii=False, indent=2), "stderr": ""}
+        if bool(args.get("dry_run", False)):
+            vals = [local_guard.validate_config(c, target=eff_tgt_auto, fix=True) for c in cfgs]
+            ok_all = all(v.get("status") == "ok" for v in vals)
+            return {
+                "exit_code": 0 if ok_all else 10,
+                "stdout": json.dumps({"status": "ok" if ok_all else "error", "execution_stage": "dry_run_validated", "configs": [str(c) for c in cfgs], "validations": vals}, ensure_ascii=False, indent=2),
+                "stderr": "",
+            }
         target = str(args.get("target", "journal"))
         workers = int(args.get("workers", 1))
         compose_out = str(args.get("compose_out") or "").strip()

@@ -11,7 +11,7 @@ import csv
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 try:
     from sci_typography import format_origin_richtext, format_unicode_label
@@ -2960,6 +2960,7 @@ def build_auto_intent_config(
     journal: str = "nature",
     aspect: str = "standard",
     color_lock: Any = False,
+    force_grammar: bool = False,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Compile a physics-guardrail-clean figure config directly from raw data via physics_intent."""
     import sys
@@ -3041,7 +3042,7 @@ def build_auto_intent_config(
         for idx, hdr in enumerate(headers):
             if idx == x_idx:
                 continue
-            if physics_intent._DROP_AUX_COL_RE.match(hdr.strip()):
+            if physics_intent.is_aux_drop_column(hdr.strip(), headers, scene_id):
                 continue
             selected_y_indices.append(idx)
 
@@ -3072,7 +3073,7 @@ def build_auto_intent_config(
         return cats_o, vals_o
 
     # A. Volcano Plot (log2FC + pval/FDR/neg_log10_p, categorical or numeric gene col)
-    if rec_mode == "volcano_plot" and len(headers) >= 2:
+    if not force_grammar and rec_mode == "volcano_plot" and len(headers) >= 2:
         fc_i = next((i for i, h in enumerate(headers) if any(k in h.lower() for k in ("log2fc", "logfc", "fold_change", "foldchange"))), None)
         pv_i = next((i for i, h in enumerate(headers) if any(k in h.lower() for k in ("pval", "p_val", "pvalue", "padj", "p_adj", "fdr", "qval"))), None)
         nlp_i = next((i for i, h in enumerate(headers) if "neg_log10" in h.lower() or "-log10" in h.lower()), None)
@@ -3107,7 +3108,7 @@ def build_auto_intent_config(
                 return _ret_native(cfg_v)
 
     # B. Free-Energy Step Diagram (categorical intermediates x >=1 pathways)
-    if x_is_categorical and (rec_mode == "free_energy_diagram" or scene_id == "catalysis_free_energy_or_volcano") and len(selected_y_indices) >= 1:
+    if not force_grammar and x_is_categorical and (rec_mode == "free_energy_diagram" or scene_id == "catalysis_free_energy_or_volcano") and len(selected_y_indices) >= 1:
         steps_lbl = list(cat_col_vals)
         pws: List[Dict[str, Any]] = []
         for s_i, yi in enumerate(selected_y_indices):
@@ -3129,7 +3130,7 @@ def build_auto_intent_config(
             })
 
     # C. Statistical Violin / Raincloud Distribution (BOTH long-format repeated groups AND wide-format sample rows!)
-    if scene_id == "distribution_raincloud_violin" or rec_mode == "stat_violin_raincloud":
+    if not force_grammar and (scene_id == "distribution_raincloud_violin" or rec_mode == "stat_violin_raincloud"):
         groups_out: List[Dict[str, Any]] = []
         y_lbl_v = "Value"
         if x_is_categorical and len(selected_y_indices) == 1 and len(set(cat_col_vals)) < len(cat_col_vals):
@@ -3174,7 +3175,7 @@ def build_auto_intent_config(
             })
 
     # D. 4D Bubble & Pareto Frontier (categorical models + Cost/Latency, Score/Accuracy, Size/Params)
-    if (scene_id == "multidim_bubble_pareto" or rec_mode == "bubble_4d_scatter") and len(selected_y_indices) >= 3:
+    if not force_grammar and (scene_id == "multidim_bubble_pareto" or rec_mode == "bubble_4d_scatter") and len(selected_y_indices) >= 3:
         cost_i = next((yi for yi in selected_y_indices if re.search(r"(latency|time|ms\b|flops|gflops|cost|delay|延迟|耗时|算力)", headers[yi].lower())), selected_y_indices[0])
         score_i = next((yi for yi in selected_y_indices if yi != cost_i and re.search(r"(acc|accuracy|f1|auroc|auc|score|perf|mae|rmse|pct|精度|准确率|得分)", headers[yi].lower())), selected_y_indices[1])
         rem_is = [yi for yi in selected_y_indices if yi not in (cost_i, score_i)]
@@ -3214,7 +3215,7 @@ def build_auto_intent_config(
             return _ret_native(cfg_bub)
 
     # E. Ternary Simplex Diagram (3 numeric columns summing to 100% / 1.0)
-    if rec_mode == "ternary_diagram" and len(headers) >= 3:
+    if not force_grammar and rec_mode == "ternary_diagram" and len(headers) >= 3:
         t_idxs = [i for i in range(len(headers)) if any(_to_f(r[i]) is not None for r in rows[:5] if i < len(r))][:3]
         if len(t_idxs) == 3:
             ta, tb, tc = [], [], []
@@ -3240,7 +3241,7 @@ def build_auto_intent_config(
                 })
 
     # F. Native v9.7.4 Discontinuous / Spin-Polarized Band Structure
-    if not x_is_categorical and scene_id in ("band_pdos", "phonon_dispersion_phdos") and (axis_sugg.get("break_before_rows") or axis_sugg.get("spin_polarized")):
+    if not force_grammar and not x_is_categorical and scene_id in ("band_pdos", "phonon_dispersion_phdos") and (axis_sugg.get("break_before_rows") or axis_sugg.get("spin_polarized")):
         ks_b: List[float] = []
         b_cols: Dict[int, List[float]] = {yi: [] for yi in selected_y_indices}
         for r in rows:
@@ -3265,7 +3266,7 @@ def build_auto_intent_config(
                 "journal_spec": jspec,
                 "k": ks_b,
                 "k_path": kp_dict,
-                "energy_reference": "fermi",
+                "energy_reference": "fermi_relative",
                 "fermi_line": True,
                 "export": exp,
             }
@@ -3283,7 +3284,7 @@ def build_auto_intent_config(
             return _ret_native(cfg_bs)
 
     # G. Paired Dumbbell (Before/After or DFT/Model)
-    if x_is_categorical and scene_id == "paired_dumbbell_delta" and len(selected_y_indices) >= 2:
+    if not force_grammar and x_is_categorical and scene_id == "paired_dumbbell_delta" and len(selected_y_indices) >= 2:
         i_b, i_a = selected_y_indices[0], selected_y_indices[1]
         cats_d, xb_d, xa_d = [], [], []
         for r in rows:
@@ -3317,7 +3318,7 @@ def build_auto_intent_config(
             })
 
     # H. Forest / Heterogeneity / DID Event-Study 95% CI Plot (supports BOTH categorical subsamples AND discrete event_time -3..+2!)
-    if scene_id == "ablation_forest_ci" and len(selected_y_indices) >= 2:
+    if not force_grammar and scene_id == "ablation_forest_ci" and len(selected_y_indices) >= 2:
         est_i = selected_y_indices[0]
         lo_i: Optional[int] = None
         hi_i: Optional[int] = None
@@ -3368,7 +3369,7 @@ def build_auto_intent_config(
             })
 
     # I. Multi-Spoke Radar Capability Profile
-    if x_is_categorical and scene_id == "f4p_radar_profile" and len(selected_y_indices) >= 2:
+    if not force_grammar and x_is_categorical and scene_id == "f4p_radar_profile" and len(selected_y_indices) >= 2:
         if len(cat_col_vals) >= 3:
             spokes = list(cat_col_vals)
             ser_r = []
@@ -3399,8 +3400,46 @@ def build_auto_intent_config(
                 "export": exp,
             })
 
+    # J0. Long-format 3-column (X, Y, Z) regular Cartesian grid -> auto-pivot to 2D matrix_heatmap
+    if not force_grammar and axis_sugg.get("is_long_2d_grid") and len(headers) >= 3:
+        triples_g = []
+        for r in rows:
+            if len(r) >= 3:
+                vx, vy, vz = _to_f(r[0]), _to_f(r[1]), _to_f(r[2])
+                if vx is not None and vy is not None and vz is not None:
+                    triples_g.append((round(float(vx), 8), round(float(vy), 8), float(vz)))
+        ux_g = sorted(set(t[0] for t in triples_g))
+        uy_g = sorted(set(t[1] for t in triples_g))
+        grid_map = {(t[0], t[1]): t[2] for t in triples_g}
+        if len(ux_g) >= 2 and len(uy_g) >= 2 and len(grid_map) == len(ux_g) * len(uy_g):
+            mat_zg = [[grid_map[(xv, yv)] for xv in ux_g] for yv in uy_g]
+            has_neg_g = any(v < 0 for rw in mat_zg for v in rw) and any(v > 0 for rw in mat_zg for v in rw)
+            return _ret_native({
+                "$schema": SCHEMA_PATH_POSIX,
+                "mode": "matrix_heatmap",
+                "title": fig_title_early,
+                "output_dir": out_dir,
+                "theme": t_key,
+                "style_preset": eff_style,
+                "journal_spec": jspec,
+                "x_label": headers[0].strip(),
+                "y_label": headers[1].strip(),
+                "z_label": headers[2].strip(),
+                "center_zero": has_neg_g,
+                "show_value_labels": len(ux_g) * len(uy_g) <= 49,
+                "series": [{
+                    "name": _sanitize_series_name(headers[2]),
+                    "matrix_x": list(ux_g),
+                    "matrix_y": list(uy_g),
+                    "matrix_z": mat_zg,
+                    "x_labels": [f"{v:g}" for v in ux_g],
+                    "y_labels": [f"{v:g}" for v in uy_g],
+                }],
+                "export": exp,
+            })
+
     # J. 2D Matrix / Correlation / Confusion Heatmap
-    if x_is_categorical and scene_id == "matrix_correlation_heatmap" and len(selected_y_indices) >= 2:
+    if not force_grammar and x_is_categorical and scene_id == "matrix_correlation_heatmap" and len(selected_y_indices) >= 2:
         y_lbls_m, mat_z = [], []
         x_lbls_m = [_sanitize_series_name(headers[yi]) for yi in selected_y_indices]
         for r in rows:
@@ -3426,7 +3465,7 @@ def build_auto_intent_config(
             })
 
     # K. Categorical Benchmark Grouped Bar & 100% Composition Breakdown
-    if x_is_categorical and len(selected_y_indices) >= 1:
+    if not force_grammar and x_is_categorical and len(selected_y_indices) >= 1:
         cats_b = list(cat_col_vals)
         ser_b: List[Dict[str, Any]] = []
         for s_i, yi in enumerate(selected_y_indices):
@@ -3456,9 +3495,16 @@ def build_auto_intent_config(
                 cfg_bar["y_limits"] = axis_sugg["focused_y_limits"]
             return _ret_native(cfg_bar)
 
-    positive_y = (scene_id == "arrhenius_transport") or (
-        scene_id == "device_iv_transfer" and axis_sugg.get("y1_scale") == "log10"
-    )
+    if scene_id == "eis_nyquist_impedance" and "z_real_idx" in axis_sugg and "z_imag_idx" in axis_sugg:
+        zr_i = int(axis_sugg["z_real_idx"])
+        zi_i = int(axis_sugg["z_imag_idx"])
+        if 0 <= zr_i < len(headers) and 0 <= zi_i < len(headers):
+            x_idx = zr_i
+            selected_y_indices = [zi_i]
+
+    positive_y = (scene_id == "arrhenius_transport")
+    fold_abs_log_iv = (scene_id == "device_iv_transfer" and axis_sugg.get("y1_scale") == "log10")
+    iv_folded_negative = False
 
     ref_series: List[Dict[str, Any]] = []
     main_series: List[Dict[str, Any]] = []
@@ -3478,6 +3524,16 @@ def build_auto_intent_config(
         hdr = headers[yi].strip()
         role = role_by_idx.get(yi, "baseline_peer")
         xs_c, ys_c = _extract_xy(yi, positive_y_only=positive_y)
+        if fold_abs_log_iv and xs_c:
+            if any(v < 0.0 for v in ys_c):
+                iv_folded_negative = True
+            pairs_iv = [(xv, abs(yv)) for xv, yv in zip(xs_c, ys_c) if abs(yv) > 0.0]
+            xs_c = [p[0] for p in pairs_iv]
+            ys_c = [p[1] for p in pairs_iv]
+        elif scene_id == "eis_nyquist_impedance" and ys_c:
+            med_im = sorted(ys_c)[len(ys_c) // 2]
+            if med_im < 0.0 and not hdr.strip().startswith("-"):
+                ys_c = [-yv for yv in ys_c]
         if not xs_c:
             continue
         all_x.extend(xs_c)
@@ -3522,8 +3578,12 @@ def build_auto_intent_config(
             col = non_black_pal[pal_cursor % len(non_black_pal)]
             mk = peer_markers[pal_cursor % len(peer_markers)]
             pal_cursor += 1
+            em = data_adapter.compute_error_metrics(xs_c, ys_c)
+            s_nm = _sanitize_series_name(hdr)
+            if em and "mae" in em and "rmse" in em:
+                s_nm = f"{s_nm} (MAE={em['mae']:.3g}, RMSE={em['rmse']:.3g})"
             scatter_series.append({
-                "name": _sanitize_series_name(hdr),
+                "name": s_nm,
                 "x": xs_c,
                 "y": ys_c,
                 "color": col,
@@ -3531,6 +3591,52 @@ def build_auto_intent_config(
                 "marker_style": mk,
                 "marker_size_pt": mk_sz,
             })
+            continue
+
+        if scene_id == "xps_raman_xrd_spectra" and axis_sugg.get("spectra_subtype") == "xps":
+            hl_xps = hdr.lower()
+            if any(k in hl_xps for k in ("raw", "exp", "meas", "obs")):
+                scatter_series.append({
+                    "name": _sanitize_series_name(hdr),
+                    "x": xs_c,
+                    "y": ys_c,
+                    "color": "#111111",
+                    "line_style": "none",
+                    "marker_style": "circle_open",
+                    "marker_size_pt": mk_sz * 0.9,
+                })
+            elif any(k in hl_xps for k in ("shirley", "tougaard", "bg", "background")):
+                ref_series.append({
+                    "name": _sanitize_series_name(hdr),
+                    "x": xs_c,
+                    "y": ys_c,
+                    "color": "#64748B",
+                    "line_style": "dash",
+                    "line_width_pt": lw_peer * 0.85,
+                    "marker_style": "none",
+                })
+            elif any(k in hl_xps for k in ("fit", "envelope", "sum", "total")):
+                main_series.append({
+                    "name": _sanitize_series_name(hdr),
+                    "x": xs_c,
+                    "y": ys_c,
+                    "color": "#B91C1C",
+                    "line_style": "solid",
+                    "line_width_pt": lw_hero * 1.15,
+                    "marker_style": "none",
+                })
+            else:
+                col = non_black_pal[pal_cursor % len(non_black_pal)]
+                pal_cursor += 1
+                main_series.append({
+                    "name": _sanitize_series_name(hdr),
+                    "x": xs_c,
+                    "y": ys_c,
+                    "color": col,
+                    "line_style": "solid",
+                    "line_width_pt": lw_peer,
+                    "marker_style": "none",
+                })
             continue
 
         if scene_id == "arrhenius_transport":
@@ -3640,7 +3746,16 @@ def build_auto_intent_config(
     elif scene_id == "arrhenius_transport":
         y_lbl = y_lbl or "Diffusivity"
     elif scene_id == "device_iv_transfer":
-        y_lbl = y_lbl or "Drain current I_DS"
+        base_iv_lbl = y_lbl or "Drain current I_DS"
+        y_lbl = f"|{base_iv_lbl}|" if (iv_folded_negative and "|" not in base_iv_lbl) else base_iv_lbl
+    elif scene_id == "eis_nyquist_impedance":
+        x_lbl = "Z'"
+        x_unit = x_unit or "Ohm"
+        y_lbl = "-Z''"
+        y_unit = y_unit or x_unit or "Ohm"
+    elif scene_id == "xps_raman_xrd_spectra":
+        y_lbl = "Intensity"
+        y_unit = "arb. units"
     elif scene_id == "phonon_dispersion_phdos":
         y_lbl = "Frequency"
         y_unit = y_unit or "THz"
@@ -3716,6 +3831,62 @@ def build_auto_intent_config(
                 "marker_style": "none",
                 "meta": {"skip_legend": True},
             })
+    elif scene_id == "xps_raman_xrd_spectra":
+        if axis_sugg.get("x_reverse"):
+            x_axis["reverse"] = True
+        elif axis_sugg.get("spectra_subtype") == "waterfall" and len(main_series) >= 2:
+            spans_wf = [(max(s["y"]) - min(s["y"])) for s in main_series if s.get("y")]
+            step_wf = max(spans_wf) * 1.12 if spans_wf and max(spans_wf) > 0 else 1.0
+            all_y.clear()
+            for k_wf, s_wf in enumerate(main_series):
+                ys_raw = s_wf.get("y") or []
+                if ys_raw:
+                    y_base = min(ys_raw)
+                    ys_off = [round((yv - y_base) + k_wf * step_wf, 6) for yv in ys_raw]
+                    s_wf["y"] = ys_off
+                    s_wf["line_style"] = "solid"
+                    s_wf["marker_style"] = "none"
+                    all_y.extend(ys_off)
+            y1_axis["unit"] = "arb. units (offset)"
+    elif scene_id == "eis_nyquist_impedance":
+        canvas_aspect = canvas_aspect or "square_1x1"
+        if all_x and all_y:
+            lo_n = min(0.0, min(all_x), min(all_y))
+            hi_n = round(max(max(all_x), max(all_y)) * 1.08, 4)
+            x_axis["limits"] = [round(lo_n, 4), hi_n]
+            y1_axis["limits"] = [round(lo_n, 4), hi_n]
+        for s_nq in main_series:
+            s_nq["marker_style"] = "circle_open" if s_nq.get("marker_style", "none") == "none" else s_nq["marker_style"]
+            s_nq["marker_size_pt"] = mk_sz * 0.9
+    elif scene_id == "ferroelectric_cv_hysteresis":
+        canvas_aspect = canvas_aspect or "square_1x1"
+        if all_x and all_y:
+            xm_fe = round(max(abs(min(all_x)), abs(max(all_x))) * 1.08, 4)
+            ym_fe = round(max(abs(min(all_y)), abs(max(all_y))) * 1.10, 4)
+            if min(all_x) < 0 < max(all_x):
+                x_axis["limits"] = [-xm_fe, xm_fe]
+                ref_series.append({
+                    "name": "Zero Field",
+                    "x": [0.0, 0.0],
+                    "y": [-ym_fe, ym_fe],
+                    "color": "#94A3B8",
+                    "line_style": "dash",
+                    "line_width_pt": 0.8,
+                    "marker_style": "none",
+                    "meta": {"skip_legend": True},
+                })
+            if min(all_y) < 0 < max(all_y):
+                y1_axis["limits"] = [-ym_fe, ym_fe]
+                ref_series.append({
+                    "name": "Zero Polarization",
+                    "x": [-xm_fe, xm_fe],
+                    "y": [0.0, 0.0],
+                    "color": "#94A3B8",
+                    "line_style": "dash",
+                    "line_width_pt": 0.8,
+                    "marker_style": "none",
+                    "meta": {"skip_legend": True},
+                })
 
     layers: List[Dict[str, Any]] = []
     if ref_series:
@@ -3802,3 +3973,186 @@ def build_auto_intent_config(
     return cfg, plan
 
 
+def build_multifile_auto_config(
+    data_paths: Sequence[Union[Path, str]],
+    *,
+    merge_mode: str = "auto",
+    title: Optional[str] = None,
+    target: str = "journal",
+    output_dir: Optional[str] = None,
+    theme_name: Optional[str] = None,
+    style_preset: Optional[str] = None,
+    palette_name: Optional[str] = None,
+    aspect: str = "standard",
+    color_lock: Any = False,
+    intent_hint: str = "",
+    journal: str = "nature",
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Compile >=2 raw scientific data files into either a unified comparative overlay/waterfall or a GridSpec multipanel figure."""
+    import sys
+    if str(LOCAL_ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
+    import data_adapter  # type: ignore
+    import physics_intent  # type: ignore
+
+    paths = [Path(p).resolve() for p in data_paths]
+    if len(paths) == 1:
+        return build_auto_intent_config(
+            paths[0],
+            title=title,
+            target=target,
+            output_dir=output_dir,
+            theme_name=theme_name,
+            style_preset=style_preset,
+            palette_name=palette_name,
+            aspect=aspect,
+            color_lock=color_lock,
+            intent_hint=intent_hint,
+            journal=journal,
+        )
+
+    ingested = [data_adapter.ingest_table(p) for p in paths]
+    plans = [
+        physics_intent.analyze_physics_intent(ing["headers"], rows=ing["rows"], intent_hint=intent_hint, journal=journal)
+        for ing in ingested
+    ]
+    scenes_set = {str(pl.get("scene_id") or "general_scientific") for pl in plans}
+    all_2col_numeric = all(
+        ing["n_cols"] == 2
+        and ing["n_rows"] >= 2
+        and all(
+            physics_intent._to_float(r[0]) is not None and physics_intent._to_float(r[1]) is not None
+            for r in ing["rows"][:4]
+            if len(r) >= 2
+        )
+        for ing in ingested
+    )
+
+    eff_merge = merge_mode if merge_mode in ("overlay", "multipanel") else ("overlay" if (len(scenes_set) == 1 and all_2col_numeric) else "multipanel")
+    out_dir = output_dir or str((paths[0].parent / f"out_merged_{len(paths)}files").resolve())
+
+    if eff_merge == "overlay":
+        x_grids = []
+        for ing in ingested:
+            xg = []
+            for r in ing["rows"]:
+                if len(r) >= 2:
+                    fv = physics_intent._to_float(r[0])
+                    if fv is not None:
+                        xg.append(round(float(fv), 8))
+            x_grids.append(xg)
+        if x_grids and all(xg == x_grids[0] and len(xg) == len(ingested[0]["rows"]) for xg in x_grids):
+            merged_hdrs = [ingested[0]["headers"][0]] + [p.stem for p in paths]
+            merged_rows = [
+                [ingested[0]["rows"][r_i][0]] + [ing["rows"][r_i][1] for ing in ingested]
+                for r_i in range(len(ingested[0]["rows"]))
+            ]
+            tmp_dir = Path(out_dir)
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            merged_csv = tmp_dir / "_merged_overlay_table.csv"
+            with merged_csv.open("w", encoding="utf-8", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow(merged_hdrs)
+                w.writerows(merged_rows)
+            cfg, plan = build_auto_intent_config(
+                merged_csv,
+                title=title or " vs ".join(p.stem for p in paths[:4]),
+                target=target,
+                output_dir=out_dir,
+                theme_name=theme_name,
+                style_preset=style_preset,
+                palette_name=palette_name,
+                aspect=aspect,
+                color_lock=color_lock,
+                intent_hint=intent_hint,
+                journal=journal,
+            )
+            plan["multifile_merge_mode"] = "overlay_aligned_table"
+            plan["source_files"] = [str(p) for p in paths]
+            return cfg, plan
+
+        sub_cfgs = [
+            build_auto_intent_config(
+                p,
+                target=target,
+                output_dir=out_dir,
+                theme_name=theme_name,
+                style_preset=style_preset,
+                palette_name=palette_name,
+                aspect=aspect,
+                intent_hint=intent_hint,
+                journal=journal,
+                force_grammar=True,
+            )[0]
+            for p in paths
+        ]
+        base_cfg = sub_cfgs[0]
+        _, _, _, pal_ov = resolve_theme(theme_name=base_cfg.get("theme"), style_preset=style_preset, palette_name=palette_name)
+        pal_ov = pal_ov or ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00"]
+        merged_layers: List[Dict[str, Any]] = []
+        c_idx = 0
+        for f_p, scfg in zip(paths, sub_cfgs):
+            p0 = (scfg.get("panels") or [{}])[0]
+            non_ref_sers = [
+                (lyr.get("mark", "line_scatter"), s)
+                for lyr in (p0.get("layers") or [])
+                for s in (lyr.get("series") or [])
+                if not (isinstance(s.get("meta"), dict) and s["meta"].get("skip_legend"))
+            ]
+            for mk_nm, s in non_ref_sers:
+                s_copy = dict(s)
+                s_copy["name"] = f_p.stem if len(non_ref_sers) == 1 else f"{f_p.stem}: {s.get('name', '')}"
+                s_copy["color"] = pal_ov[c_idx % len(pal_ov)]
+                c_idx += 1
+                merged_layers.append({"mark": mk_nm, "series": [s_copy]})
+        base_cfg["title"] = title or " vs ".join(p.stem for p in paths[:4])
+        base_cfg["panels"][0]["title"] = base_cfg["title"]
+        base_cfg["panels"][0]["layers"] = merged_layers
+        if color_lock:
+            base_cfg = apply_entity_color_lock(base_cfg, color_lock)
+        plan_ov = dict(plans[0])
+        plan_ov["multifile_merge_mode"] = "overlay_heterogeneous_x"
+        plan_ov["source_files"] = [str(p) for p in paths]
+        return base_cfg, plan_ov
+
+    n_p = len(paths)
+    ncols = 2 if n_p in (2, 4) else (3 if n_p in (3, 5, 6) else min(3, n_p))
+    nrows = (n_p + ncols - 1) // ncols
+    panels_mp: List[Dict[str, Any]] = []
+    sub_plans: List[Dict[str, Any]] = []
+    base_first: Optional[Dict[str, Any]] = None
+    for idx_f, p in enumerate(paths):
+        scfg, splan = build_auto_intent_config(
+            p,
+            target=target,
+            output_dir=out_dir,
+            theme_name=theme_name,
+            style_preset=style_preset,
+            palette_name=palette_name,
+            aspect=aspect,
+            color_lock=color_lock,
+            intent_hint=intent_hint,
+            journal=journal,
+            force_grammar=True,
+        )
+        if base_first is None:
+            base_first = scfg
+        sub_plans.append(splan)
+        tag_ch = chr(ord("a") + idx_f)
+        p0 = dict((scfg.get("panels") or [{}])[0])
+        p0["panel_id"] = f"panel_{tag_ch}_{p.stem}"
+        p0["title"] = f"({tag_ch}) {p.stem}"
+        panels_mp.append(p0)
+    assert base_first is not None
+    mp_cfg = dict(base_first)
+    mp_cfg["title"] = title or f"Multi-Panel Composite ({n_p} Panels)"
+    mp_cfg["nrows"] = nrows
+    mp_cfg["ncols"] = ncols
+    mp_cfg["journal_spec"] = "presentation_16_9" if target == "ppt" else ("nature_double_183mm" if ncols >= 2 else "nature_single_89mm")
+    mp_cfg["panels"] = panels_mp
+    mp_plan = dict(sub_plans[0])
+    mp_plan["multifile_merge_mode"] = "multipanel_grid"
+    mp_plan["grid"] = [nrows, ncols]
+    mp_plan["source_files"] = [str(p) for p in paths]
+    mp_plan["panel_scenes"] = [sp.get("scene_id") for sp in sub_plans]
+    return mp_cfg, mp_plan

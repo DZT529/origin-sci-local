@@ -1,7 +1,7 @@
 {
   "_meta": {
-    "description": "Unified physical & figures4papers statistical scene registry (v1.10.1): maps table fingerprints, column roles, and natural-language intent across all 52 upstream Origin modes, 27 local templates, and 9 figures4papers archetypes.",
-    "version": "1.10.1"
+    "description": "Unified physical & figures4papers statistical scene registry (v1.11.0): maps table fingerprints, column roles, and natural-language intent across all 52 upstream Origin modes, 27 local templates, and 9 figures4papers archetypes.",
+    "version": "1.11.0"
   },
   "scenes": {
     "band_pdos": {
@@ -369,6 +369,68 @@
       "anti_patterns": [
         "严禁把离散反应中间态台阶画成三次样条过冲曲线（应与连续 NEB 坐标区分）"
       ]
+    },
+    "xps_raman_xrd_spectra": {
+      "label_zh": "谱学特征与分峰瀑布图（XPS / XRD / Raman / FTIR）",
+      "domain": "spectroscopy_diffraction",
+      "recommended_templates": [
+        "tpl_ridge_spectra",
+        "tpl_line_band"
+      ],
+      "recommended_theme": "nature_materials_airy",
+      "recommended_layout": "1x1",
+      "domain_schema": "XPS 强制反转结合能横轴（高结合能在左、低结合能在右），实测散点（空心黑圆）+ 拟合总包络（粗实线）+ Shirley 背底（灰虚线）+ 自旋轨道分峰；多样品 XRD/Raman 自动纵向等距错位堆叠（Waterfall）。",
+      "range_focus_rule": "横轴紧贴特征峰区间（如 Hf 4f 21->13 eV 或 XRD 20-60 deg），多曲线瀑布流隐藏无绝对物理意义的偏移纵轴数值刻度。",
+      "ref_boundary_rule": "Shirley/Tougaard 背底置为弱化灰虚线，标准 PDF 卡片参考峰标定不挤占主图例。",
+      "guardrail_codes": [
+        "XPS_BE_NOT_REVERSED",
+        "EMPTY_PLOTTED_DATA"
+      ],
+      "anti_patterns": [
+        "严禁 XPS 结合能从左到右递增绘制",
+        "严禁 3 条以上 XRD/Raman 衍射谱在 y=0 处重叠成乱麻"
+      ],
+      "recommended_mode": "chart_grammar"
+    },
+    "eis_nyquist_impedance": {
+      "label_zh": "电化学阻抗谱等比例半圆图（EIS Nyquist -Z'' vs Z'）",
+      "domain": "electrochemistry_impedance",
+      "recommended_templates": [
+        "tpl_parity_scatter"
+      ],
+      "recommended_theme": "nature_clean",
+      "recommended_layout": "1x1",
+      "domain_schema": "即使首列为 Frequency (Hz)，亦自动绑定横轴 Z' (Ohm) 与纵轴 -Z'' (Ohm，容性负虚部自动取反)，并锁定 1:1 正方形等比例量程以防阻抗半圆被压扁成椭圆。",
+      "range_focus_rule": "X/Y 轴采用相同跨度（equal span >= 0），确保电荷转移半圆与低频 Warburg 45 度扩散尾保持真实几何角度。",
+      "ref_boundary_rule": "等效电路拟合曲线用无标记实线，实验点用空心/实心离散符号。",
+      "guardrail_codes": [
+        "EMPTY_PLOTTED_DATA"
+      ],
+      "anti_patterns": [
+        "严禁把 Frequency 当作 Nyquist 横轴",
+        "严禁纵横轴不等比例导致阻抗半圆畸变"
+      ],
+      "recommended_mode": "chart_grammar"
+    },
+    "ferroelectric_cv_hysteresis": {
+      "label_zh": "铁电/电容/阻变闭合回滞曲线（P-E / C-V Hysteresis Loop）",
+      "domain": "ferroelectric_dielectric_device",
+      "recommended_templates": [
+        "tpl_family_sweep"
+      ],
+      "recommended_theme": "nature_materials_airy",
+      "recommended_layout": "1x1",
+      "domain_schema": "严格保持双向循环扫场原始采样顺序以闭合回滞环（绝不按 X 升序重排），自动注入 (E=0, P=0) 正交零轴虚线并采用对称正负扫场量程。",
+      "range_focus_rule": "横纵轴围绕原点对称展开以清晰展示剩余极化 Pr 与矫顽场 Ec（或 C-V 存储窗口 ΔV_FB）。",
+      "ref_boundary_rule": "零场/零极化十字基准线一律设 meta.skip_legend=true。",
+      "guardrail_codes": [
+        "EMPTY_PLOTTED_DATA"
+      ],
+      "anti_patterns": [
+        "严禁对回滞环横坐标排序导致闭合环坍缩为折线"
+      ],
+      "recommended_mode": "chart_grammar"
     }
-  }
+  },
+  "version": "1.11.0"
 }

@@ -796,10 +796,26 @@ def embed_opjus_to_pptx(
     append: bool = False,
     config_paths: Optional[List[Optional[Path]]] = None,
     tag_style: str = "nature",
+    allow_watermark: bool = False,
 ) -> Dict[str, Any]:
     missing = [str(p) for p in opju_paths if not p.is_file()]
     if not opju_paths or missing:
         return {"status": "error", "error_code": "OPJU_NOT_FOUND", "missing": missing}
+
+    if not allow_watermark:
+        watermarked = []
+        for p_chk in opju_paths:
+            if p_chk.suffix.lower() in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}:
+                wm_info = local_guard.detect_origin_demo_watermark(p_chk)
+                if wm_info.get("has_watermark"):
+                    watermarked.append(wm_info)
+        if watermarked:
+            return {
+                "status": "error",
+                "error_code": "ORIGIN_DEMO_WATERMARK_DETECTED",
+                "message": "Blocked embedding image(s) containing tiled #00FFFF Origin Evaluation/Demo watermark. Re-export with activated OriginPro or pass --allow-watermark.",
+                "watermarked_files": watermarked,
+            }
 
     method = "Origin Copy Page OLE + python-pptx"
     if dry_run:
@@ -1043,6 +1059,7 @@ def main() -> int:
     parser.add_argument("--visible", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--append", action="store_true", help="Append slides to existing PPTX instead of overwriting")
+    parser.add_argument("--allow-watermark", dest="allow_watermark", action="store_true", help="Allow embedding PNGs even if Origin Demo #00FFFF watermark is detected")
     args = parser.parse_args()
 
     opju_list: List[Path] = list(args.opju or [])
@@ -1066,7 +1083,7 @@ def main() -> int:
     res = embed_opjus_to_pptx(
         opju_paths=opju_list, pptx_path=args.pptx, graphs=args.graphs, slide_mode=args.slide_mode,
         deck_title=args.deck_title, visible=args.visible, dry_run=args.dry_run, batch_size=args.batch_size,
-        caption_pt=args.caption_pt, labels=labels_list, append=args.append, config_paths=config_list, tag_style=args.tag_style,
+        caption_pt=args.caption_pt, labels=labels_list, append=args.append, config_paths=config_list, tag_style=args.tag_style, allow_watermark=args.allow_watermark,
     )
     after_procs = local_guard.list_automation_processes()
     leaked_origin = sorted(set(after_procs["origin_embedding_pids"]) - set(before_procs["origin_embedding_pids"]))

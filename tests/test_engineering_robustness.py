@@ -407,10 +407,10 @@ def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_pat
 
     # 1. Software & version self-consistency (v1.9.0 across pyproject, local_guard, themes, scenario_rules)
     pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.10.1"' in pyproject_txt
-    assert local_guard.SKILL_VERSION == "1.10.1"
+    assert 'version = "1.11.0"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.11.0"
     hc = local_guard.health_check()
-    assert hc["version"] == "1.10.1"
+    assert hc["version"] == "1.11.0"
     assert isinstance(hc["upstream_pipeline_ok"], bool)
     if not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
         assert hc["upstream_pipeline_ok"] is True
@@ -789,7 +789,7 @@ def test_v17_physics_intent_engine_and_five_guardrails(tmp_path: Path):
     sys.path.insert(0, str(REPO_ROOT / "mcp"))
     import server as mcp_server  # noqa: E402
 
-    assert local_guard.SKILL_VERSION == "1.10.1"
+    assert local_guard.SKILL_VERSION == "1.11.0"
 
     # 1. All 8 physical scenes + fallback classification + column role assignment
     cases = [
@@ -1501,3 +1501,107 @@ def test_v1101_adversarial_zero_jargon_and_auto_plot_cli(tmp_path: Path) -> None
     assert ap_obj["status"] == "ok"
     assert ap_obj["compiled_mode"] == "volcano_plot"
 
+
+def test_v1110_lab_formats_new_physics_multifile_and_watermark(tmp_path: Path) -> None:
+    """Verify v1.11.0 raw lab formats, new physics scenes, multi-file auto-plot, and 4-quadrant Demo watermark gate."""
+    import numpy as np
+    from PIL import Image
+    import chart_templates
+    import embed_ppt
+
+    f_band = tmp_path / "band.dat"
+    f_band.write_text("\n".join(["# k_path  VB_eV  CB_eV", "0.00 -0.20 5.40", "0.25 -0.45 5.15", "0.50 -0.80 4.95", "0.50 -0.30 5.20", "0.75 -0.10 5.50", "1.00 0.00 5.68"]), encoding="utf-8")
+    cfg_b, pl_b = chart_templates.build_auto_intent_config(f_band)
+    assert pl_b["scene_id"] == "band_pdos"
+    assert cfg_b["mode"] == "band_structure"
+    assert cfg_b["energy_reference"] == "fermi_relative"
+
+    f_orig = tmp_path / "iv_origin.csv"
+    f_orig.write_text("\n".join(["Vg,Id_AsDep,Id_Anneal", "V,A,A", "Gate,Pristine,500C", "-1.0,1e-12,5e-13", "0.0,3e-10,8e-11", "1.0,2e-6,4e-6", "2.0,3e-4,5e-4"]), encoding="utf-8")
+    cfg_o, pl_o = chart_templates.build_auto_intent_config(f_orig)
+    assert pl_o["scene_id"] == "device_iv_transfer"
+    assert cfg_o["panels"][0]["y1_axis"]["scale"] == "log10"
+    assert cfg_o["panels"][0]["x_axis"]["unit"] == "V"
+
+    f_b1500 = tmp_path / "b1500a.csv"
+    f_b1500.write_text("\n".join(["SetupTitle,IdVg", "PrimitiveTest,Sweep", "DataName,Vg,Id,Ig", "DataValue,-2.0,-1.5e-13,1.1e-14", "DataValue,-1.0,-4.0e-13,1.0e-14", "DataValue,0.0,2.5e-11,1.2e-14", "DataValue,1.0,3.8e-7,1.5e-14", "DataValue,2.0,1.4e-4,2.1e-14"]), encoding="utf-8")
+    cfg_k, pl_k = chart_templates.build_auto_intent_config(f_b1500)
+    assert pl_k["scene_id"] == "device_iv_transfer"
+    sers_k = [s for lyr in cfg_k["panels"][0]["layers"] for s in lyr["series"]]
+    names_k = [s["name"] for s in sers_k]
+    assert "Id" in names_k
+    id_ser = next(s for s in sers_k if s["name"] == "Id")
+    assert len(id_ser["y"]) == 5 and all(v > 0 for v in id_ser["y"])
+    assert "|" in cfg_k["panels"][0]["y1_axis"]["label"]
+
+    f_xps = tmp_path / "xps.csv"
+    f_xps.write_bytes("\n".join(["Binding Energy (eV);Raw_CPS;Fit_Sum;Hf4f_7_2;Shirley_BG", "14.0;1100;1095;15;1080", "16.8;9500;9480;8280;1200", "19.5;2400;2410;1110;1300"]).encode("utf-16"))
+    cfg_xps, pl_xps = chart_templates.build_auto_intent_config(f_xps)
+    assert pl_xps["scene_id"] == "xps_raman_xrd_spectra"
+    assert cfg_xps["panels"][0]["x_axis"]["reverse"] is True
+
+    f_eis = tmp_path / "eis.csv"
+    f_eis.write_text("\n".join(["Freq (Hz),Z_real (Ohm),Z_imag (Ohm)", "100000,12.0,-1.5", "1000,45.0,-38.6", "10,142.0,-4.1"]), encoding="utf-8")
+    cfg_eis, pl_eis = chart_templates.build_auto_intent_config(f_eis)
+    assert pl_eis["scene_id"] == "eis_nyquist_impedance"
+    assert cfg_eis["canvas_aspect"] == "square_1x1"
+    assert cfg_eis["panels"][0]["x_axis"]["label"] == "Z'"
+    assert all(v > 0 for v in cfg_eis["panels"][0]["layers"][0]["series"][0]["y"])
+
+    f_pe = tmp_path / "pe.csv"
+    f_pe.write_text("\n".join(["E (MV/cm),P (uC/cm2)", "0.0,-18", "1.5,-5", "3.0,24", "1.5,21", "0.0,18.5", "-1.5,4", "-3.0,-24.2", "-1.5,-21", "0.0,-18"]), encoding="utf-8")
+    cfg_pe, pl_pe = chart_templates.build_auto_intent_config(f_pe)
+    assert pl_pe["scene_id"] == "ferroelectric_cv_hysteresis"
+    assert cfg_pe["canvas_aspect"] == "square_1x1"
+
+    f_grid = tmp_path / "grid.csv"
+    f_grid.write_text("\n".join(["Strain_pct,Field_MV_cm,Barrier_eV", "-2,0,0.82", "-2,1,0.74", "0,0,0.68", "0,1,0.59", "2,0,0.54", "2,1,0.45"]), encoding="utf-8")
+    cfg_g, _ = chart_templates.build_auto_intent_config(f_grid)
+    assert cfg_g["mode"] == "matrix_heatmap"
+    assert len(cfg_g["series"][0]["matrix_z"]) == 2 and len(cfg_g["series"][0]["matrix_z"][0]) == 3
+
+    xrd1 = tmp_path / "m_HfO2.csv"
+    xrd2 = tmp_path / "o_HfO2.csv"
+    xrd1.write_text("\n".join(["2Theta (deg),Intensity", "24,120", "28.2,980", "30.4,80"]), encoding="utf-8")
+    xrd2.write_text("\n".join(["2Theta (deg),Intensity", "24,40", "28.2,90", "30.4,920"]), encoding="utf-8")
+    invoke_ps1 = SCRIPTS_DIR / "invoke_local.ps1"
+    res_ov = subprocess.run(
+        ["pwsh", "-NoProfile", "-File", str(invoke_ps1), "auto-plot", str(xrd1), str(xrd2), "--merge", "overlay", "--out-dir", str(tmp_path / "ov_out"), "--dry-run"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    obj_ov = json.loads(res_ov.stdout)
+    assert obj_ov["status"] == "ok" and obj_ov["input_count"] == 2
+    assert obj_ov["multifile_merge_mode"] == "overlay_aligned_table"
+
+    res_mp = subprocess.run(
+        ["pwsh", "-NoProfile", "-File", str(invoke_ps1), "auto-plot", str(f_eis), str(f_pe), "--merge", "multipanel", "--out-dir", str(tmp_path / "mp_out"), "--dry-run"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    obj_mp = json.loads(res_mp.stdout)
+    assert obj_mp["status"] == "ok" and obj_mp["multifile_merge_mode"] == "multipanel_grid"
+    mp_cfg = json.loads(Path(obj_mp["config_path"]).read_text(encoding="utf-8"))
+    assert mp_cfg["nrows"] == 1 and mp_cfg["ncols"] == 2 and len(mp_cfg["panels"]) == 2
+
+    arr_wm = np.full((300, 400, 3), 255, dtype=np.uint8)
+    arr_wm[20:45, 20:55] = [0, 255, 255]
+    arr_wm[20:45, 320:355] = [0, 255, 255]
+    arr_wm[220:245, 20:55] = [0, 255, 255]
+    arr_wm[220:245, 320:355] = [0, 255, 255]
+    wm_png = tmp_path / "demo_wm.png"
+    Image.fromarray(arr_wm).save(wm_png)
+    wm_det = local_guard.detect_origin_demo_watermark(wm_png)
+    assert wm_det["has_watermark"] is True and wm_det["quadrants_hit"] == 4
+    emb_block = embed_ppt.embed_opjus_to_pptx([wm_png], tmp_path / "out.pptx", ["Graph1"])
+    assert emb_block["status"] == "error" and emb_block["error_code"] == "ORIGIN_DEMO_WATERMARK_DETECTED"
+
+    arr_clean = np.full((300, 400, 3), 255, dtype=np.uint8)
+    arr_clean[40:80, 40:90] = [0, 255, 255]
+    clean_png = tmp_path / "clean_cyan.png"
+    Image.fromarray(arr_clean).save(clean_png)
+    assert local_guard.detect_origin_demo_watermark(clean_png)["has_watermark"] is False

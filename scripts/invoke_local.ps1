@@ -13,6 +13,7 @@ $ErrorActionPreference = "Stop"
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 $env:PYTHONDONTWRITEBYTECODE = "1"
+$env:PYTHONNOUSERSITE = "1"
 
 $LocalScriptsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $LocalRoot       = Split-Path -Parent $LocalScriptsDir
@@ -71,7 +72,7 @@ if ($RawArgs.Count -eq 0 -or $RawArgs[0] -in @("help", "--help", "-h", "/?")) {
     $helpObj = [ordered]@{
         status      = "ok"
         skill       = "origin-sci-local"
-        version     = "1.10.1"
+        version     = "1.11.0"
         python_exe  = $Py
         commands    = [ordered]@{
             workspace_and_health = @("init-workspace <dir>", "doctor [--live] [--uff-audit]", "uff-clean [--dry-run|--apply] [--prune-stray-exports]", "uff-rollback --backup-id <ID> [--apply]", "sync-junction [-CheckOnly] [-AllAgents]", "switch-origin", "self-test [--quick|--live]")

@@ -1,6 +1,6 @@
 [project]
 name = "origin-sci-local"
-version = "1.10.1"
+version = "1.11.0"
 description = "Decoupled local OriginPro 2025b/2026 scientific plotting (OriginSci v9.7.4 + figures4papers 52-mode unified semantic auto-compiler), physics-intent auto-compiler, square 1:1 parity & Band+PDOS closed-loop, UFF hygiene & GUI round-trip, 9 deterministic physics guardrails, and editable PPTX OLE skill"
 requires-python = ">=3.10"
 

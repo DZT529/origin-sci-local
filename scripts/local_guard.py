@@ -27,7 +27,8 @@ RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
 LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
 SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
-SKILL_VERSION = "1.10.1"
+os.environ.setdefault("PYTHONNOUSERSITE", "1")
+SKILL_VERSION = "1.11.0"
 SHARED_STATE_DIR = Path(os.path.expanduser("~")) / ".origin_sci_local"
 SHARED_YIELD_FILE = SHARED_STATE_DIR / "com.yield"
 
@@ -884,6 +885,37 @@ def validate_config(
                 "message": f"callouts[{ci}] requires non-empty 'text' and numeric 'x', 'y' coordinates.",
             })
 
+    if str(cfg.get("mode") or "") == "band_structure" and str(cfg.get("energy_reference") or "") == "fermi":
+        if fix:
+            cfg["energy_reference"] = "fermi_relative"
+            _save_json(config_path, cfg)
+            applied_fixes.append("band_structure.energy_reference: normalized 'fermi' -> 'fermi_relative' for upstream contract")
+        else:
+            blocking.append({
+                "code": "BAND_INVALID_ENERGY_REFERENCE",
+                "message": "band_structure energy_reference='fermi' is rejected upstream; use 'fermi_relative', 'absolute', or 'as_provided' (or run validate --fix).",
+            })
+
+    for idx_xps, pnl_xps in enumerate(panels):
+        if not isinstance(pnl_xps, dict):
+            continue
+        xa_xps = pnl_xps.get("x_axis") if isinstance(pnl_xps.get("x_axis"), dict) else {}
+        xl_xps = str(xa_xps.get("label") or "").lower()
+        xu_xps = str(xa_xps.get("unit") or "").lower()
+        pt_xps = f"{pnl_xps.get('panel_id', '')} {pnl_xps.get('title', '')} {cfg.get('title', '')}".lower()
+        is_xps_be_panel = ("binding energy" in xl_xps or xl_xps in ("be", "e_b")) or ("xps" in pt_xps and ("ev" in xu_xps or "energy" in xl_xps))
+        if is_xps_be_panel and not bool(xa_xps.get("reverse")):
+            if fix:
+                xa_xps["reverse"] = True
+                pnl_xps["x_axis"] = xa_xps
+                _save_json(config_path, cfg)
+                applied_fixes.append(f"panel[{idx_xps}].x_axis.reverse: set True for XPS Binding Energy convention (high -> low eV)")
+            else:
+                blocking.append({
+                    "code": "XPS_BE_NOT_REVERSED",
+                    "message": f"XPS Binding Energy panel[{idx_xps}] must reverse X axis (high -> low eV); set x_axis.reverse=true or run validate --fix.",
+                })
+
     if str(cfg.get("mode") or "chart_grammar") == "chart_grammar" and isinstance(cfg.get("panels"), list) and cfg["panels"]:
         has_ext_file = bool(cfg.get("input_file") or cfg.get("data_path") or cfg.get("data_file"))
         if not has_ext_file:
@@ -906,6 +938,35 @@ def validate_config(
                     "message": "chart_grammar config contains 0 plotted data points across all panels/layers (check categorical X vs numeric extraction).",
                 })
 
+    mode_for_up = str(cfg.get("mode") or "chart_grammar").strip().lower()
+    if not blocking and mode_for_up not in ("compose_figure", "compose", "render_template", "update_existing"):
+        up_dir_cand = LOCAL_ROOT.parent / "origin-sci-pipeline" / "scripts"
+        if up_dir_cand.is_dir():
+            tmp_up_p: Optional[Path] = None
+            try:
+                if str(up_dir_cand) not in sys.path:
+                    sys.path.insert(0, str(up_dir_cand))
+                import run_pipeline as _up_rp  # type: ignore
+                adapted_up, _ = adapt_config_for_target(copy.deepcopy(cfg), eff_target if eff_target in ("journal", "ppt") else "journal", source_config_path=config_path)
+                fd_u, tmp_s = tempfile.mkstemp(prefix=".upval_", suffix=".json", dir=str(config_path.resolve().parent))
+                os.close(fd_u)
+                tmp_up_p = Path(tmp_s)
+                _save_json(tmp_up_p, adapted_up)
+                up_v = _up_rp.cmd_validate_config(tmp_up_p)
+                if isinstance(up_v, dict) and up_v.get("status") == "error":
+                    blocking.append({
+                        "code": str(up_v.get("error_code") or "UPSTREAM_CONFIG_VALIDATION"),
+                        "message": str(up_v.get("message") or "Upstream origin-sci-pipeline rejected config."),
+                    })
+            except Exception:
+                pass
+            finally:
+                if tmp_up_p is not None and tmp_up_p.exists():
+                    try:
+                        tmp_up_p.unlink()
+                    except Exception:
+                        pass
+
     return {
         "status": "ok" if not blocking else "error",
         "config": str(config_path),
@@ -926,6 +987,32 @@ def adapt_config_for_target(
     if target not in ("journal", "ppt") or not isinstance(cfg, dict):
         return cfg, False
     mode_lc = str(cfg.get("mode") or "").strip().lower()
+    pre_changed = False
+    if mode_lc in ("", "chart_grammar") and isinstance(cfg.get("layout"), dict):
+        lay_cg = cfg["layout"]
+        needs_lay_norm = (
+            "type" not in lay_cg
+            or any(k in lay_cg for k in ("align_mode", "gap_x_mm", "gap_y_mm", "uniform_cols", "uniform_rows"))
+            or (lay_cg.get("align") not in (None, "plot_area"))
+        )
+        if needs_lay_norm:
+            cfg = copy.deepcopy(cfg)
+            nl = cfg["layout"]
+            nl.setdefault("type", "grid")
+            if "align_mode" in nl:
+                nl.pop("align_mode", None)
+                nl.setdefault("align", "plot_area")
+            if nl.get("align") not in (None, "plot_area"):
+                nl["align"] = "plot_area"
+            gx = nl.pop("gap_x_mm", None)
+            gy = nl.pop("gap_y_mm", None)
+            if (gx is not None or gy is not None) and "gap_mm" not in nl:
+                g_col = float(gx) if gx is not None else float(gy)
+                g_row = float(gy) if gy is not None else float(gx)
+                nl["gap_mm"] = [g_row, g_col]
+            nl.pop("uniform_cols", None)
+            nl.pop("uniform_rows", None)
+            pre_changed = True
     if mode_lc in ("compose_figure", "compose", "render_template", "update_existing"):
         # Native Origin LayoutPage / template workflows enforce strict top-level key whitelists (no style_overrides/$schema injection)
         lay_raw = cfg.get("layout") if isinstance(cfg.get("layout"), dict) else {}
@@ -1440,6 +1527,44 @@ def audit_pdf(
     }
 
 
+def detect_origin_demo_watermark(image_path: Path) -> Dict[str, Any]:
+    """Detect tiled Origin Evaluation/Demo pure-cyan (#00FFFF) watermark stamps across >=3 quadrants of a raster image."""
+    p = Path(image_path)
+    if not p.is_file() or p.stat().st_size <= 0:
+        return {"status": "error", "has_watermark": False, "path": str(p)}
+    import numpy as np  # type: ignore
+    from PIL import Image  # type: ignore
+
+    with Image.open(p) as im:
+        rgb = im.convert("RGB")
+        w, h = rgb.size
+        arr = np.asarray(rgb, dtype=np.int16)
+    total_px = max(1, w * h)
+    cyan_mask = (arr[:, :, 0] <= 12) & (arr[:, :, 1] >= 242) & (arr[:, :, 2] >= 242)
+    cyan_px = int(np.sum(cyan_mask))
+    cyan_pct = round(100.0 * cyan_px / total_px, 3)
+    mx, my = max(1, w // 2), max(1, h // 2)
+    q_counts = [
+        int(np.sum(cyan_mask[:my, :mx])),
+        int(np.sum(cyan_mask[:my, mx:])),
+        int(np.sum(cyan_mask[my:, :mx])),
+        int(np.sum(cyan_mask[my:, mx:])),
+    ]
+    min_q = max(80, int(total_px * 0.0004))
+    quads_hit = sum(1 for qc in q_counts if qc >= min_q)
+    b_cyan = int(np.sum(cyan_mask[:8, :])) + int(np.sum(cyan_mask[-8:, :])) + int(np.sum(cyan_mask[8:-8, :8])) + int(np.sum(cyan_mask[8:-8, -8:]))
+    has_wm = cyan_px >= max(1200, int(total_px * 0.004)) and cyan_pct <= 18.0 and (quads_hit >= 3 or b_cyan >= 20)
+    return {
+        "status": "ok",
+        "path": str(p),
+        "has_watermark": bool(has_wm),
+        "cyan_demo_px": cyan_px,
+        "cyan_demo_pct": cyan_pct,
+        "quadrants_hit": quads_hit,
+        "quadrant_pixels": q_counts,
+    }
+
+
 def audit_png_edge_clip(
     png_path: Path,
     band_px: int = 2,
@@ -1477,7 +1602,14 @@ def audit_png_edge_clip(
     cyan_mask = (arr[:, :, 0] <= 12) & (arr[:, :, 1] >= 242) & (arr[:, :, 2] >= 242)
     cyan_demo_px = int(np.sum(cyan_mask))
     cyan_demo_pct = round(100.0 * cyan_demo_px / total_px, 2)
-    has_demo_wm = cyan_demo_px >= max(1200, int(total_px * 0.004)) and cyan_demo_pct <= 18.0
+    mx_q, my_q = max(1, w // 2), max(1, h // 2)
+    q_min_px = max(80, int(total_px * 0.0004))
+    quads_wm = sum(
+        1 for qm in (cyan_mask[:my_q, :mx_q], cyan_mask[:my_q, mx_q:], cyan_mask[my_q:, :mx_q], cyan_mask[my_q:, mx_q:])
+        if int(np.sum(qm)) >= q_min_px
+    )
+    b_wm_px = int(np.sum(cyan_mask[:8, :])) + int(np.sum(cyan_mask[-8:, :])) + int(np.sum(cyan_mask[8:-8, :8])) + int(np.sum(cyan_mask[8:-8, -8:]))
+    has_demo_wm = cyan_demo_px >= max(1200, int(total_px * 0.004)) and cyan_demo_pct <= 18.0 and (quads_wm >= 3 or b_wm_px >= 20)
     eff_fg_mask = (fg_mask & ~cyan_mask) if has_demo_wm else fg_mask
     t_band = eff_fg_mask[:band_px, :]
     l_band = eff_fg_mask[:, :band_px]
@@ -2292,7 +2424,9 @@ def main() -> int:
     p_intent.add_argument("--sheet", default=None)
 
     p_auto = sub.add_parser("auto-plot")
-    p_auto.add_argument("data", type=Path, help="Input raw data file (CSV/Excel/VASP neb.dat/LAMMPS log or rdf)")
+    p_auto.add_argument("data", nargs="*", type=Path, help="One or more input raw data files (CSV/TSV/DAT/Excel/Keithley/VASP/LAMMPS)")
+    p_auto.add_argument("--data", dest="data_opt", nargs="+", type=Path, default=None, help="Optional flag alias for input raw data file(s)")
+    p_auto.add_argument("--merge", choices=("auto", "overlay", "multipanel"), default="auto", help="Multi-file fusion mode when >=2 files are given")
     p_auto.add_argument("--out-dir", "-o", dest="out_dir", default=None, help="Output build directory")
     p_auto.add_argument("--config-out", dest="config_out", type=Path, default=None, help="Optional explicit path for compiled JSON config")
     p_auto.add_argument("--target", choices=("journal", "ppt"), default="journal")
@@ -2452,41 +2586,79 @@ def main() -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     if args.cmd == "auto-plot":
-        if not args.data.is_file():
-            print(json.dumps({"status": "error", "error_code": "FILE_NOT_FOUND", "path": str(args.data)}, ensure_ascii=False, indent=2))
+        raw_files: List[Path] = [*(args.data or []), *(args.data_opt or [])]
+        if not raw_files:
+            print(json.dumps({"status": "error", "error_code": "NO_INPUT_DATA", "message": "Provide at least one input data file to auto-plot."}, ensure_ascii=False, indent=2))
             return 10
-        out_dir_p = Path(args.out_dir).resolve() if args.out_dir else (args.data.resolve().parent / f"out_{args.data.stem}")
+        missing_f = [str(p) for p in raw_files if not p.is_file()]
+        if missing_f:
+            print(json.dumps({"status": "error", "error_code": "FILE_NOT_FOUND", "path": missing_f[0], "missing": missing_f}, ensure_ascii=False, indent=2))
+            return 10
+        first_f = raw_files[0].resolve()
+        stem_tag = first_f.stem if len(raw_files) == 1 else f"{first_f.stem}_plus{len(raw_files) - 1}"
+        out_dir_p = Path(args.out_dir).resolve() if args.out_dir else (first_f.parent / f"out_{stem_tag}")
         out_dir_p.mkdir(parents=True, exist_ok=True)
-        cfg_p = args.config_out.resolve() if args.config_out else (out_dir_p / f"{args.data.stem}_auto.json")
+        cfg_p = args.config_out.resolve() if args.config_out else (out_dir_p / f"{stem_tag}_auto.json")
         cl_val: Any = False
         if args.color_lock is not None:
             cl_val = True if str(args.color_lock).lower() in ("true", "1", "yes", "") else str(args.color_lock)
-        init_res = init_preset(
-            "auto",
-            cfg_p,
-            title=args.title,
-            target=args.target,
-            output_dir=str(out_dir_p),
-            theme_name=args.theme,
-            style_preset=args.style_preset,
-            palette_name=args.palette,
-            data_path=args.data.resolve(),
-            sheet=args.sheet,
-            x_col=args.x_col,
-            y_cols=args.y_cols,
-            aspect=args.aspect,
-            color_lock=cl_val,
-            intent_hint=args.intent,
-            journal=args.journal,
-        )
-        if init_res.get("status") != "ok":
-            print(json.dumps(init_res, ensure_ascii=False, indent=2))
-            return 10
+        if len(raw_files) == 1:
+            init_res = init_preset(
+                "auto",
+                cfg_p,
+                title=args.title,
+                target=args.target,
+                output_dir=str(out_dir_p),
+                theme_name=args.theme,
+                style_preset=args.style_preset,
+                palette_name=args.palette,
+                data_path=first_f,
+                sheet=args.sheet,
+                x_col=args.x_col,
+                y_cols=args.y_cols,
+                aspect=args.aspect,
+                color_lock=cl_val,
+                intent_hint=args.intent,
+                journal=args.journal,
+            )
+            if init_res.get("status") != "ok":
+                print(json.dumps(init_res, ensure_ascii=False, indent=2))
+                return 10
+        else:
+            if str(LOCAL_ROOT / "scripts") not in sys.path:
+                sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
+            import chart_templates  # type: ignore
+            mf_cfg, mf_plan = chart_templates.build_multifile_auto_config(
+                [p.resolve() for p in raw_files],
+                merge_mode=args.merge,
+                title=args.title,
+                target=args.target,
+                output_dir=str(out_dir_p),
+                theme_name=args.theme,
+                style_preset=args.style_preset,
+                palette_name=args.palette,
+                aspect=args.aspect,
+                color_lock=cl_val,
+                intent_hint=args.intent,
+                journal=args.journal,
+            )
+            _save_json(cfg_p, mf_cfg)
+            init_res = {
+                "status": "ok",
+                "scene_id": mf_plan.get("scene_id"),
+                "scene_confidence": mf_plan.get("confidence"),
+                "theme": mf_cfg.get("theme"),
+                "multifile_merge_mode": mf_plan.get("multifile_merge_mode"),
+                "source_files": mf_plan.get("source_files"),
+                "physical_intent_brief_lines": mf_plan.get("physical_intent_brief_lines", []),
+            }
         val_res = validate_config(cfg_p, target=args.target, fix=True)
         compiled_cfg = _load_json(cfg_p)
         payload_ap: Dict[str, Any] = {
             "status": val_res["status"],
             "execution_stage": "dry_run_validated" if args.dry_run else "rendered",
+            "input_count": len(raw_files),
+            "multifile_merge_mode": init_res.get("multifile_merge_mode"),
             "scene_id": init_res.get("scene_id"),
             "scene_confidence": init_res.get("scene_confidence"),
             "compiled_mode": compiled_cfg.get("mode"),
@@ -2506,7 +2678,7 @@ def main() -> int:
         mf_p = out_dir_p / "run_manifest.json"
         runner_py = LOCAL_ROOT / "scripts" / "parallel_runner.py"
         proc = subprocess.run(
-            [resolve_python_exe(), "-B", str(runner_py), "--target", args.target, "--fix", "--quiet", "--manifest-out", str(mf_p), str(cfg_p)],
+            [resolve_python_exe(), "-s", "-B", str(runner_py), "--target", args.target, "--fix", "--quiet", "--manifest-out", str(mf_p), str(cfg_p)],
             capture_output=True,
             text=True,
             encoding="utf-8",

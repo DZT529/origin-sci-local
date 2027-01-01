@@ -64,6 +64,8 @@ def _detect_format(path: Path, text_head: str) -> str:
         return "lammps_log"
     if "rdf" in name or ("# Time-averaged data for fix" in text_head and "c_" in text_head):
         return "lammps_rdf"
+    if re.search(r"(?:^|\n)\s*DataName\s*,", text_head) and re.search(r"(?:^|\n)\s*DataValue\s*,", text_head):
+        return "keithley_csv"
     if name in {"neb.dat", "spline.dat"} or name.endswith("_neb.dat"):
         return "vasp_neb"
     if ext == ".dat":
@@ -172,20 +174,100 @@ def _parse_vasp_neb(lines: List[str]) -> Tuple[List[str], List[List[str]]]:
     return ["Reaction coordinate (norm.)", "Relative energy (eV)"], [[str(x), str(y)] for x, y in zip(norm_xs, rel_ys)]
 
 
+_ORIGIN_UNIT_HINT_RE = re.compile(
+    r"^(?:[pnumkMGT]?[VA]|eV|meV|eV/atom|meV/atom|[kMG]?Hz|[kM]?Ohm|Ω|deg|°|rad|K|°C|C|%|pct|cm\^-?1|nm|um|μm|mm|Å|A|1/A|1/Å|[kM]?V/cm|uC/cm\^?2|μC/cm\^?2|[pnu]?F|[MG]?Pa|[pmun]?s|CPS|cps|counts|a\.u\.|arb\.?\s*u\.?)$",
+    re.IGNORECASE,
+)
+
+
+def _fold_origin_subheader_rows(headers: List[str], rows: List[List[str]]) -> Tuple[List[str], List[List[str]]]:
+    """Fold Origin exported Units/Comments/F(x)= non-numeric subheader rows when followed by numeric data rows."""
+    if not headers or len(rows) < 3:
+        return headers, rows
+
+    def _row_has_number(r: List[str]) -> bool:
+        return any(_to_float_clean(c) is not None for c in r if str(c).strip())
+
+    lead_meta = 0
+    while lead_meta < min(3, len(rows) - 2) and not _row_has_number(rows[lead_meta]):
+        lead_meta += 1
+    if lead_meta == 0:
+        return headers, rows
+    if sum(1 for r in rows[lead_meta:lead_meta + 4] if _row_has_number(r)) < 2:
+        return headers, rows
+
+    unit_row = rows[0]
+    non_empty_u = [c.strip() for c in unit_row if c and c.strip()]
+    looks_like_units = bool(non_empty_u) and all(
+        len(u) <= 20 and not u.lower().startswith("f(x)") and (_ORIGIN_UNIT_HINT_RE.match(u) is not None or "/" in u or "^" in u)
+        for u in non_empty_u
+    )
+    new_headers = list(headers)
+    if looks_like_units:
+        for idx, h in enumerate(new_headers):
+            u = unit_row[idx].strip() if idx < len(unit_row) else ""
+            if u and "(" not in h and "[" not in h:
+                new_headers[idx] = f"{h} ({u})"
+    return new_headers, rows[lead_meta:]
+
+
+def _parse_keithley_csv(lines: List[str]) -> Tuple[List[str], List[List[str]]]:
+    """Parse Keithley B1500A / Keysight EasyEXPERT CSV (DataName / DataValue records)."""
+    headers: List[str] = []
+    rows: List[List[str]] = []
+    for rec in csv.reader(lines):
+        if not rec:
+            continue
+        tag = rec[0].strip()
+        if tag == "DataName" and not headers:
+            headers = [c.strip() for c in rec[1:] if c.strip()]
+        elif tag == "DataValue" and headers:
+            vals = [rec[i + 1].strip() if (i + 1) < len(rec) else "" for i in range(len(headers))]
+            if any(vals):
+                rows.append(vals)
+    return headers, rows
+
+
+def _split_line_by_delim(line: str, delim: Optional[str]) -> List[str]:
+    if delim is not None:
+        return [c.strip() for c in next(csv.reader([line], delimiter=delim), [])]
+    return line.strip().split()
+
+
 def _parse_dirty_csv(lines: List[str]) -> Tuple[List[str], List[List[str]]]:
-    clean_lines = [ln for ln in lines if ln.strip() and not ln.lstrip().startswith(("#", "%", "//"))]
+    clean_lines: List[str] = []
+    last_comment_before_data: Optional[str] = None
+    seen_data = False
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        if s.startswith(("#", "%", "//")):
+            if not seen_data:
+                stripped_c = re.sub(r"^(?:#|%|//)+\s*", "", s).strip()
+                if stripped_c:
+                    last_comment_before_data = stripped_c
+            continue
+        seen_data = True
+        clean_lines.append(ln)
     if not clean_lines:
         return [], []
     sample = clean_lines[0]
+    tab_ch = chr(9)
+    delim: Optional[str] = None
     if "," in sample:
+        delim = ","
         reader = list(csv.reader(clean_lines))
-    elif "\t" in sample:
-        reader = list(csv.reader(clean_lines, delimiter="\t"))
+    elif tab_ch in sample:
+        delim = tab_ch
+        reader = list(csv.reader(clean_lines, delimiter=tab_ch))
+    elif ";" in sample:
+        delim = ";"
+        reader = list(csv.reader(clean_lines, delimiter=";"))
     else:
         reader = [ln.strip().split() for ln in clean_lines]
     if not reader:
         return [], []
-    # Check if first row is header (contains non-numeric token)
     first = [c.strip() for c in reader[0]]
     has_header = any(_to_float_clean(c) is None for c in first if c)
     if has_header:
@@ -193,6 +275,14 @@ def _parse_dirty_csv(lines: List[str]) -> Tuple[List[str], List[List[str]]]:
         raw_rows = reader[1:]
     else:
         headers = [f"Col{i+1}" for i in range(len(first))]
+        if last_comment_before_data:
+            cand = _split_line_by_delim(last_comment_before_data, delim)
+            if delim is None:
+                cand = [re.sub(r"^\d+[:.)]\s*", "", c).strip() for c in cand if c.strip()]
+            else:
+                cand = [re.sub(r"^\d+[:.)]\s*", "", c).strip() for c in cand]
+            if len(cand) == len(first) and any(_to_float_clean(c) is None for c in cand if c):
+                headers = cand
         raw_rows = reader
     rows: List[List[str]] = []
     for r in raw_rows:
@@ -204,10 +294,9 @@ def _parse_dirty_csv(lines: List[str]) -> Tuple[List[str], List[List[str]]]:
             if cell.lower() in {"nan", "+nan", "-nan", "inf", "+inf", "-inf", "na", "n/a", "null", "none"}:
                 cell = ""
             cleaned.append(cell)
-        # Skip rows where all data columns are empty
         if any(cleaned):
             rows.append(cleaned)
-    return headers, rows
+    return _fold_origin_subheader_rows(headers, rows)
 
 
 def _parse_xlsx(path: Path, sheet: Optional[str] = None) -> Tuple[List[str], List[List[str]]]:
@@ -234,18 +323,22 @@ def _parse_xlsx(path: Path, sheet: Optional[str] = None) -> Tuple[List[str], Lis
                 cleaned.append(str(c).strip())
         if any(cleaned):
             rows.append(cleaned)
-    return headers, rows
+    return _fold_origin_subheader_rows(headers, rows)
 
 
 def _read_text_fallback(path: Path) -> str:
     raw = path.read_bytes()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return raw.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
     for enc in ("utf-8-sig", "utf-8", "gb18030"):
         try:
             return raw.decode(enc)
         except UnicodeDecodeError:
             continue
     return raw.decode("utf-8-sig", errors="replace")
-
 
 UNIT_CONVERTERS: Dict[str, Tuple[float, str, str]] = {
     "eV_to_meV": (1000.0, r"\beV\b", "meV"),
@@ -311,6 +404,8 @@ def ingest_table(
             headers, rows = _parse_lammps_rdf(lines)
         elif fmt == "vasp_neb":
             headers, rows = _parse_vasp_neb(lines)
+        elif fmt == "keithley_csv":
+            headers, rows = _parse_keithley_csv(lines)
         else:
             headers, rows = _parse_dirty_csv(lines)
 

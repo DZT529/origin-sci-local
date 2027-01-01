@@ -40,8 +40,20 @@ _DROP_AUX_COL_RE = re.compile(
     r"^(?:id|idx|index|frame|image_?idx|config_?id|weight|sample_?weight|split|tag|note|comment)$",
     re.IGNORECASE,
 )
+
+
+def is_aux_drop_column(hdr: str, all_headers: Sequence[str] = (), scene_id: str = "") -> bool:
+    h_s = (hdr or "").strip()
+    if not _DROP_AUX_COL_RE.match(h_s):
+        return False
+    if h_s.lower() == "id":
+        if scene_id == "device_iv_transfer":
+            return False
+        if any(re.match(r"^(?:v_?[gdsb]|i_?[gsb]|gate|drain|source)(?:$|[_\s\-(])", str(oh).strip(), re.IGNORECASE) for oh in all_headers if str(oh).strip() != h_s):
+            return False
+    return True
 _TRUTH_COL_RE = re.compile(
-    r"\b(?:dft|aimd|exp|experiment|experimental|truth|ground_?truth|reference|hse06|pbe|ccsd|qmc)\b",
+    r"(?:^|[_\s\-()\.])(?:dft|aimd|exp|experiment|experimental|truth|ground_?truth|reference|hse06|pbe|ccsd|qmc)(?:$|[_\s\-()\.\d])",
     re.IGNORECASE,
 )
 _UNC_FIT_COL_RE = re.compile(
@@ -49,7 +61,7 @@ _UNC_FIT_COL_RE = re.compile(
     re.IGNORECASE,
 )
 _HERO_COL_RE = re.compile(
-    r"\b(?:our|ours|proposed|hero|envelope|hull|convex_?hull|defect|v_?o|vo|hf[\s_-]*5d|dpa[\s_-]*3|les|soft_?mode)\b",
+    r"(?:^|[_\s\-()\.])(?:our|ours|proposed|hero|envelope|hull|convex_?hull|defect|v_?o|vo|hf[\s_-]*5d|dpa[\s_-]*3|les|soft_?mode)(?:$|[_\s\-()\.\d])",
     re.IGNORECASE,
 )
 
@@ -89,7 +101,9 @@ def _column_numeric_stats(values: Sequence[Any]) -> Dict[str, Any]:
     pos = [v for v in nums if v > 0.0]
     neg = [v for v in nums if v < 0.0]
     pos_min = min(pos) if pos else None
-    dyn_ratio = (vmax / pos_min) if (pos_min is not None and pos_min > 0.0 and vmax > 0.0) else None
+    abs_nz = [abs(v) for v in nums if abs(v) > 0.0]
+    abs_dyn_ratio = (max(abs_nz) / min(abs_nz)) if len(abs_nz) >= 2 and min(abs_nz) > 0.0 else None
+    dyn_ratio = (vmax / pos_min) if (pos_min is not None and pos_min > 0.0 and vmax > 0.0) else abs_dyn_ratio
     is_mono_inc = len(nums) >= 2 and all(nums[i + 1] >= nums[i] - 1e-12 for i in range(len(nums) - 1))
     is_mono_dec = len(nums) >= 2 and all(nums[i + 1] <= nums[i] + 1e-12 for i in range(len(nums) - 1))
     return {
@@ -229,7 +243,7 @@ def _score_scenes(
     if len(col_nums) >= 2 and col_nums[0] and col_nums[1]:
         x_has_ref = bool(_TRUTH_COL_RE.search(headers[0])) or "true" in x_hdr or "ref" in x_hdr
         y_has_pred = any(
-            tok in yh for yh in y_hdrs for tok in ("mlip", "pred", "dpa", "mace", "nep", "chgnet", "model", "nn")
+            tok in yh for yh in y_hdrs for tok in ("mlip", "mlp", "pred", "dpa", "mace", "nep", "chgnet", "deepmd", "nequip", "mattersim", "orb", "model", "nn", "u8", "u9", "baseline")
         )
         pm = _paired_identity_metrics(col_nums[0], col_nums[1])
         if pm is not None:
@@ -242,8 +256,21 @@ def _score_scenes(
                 scores["mlip_parity"] += 2.0
                 reasons["mlip_parity"].append(f"Strong y=x identity correlation (R2_id={pm['r2_identity']}, MAE={pm['mae']}).")
 
-    # 5. NEB / Migration pathway (requires vasp_neb OR numeric X coordinate, never categorical group/step rows)
-    if format_detected == "vasp_neb" or (x_st.get("is_numeric", True) and any(tok in combined for tok in ("neb", "reaction coord", "reaction_coord", "migration", "barrier", "saddle", "势垒", "迁移", "过渡态", "mep"))):
+    # 4b. Detect regular 2D Cartesian (X, Y, Z) long-format grid before 1D pathway rules
+    is_long_2d_grid = False
+    if len(headers) == 3 and len(col_nums) == 3 and all(len(cn) >= 6 for cn in col_nums) and len(col_nums[0]) == len(col_nums[1]) == len(col_nums[2]):
+        ux = sorted(set(round(v, 8) for v in col_nums[0]))
+        uy = sorted(set(round(v, 8) for v in col_nums[1]))
+        pairs_xy = set((round(a, 8), round(b, 8)) for a, b in zip(col_nums[0], col_nums[1]))
+        if len(ux) >= 2 and len(uy) >= 2 and len(pairs_xy) == len(col_nums[0]) and len(ux) * len(uy) == len(col_nums[0]):
+            is_long_2d_grid = True
+            extra["is_long_2d_grid"] = True
+            extra["force_mode"] = "matrix_heatmap"
+            scores["matrix_correlation_heatmap"] += 6.8
+            reasons["matrix_correlation_heatmap"].append(f"Detected {len(ux)}x{len(uy)} regular 2D (X, Y, Z) grid table; auto-pivoting to 2D heatmap.")
+
+    # 5. NEB / Migration pathway (requires vasp_neb OR non-grid numeric X coordinate, never categorical or 2D grid rows)
+    if not is_long_2d_grid and (format_detected == "vasp_neb" or (x_st.get("is_numeric", True) and any(tok in combined for tok in ("neb", "reaction coord", "reaction_coord", "migration", "barrier", "saddle", "势垒", "迁移", "过渡态", "mep")))):
         scores["neb_pathway"] += 5.0
         reasons["neb_pathway"].append("Detected VASP NEB format or reaction-coordinate migration barrier keywords.")
     if x_st.get("is_numeric") and -0.05 <= float(x_st.get("min", -1.0)) <= 0.05 and 0.95 <= float(x_st.get("max", 0.0)) <= 1.05:
@@ -266,13 +293,17 @@ def _score_scenes(
             break
 
     # 7. Semiconductor device I_DS-V_GS / I_DS-V_DS
-    has_gate = any(tok in x_hdr for tok in ("v_gs", "vgs", "v_g", "vg", "gate", "v_ds", "vds", "drain"))
-    has_curr = any(tok in yh for yh in y_hdrs for tok in ("i_ds", "ids", "i_d", "id (", "drain current", "current", "g_m", "gm"))
+    has_gate = any(tok in x_hdr for tok in ("v_gs", "vgs", "v_g", "vg", "gate", "v_ds", "vds", "v_d", "vd", "drain"))
+    has_curr = any(
+        any(tok in yh for tok in ("i_ds", "ids", "i_d", "id (", "drain current", "current", "g_m", "gm"))
+        or bool(re.search(r"(?:^|[_\s\-])(id\d*|ids\d*|ig\d*|is\d*)(?:$|[_\s\-(])", yh))
+        for yh in y_hdrs
+    )
     if any(tok in combined for tok in ("transfer", "subthreshold", "mosfet", "fet", "i_ds", "ids", "v_gs", "vgs", "转移特性", "亚阈值", "器件")):
         scores["device_iv_transfer"] += 4.5
         reasons["device_iv_transfer"].append("Header/intent matches semiconductor I-V transfer/output characteristics.")
     if has_gate and has_curr:
-        scores["device_iv_transfer"] += 3.0
+        scores["device_iv_transfer"] += 3.8
         reasons["device_iv_transfer"].append("Gate/drain voltage X paired with drain-current/transconductance Y.")
     max_curr_dr = max(
         (float(st["dynamic_range_ratio"]) for st in col_stats[1:] if st.get("dynamic_range_ratio") is not None),
@@ -305,11 +336,11 @@ def _score_scenes(
     if any(tok in combined for tok in ("forest", "heterogeneity", "event study", "event-study", "coefficient plot", "95% ci", "odds ratio", "hazard ratio", "异质性", "回归系数", "事件研究", "动态效应", "森林图", "置信区间", "did")):
         scores["ablation_forest_ci"] += 5.2
         reasons["ablation_forest_ci"].append("Intent/headers match coefficient / event-study / 95% CI plot (figures4papers rule).")
-    has_ci_lh = any(re.search(r"\b(ci_?low?|lower|lo_?95|min_?ci)\b", h) for h in h_low) and any(
-        re.search(r"\b(ci_?high?|upper|hi_?95|max_?ci)\b", h) for h in h_low
+    has_ci_lh = any(re.search(r"(?:^|[_\s\-])(ci_?lo(?:w)?|lower|lo_?95|min_?ci)(?:$|[_\s\-])", h) for h in h_low) and any(
+        re.search(r"(?:^|[_\s\-])(ci_?hi(?:gh)?|upper|hi_?95|max_?ci)(?:$|[_\s\-])", h) for h in h_low
     )
-    has_est_se = any(re.search(r"\b(est|estimate|coef|beta|effect|bias)\b", h) for h in h_low) and any(
-        re.search(r"\b(se|sd|std|err|error|ci|ci95)\b", h) for h in h_low
+    has_est_se = any(re.search(r"(?:^|[_\s\-])(est|estimate|coef|beta|effect|bias)(?:$|[_\s\-])", h) for h in h_low) and any(
+        re.search(r"(?:^|[_\s\-])(se|sd|std|err|error|ci|ci95)(?:$|[_\s\-])", h) for h in h_low
     )
     if (col0_is_cat or any(k in x_hdr for k in ("event_time", "rel_time", "period", "lag", "lead"))) and (has_ci_lh or has_est_se):
         scores["ablation_forest_ci"] += 5.8
@@ -342,8 +373,8 @@ def _score_scenes(
         col0_is_cat
         and n_rows >= 5
         and (
-            any(k in x_hdr for k in ("sample", "rep", "replicate", "seed", "trial", "run", "fold", "样本"))
-            or all(re.match(r"^(?:s|rep|r|run|id|sample)[_\-]?\d+$", cv.lower()) for cv in cat_vals_col0[:6])
+            any(k in x_hdr for k in ("sample", "rep", "replicate", "seed", "trial", "run", "fold", "device", "dev_id", "chip", "die", "wafer", "cell", "样本", "器件", "芯片"))
+            or all(re.match(r"^(?:s|rep|r|run|id|sample|d|dev|device|chip|die|cell)[_\-]?\d+$", cv.lower()) for cv in cat_vals_col0[:6])
         )
     )
     if has_repeated_groups:
@@ -375,6 +406,27 @@ def _score_scenes(
     elif col0_is_cat and has_multidim_phrase and (n_rows >= 4 or len(num_idxs) >= 4):
         scores["f4p_radar_profile"] += 5.4
         reasons["f4p_radar_profile"].append("Multi-dimensional capability table (>=4 dimensions) with holistic/multi-dim comparison intent.")
+    elif (
+        col0_is_cat
+        and 4 <= n_rows <= 10
+        and len(num_idxs) >= 2
+        and not has_repeated_groups
+        and not is_sample_id_col0
+        and sum(
+            1
+            for cv in cat_vals_col0
+            if any(
+                kw in cv.lower()
+                for kw in (
+                    "acc", "speed", "fps", "mem", "robust", "energy", "efficien", "precis",
+                    "recall", "f1", "latenc", "through", "qualit", "safet", "stabil", "generaliz",
+                    "scalab", "cost", "精度", "速度", "显存", "鲁棒", "能耗", "效率", "稳定", "泛化",
+                )
+            )
+        ) >= 3
+    ):
+        scores["f4p_radar_profile"] += 5.1
+        reasons["f4p_radar_profile"].append("Detected >=4 orthogonal capability/evaluation spokes across multiple models -> Radar profile.")
 
     # 14. Paired Before/After or DFT-vs-Model Error Cancellation Dumbbell
     if any(tok in combined for tok in ("dumbbell", "before after", "before/after", "error cancellation", "paired delta", "哑铃图", "前后对比", "配对差值", "误差抵消", "误差拆解")):
@@ -429,6 +481,53 @@ def _score_scenes(
         scores["f4p_categorical_benchmark"] += 3.9
         reasons["f4p_categorical_benchmark"].append(f"Categorical table ({n_rows} categories x {len(num_idxs)} series) matches grouped benchmark comparison.")
 
+    # 18. Spectroscopy & Diffraction: XPS (reversed Binding Energy) & Multi-Sample XRD/Raman/FTIR Waterfall
+    is_xps_be = any(k in x_hdr for k in ("binding energy", "binding_energy", "be (ev)", "be_ev", "e_b")) or any(
+        k in combined for k in ("xps", "shirley", "tougaard", "core level", "core-level", "hf4f", "hf 4f", "o1s", "o 1s", "si2p", "结合能", "分峰")
+    )
+    is_xrd_vib = any(k in x_hdr for k in ("2theta", "2-theta", "two_theta", "2θ", "raman shift", "wavenumber")) or any(
+        k in combined for k in ("xrd", "diffraction", "raman", "ftir", "衍射", "拉曼", "红外")
+    )
+    if x_st.get("is_numeric") and is_xps_be:
+        scores.setdefault("xps_raman_xrd_spectra", 0.0)
+        reasons.setdefault("xps_raman_xrd_spectra", [])
+        scores["xps_raman_xrd_spectra"] += 6.6
+        extra["spectra_subtype"] = "xps"
+        reasons["xps_raman_xrd_spectra"].append("XPS Binding Energy spectrum detected (enforcing reversed high-to-low eV X axis and peak/envelope styling).")
+    elif x_st.get("is_numeric") and is_xrd_vib:
+        scores.setdefault("xps_raman_xrd_spectra", 0.0)
+        reasons.setdefault("xps_raman_xrd_spectra", [])
+        scores["xps_raman_xrd_spectra"] += 6.3
+        extra["spectra_subtype"] = "waterfall" if len(num_idxs) >= 3 else "single_spectrum"
+        reasons["xps_raman_xrd_spectra"].append("XRD / Raman / FTIR spectrum table detected (auto-stacking multi-sample curves when >=2 traces).")
+
+    # 19. EIS Nyquist Impedance (-Z'' vs Z', even when col 0 is Frequency!)
+    z_re_i = next((i for i, h in enumerate(h_low) if any(k in h for k in ("z_real", "zreal", "z_re", "re(z)", "z' (", "z'(")) or re.search(r"(?:^|[_\s])z'(?:$|[_\s(])", h)), None)
+    z_im_i = next((i for i, h in enumerate(h_low) if any(k in h for k in ("z_imag", "zimag", "z_im", "im(z)", "z''", "-z''"))), None)
+    if (z_re_i is not None and z_im_i is not None and z_re_i != z_im_i) or any(k in combined for k in ("nyquist", "阻抗半圆")):
+        scores.setdefault("eis_nyquist_impedance", 0.0)
+        reasons.setdefault("eis_nyquist_impedance", [])
+        scores["eis_nyquist_impedance"] += 6.7
+        if z_re_i is not None and z_im_i is not None:
+            extra["z_real_idx"] = z_re_i
+            extra["z_imag_idx"] = z_im_i
+        reasons["eis_nyquist_impedance"].append("Detected paired Z_real and Z_imag impedance columns -> 1:1 isometric EIS Nyquist plot.")
+
+    # 20. Ferroelectric P-E / Dielectric C-V / Memristor Closed Hysteresis Loop
+    if col_nums and len(col_nums[0]) >= 7 and len(col_nums) >= 2 and x_st.get("is_numeric"):
+        xs0 = col_nums[0]
+        x_span0 = max(xs0) - min(xs0)
+        dxs = [xs0[i + 1] - xs0[i] for i in range(len(xs0) - 1) if abs(xs0[i + 1] - xs0[i]) > 1e-9]
+        reversals = sum(1 for i in range(len(dxs) - 1) if dxs[i] * dxs[i + 1] < 0)
+        crosses_zero = (min(xs0) < -0.15 * x_span0) and (max(xs0) > 0.15 * x_span0)
+        has_fe_hdr = any(k in combined for k in ("hysteresis", "ferroelectric", "uc/cm", "μc/cm", "mv/cm", "kv/cm", "polar", "p-e", "c-v", "铁电", "回滞", "电滞", "极化"))
+        if x_span0 > 0 and reversals >= 2 and crosses_zero and (has_fe_hdr or abs(xs0[-1] - xs0[0]) <= 0.25 * x_span0):
+            scores.setdefault("ferroelectric_cv_hysteresis", 0.0)
+            reasons.setdefault("ferroelectric_cv_hysteresis", [])
+            scores["ferroelectric_cv_hysteresis"] += 6.6 if has_fe_hdr else 5.4
+            extra["loop_reversals"] = reversals
+            reasons["ferroelectric_cv_hysteresis"].append(f"Detected bidirectional cyclic sweep ({reversals} direction reversals crossing zero) -> closed hysteresis loop.")
+
     best_scene = max(scores, key=lambda k: scores[k])
     best_score = scores[best_scene]
     if best_score < 3.0:
@@ -453,7 +552,7 @@ def classify_column_roles(
         st = col_stats[idx] if idx < len(col_stats) else {"is_numeric": False}
         unit = _extract_unit(h_clean)
 
-        if _DROP_AUX_COL_RE.match(h_clean):
+        if is_aux_drop_column(h_clean, headers, scene_id):
             role = "reference_or_dropped"
             action = "Auxiliary index/metadata column: keep out of plot."
         elif not x_assigned:
@@ -609,6 +708,22 @@ def analyze_physics_intent(
             if vmin_b > 0.55 * vmax_b and (vmax_b - vmin_b) > 1e-6:
                 span_b = vmax_b - vmin_b
                 axis_suggestions["focused_y_limits"] = [round(max(0.0, vmin_b - 0.35 * span_b), 3), round(vmax_b + 0.18 * span_b, 3)]
+
+    if extra.get("is_long_2d_grid"):
+        axis_suggestions["is_long_2d_grid"] = True
+    if scene_id == "xps_raman_xrd_spectra":
+        sub_sp = extra.get("spectra_subtype") or "single_spectrum"
+        axis_suggestions["spectra_subtype"] = sub_sp
+        if sub_sp == "xps":
+            axis_suggestions["x_reverse"] = True
+    elif scene_id == "eis_nyquist_impedance":
+        if "z_real_idx" in extra and "z_imag_idx" in extra:
+            axis_suggestions["z_real_idx"] = int(extra["z_real_idx"])
+            axis_suggestions["z_imag_idx"] = int(extra["z_imag_idx"])
+        axis_suggestions["equal_aspect"] = True
+    elif scene_id == "ferroelectric_cv_hysteresis":
+        axis_suggestions["preserve_sweep_order"] = True
+        axis_suggestions["zero_crosshair"] = True
 
     catalog_matches = semantic_catalog.match_semantic_catalog(
         intent_hint,

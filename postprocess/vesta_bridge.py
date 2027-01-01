@@ -614,7 +614,7 @@ def audit_pptx_file(pptx_path: Path) -> Dict[str, Any]:
     audit_py = Path(prof["ref_toolkit_dir"]) / "scripts" / "audit_pptx.py"
     if not audit_py.is_file():
         return {"status": "skipped", "reason": "audit_pptx.py not found"}
-    proc = subprocess.run([sys.executable, "-B", str(audit_py), str(pptx_path)], capture_output=True, text=True, timeout=45)
+    proc = subprocess.run([sys.executable, "-s", "-B", str(audit_py), str(pptx_path)], capture_output=True, text=True, timeout=45)
     out_txt = (proc.stdout or "").strip()
     try:
         parsed = json.loads(out_txt)
