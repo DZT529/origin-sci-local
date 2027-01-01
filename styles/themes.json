@@ -117,6 +117,14 @@
       "palette": "ieee_bw_safe",
       "refined_profile": "science_crisp_box",
       "soft_ink": false
+    },
+    "figures4papers_nmi": {
+      "group": "ai_ml_publication",
+      "label": "figures4papers NMI / ICML / NeurIPS Minimalist House Style (Open-L top/right spines OFF, frameless legend, Arial/Helvetica sans, Anchor Blue #0F4D92 + Contrast Red #B64342, zero clutter grid, focused comparative range)",
+      "style_preset": "style_arial_clean",
+      "palette": "figures4papers_semantic",
+      "refined_profile": "nature_open_l",
+      "soft_ink": true
     }
   }
 }

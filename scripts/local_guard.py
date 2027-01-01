@@ -27,7 +27,7 @@ RULES_PATH = LOCAL_ROOT / "styles" / "local_rules.json"
 PRESETS_PATH = LOCAL_ROOT / "presets" / "local_journal_presets.json"
 LOCAL_CONFIG_PATH = LOCAL_ROOT / "env" / "local_config.json"
 SCHEMA_PATH_POSIX = (LOCAL_ROOT / "schemas" / "figure_config.schema.json").as_posix()
-SKILL_VERSION = "1.9.1"
+SKILL_VERSION = "1.10.0"
 SHARED_STATE_DIR = Path(os.path.expanduser("~")) / ".origin_sci_local"
 SHARED_YIELD_FILE = SHARED_STATE_DIR / "com.yield"
 
@@ -2264,7 +2264,7 @@ def main() -> int:
     p_pal.add_argument("--background", default="#FFFFFF")
 
     p_intent = sub.add_parser("inspect-intent")
-    p_intent.add_argument("input", type=Path)
+    p_intent.add_argument("input", nargs="?", default=None, type=Path)
     p_intent.add_argument("--intent", default="")
     p_intent.add_argument("--journal", default="nature")
     p_intent.add_argument("--sheet", default=None)
@@ -2280,10 +2280,17 @@ def main() -> int:
             if str(LOCAL_ROOT / "scripts") not in sys.path:
                 sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
             import chart_templates  # type: ignore
+            import semantic_catalog  # type: ignore
+            uni_cat = semantic_catalog.load_unified_catalog()
             print(json.dumps({
                 "status": "ok",
+                "skill_version": SKILL_VERSION,
                 "default_theme": chart_templates.get_default_theme_name(),
                 "chart_templates": chart_templates.TEMPLATE_CATALOG,
+                "upstream_native_modes_count": uni_cat["upstream_modes_count"],
+                "upstream_native_modes": uni_cat["upstream_modes"],
+                "upstream_style_presets": uni_cat["upstream_style_presets"],
+                "figures4papers_archetypes": uni_cat["figures4papers_archetypes"],
                 "themes": chart_templates.load_themes(),
                 "palettes": {k: {"label": v.get("label"), "colors": v.get("colors")} for k, v in chart_templates.load_palettes().items()},
                 "journal_size_presets": sorted((presets.get("journal_presets") or {}).keys()),
@@ -2393,7 +2400,7 @@ def main() -> int:
         if str(LOCAL_ROOT / "scripts") not in sys.path:
             sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
         import physics_intent  # type: ignore
-        if not args.input.is_file():
+        if args.input is not None and not args.input.is_file():
             print(json.dumps({"status": "error", "error_code": "FILE_NOT_FOUND", "path": str(args.input)}, ensure_ascii=False, indent=2))
             return 10
         res = physics_intent.analyze_physics_intent(

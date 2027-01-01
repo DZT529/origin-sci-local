@@ -337,6 +337,37 @@
         "#A8AFB6",
         "#E8E4DA"
       ]
+    },
+    "figures4papers_semantic": {
+      "label": "figures4papers NMI/ICML/NeurIPS House Semantic (Anchor Blue #0F4D92 proposed, Contrast Red #B64342 comparator, Secondary Blue #3775BA, Teal #2B7A84, Positive Green #3B8A4E, Violet #8A4380, Charcoal #3B3B3B)",
+      "colors": [
+        "#0F4D92",
+        "#B64342",
+        "#3775BA",
+        "#2B7A84",
+        "#3B8A4E",
+        "#8A4380",
+        "#3B3B3B"
+      ],
+      "light_fill_bands": [
+        "#DDF3DE",
+        "#AADCA9",
+        "#8BCF8B",
+        "#F6CFCB",
+        "#E9A6A1",
+        "#CFCECE"
+      ]
+    },
+    "figures4papers_ablation": {
+      "label": "figures4papers Ablation Completeness Progression (Deep Anchor Blue #0F4D92 -> #3775BA -> Teal #2B7A84 -> Slate #666666 -> Baseline Red #B64342 -> Ink #272727)",
+      "colors": [
+        "#0F4D92",
+        "#3775BA",
+        "#2B7A84",
+        "#666666",
+        "#B64342",
+        "#272727"
+      ]
     }
   }
 }

@@ -1,13 +1,16 @@
 {
   "_meta": {
-    "description": "Physical scene registry for origin-sci-local v1.7.0: maps scientific observables, column semantics, and numeric fingerprints to domain-authentic templates, axis contracts, and deterministic physics guardrails.",
-    "version": "1.7.0"
+    "description": "Unified physical & figures4papers statistical scene registry (v1.10.0): maps table fingerprints, column roles, and natural-language intent across all 52 upstream Origin modes, 27 local templates, and 9 figures4papers archetypes.",
+    "version": "1.10.0"
   },
   "scenes": {
     "band_pdos": {
       "label_zh": "电子能带 + 投影态密度联立（Band + PDOS）",
       "domain": "electronic_structure",
-      "recommended_templates": ["tpl_dft_band", "tpl_dft_pdos_vertical"],
+      "recommended_templates": [
+        "tpl_dft_band",
+        "tpl_dft_pdos_vertical"
+      ],
       "recommended_theme": "nature_materials_airy",
       "recommended_layout": "band_dos",
       "domain_schema": "Band+PDOS 非对称共 Y 轴联立（~2.3:1 宽度比）；左图绑定高对称点 k_ticks 与竖向对称虚线，右图隐藏冗余 Y 轴刻度/标题，Total DOS 浅灰半透明底填充，前景高亮关键轨道 PDOS。",
@@ -22,12 +25,15 @@
       "anti_patterns": [
         "严禁把 k-path: G | X | S 拼在 X 标题里并保留浮点刻度",
         "严禁左右双图保留两套重复 Energy 纵轴刻度或 Y 范围不一致"
-      ]
+      ],
+      "recommended_mode": "band_structure"
     },
     "dft_defect_formation": {
       "label_zh": "带电缺陷形成能相图（E_f vs E_F - E_VBM）",
       "domain": "defect_physics",
-      "recommended_templates": ["tpl_dft_defect_formation"],
+      "recommended_templates": [
+        "tpl_dft_defect_formation"
+      ],
       "recommended_theme": "nature_editorial_open",
       "recommended_layout": "1x1",
       "domain_schema": "横轴严格锚定带隙区间 [0, E_gap]（VBM 至 CBM），热力学最低能量下凸包（Convex Hull / Envelope）用粗实线高亮，亚稳态电荷延长线用细虚线/点线退居背景，并标注电荷态转变能级拐点 ε(q1/q2)。",
@@ -40,12 +46,16 @@
       "anti_patterns": [
         "严禁横轴超出带隙 [0, E_gap] 画出无物理意义的费米能级外推区",
         "严禁把所有电荷态画成同等粗细实线而不突出最低能量下凸包"
-      ]
+      ],
+      "recommended_mode": "chart_grammar"
     },
     "phonon_dispersion_phdos": {
       "label_zh": "声子色散谱 + 声子态密度（Phonon + PhDOS）",
       "domain": "lattice_dynamics",
-      "recommended_templates": ["tpl_dft_band", "tpl_dft_pdos_vertical"],
+      "recommended_templates": [
+        "tpl_dft_band",
+        "tpl_dft_pdos_vertical"
+      ],
       "recommended_theme": "aps_prl_serif",
       "recommended_layout": "band_dos",
       "domain_schema": "复用 Band+PDOS 非对称共 Y 轴联立，纵轴为频率（THz 或 cm^-1），固定 0 频水平虚线；若存在虚频（负频软模），必须完整保留负频区并高亮动力学失稳模式。",
@@ -60,12 +70,15 @@
       "anti_patterns": [
         "严禁将含虚频的声子谱 Y 轴下限截断到 0 导致铁电软模/失稳特征消失",
         "严禁声子谱与 PhDOS 纵轴频率刻度不一致"
-      ]
+      ],
+      "recommended_mode": "band_structure"
     },
     "mlip_parity": {
       "label_zh": "MLIP vs DFT 对角精度校验（Parity Plot）",
       "domain": "mlip_benchmark",
-      "recommended_templates": ["tpl_parity_scatter"],
+      "recommended_templates": [
+        "tpl_parity_scatter"
+      ],
       "recommended_theme": "dft_mlip_nature",
       "recommended_layout": "1x1",
       "domain_schema": "1:1 等比例正方形坐标框架（X/Y limits 与 major_step 严格对称），灰色虚线 y=x 对角基准不进图例，左上角或右下角空区标注实测 MAE / RMSE / P90；含高能过渡态或缺陷子集时分层着色置顶。",
@@ -78,12 +91,16 @@
       "anti_patterns": [
         "严禁 X/Y 轴范围或主刻度步长不一致导致 y=x 不呈 45°",
         "严禁让大量平衡态散点覆盖少量高能鞍点/缺陷尾部点"
-      ]
+      ],
+      "recommended_mode": "parity_residual_plot"
     },
     "neb_pathway": {
       "label_zh": "NEB / 多跳迁移势垒剖面（MEP / Barrier）",
       "domain": "kinetics_neb",
-      "recommended_templates": ["tpl_neb_barrier", "tpl_energy_pathway"],
+      "recommended_templates": [
+        "tpl_neb_barrier",
+        "tpl_energy_pathway"
+      ],
       "recommended_theme": "dft_mlip_nature",
       "recommended_layout": "1x1",
       "domain_schema": "初态能量锚定 E_IS = 0；平滑 PCHIP 连续曲线表达 MLIP 势能面，DFT 真值锁定纯黑 #000000 空心圆；顶部留足 15-22% 标注呼吸空间以清晰标出鞍点势垒 E_a。",
@@ -95,12 +112,15 @@
       "anti_patterns": [
         "严禁用三次样条对稀疏 NEB 节点强行过冲拟合产生虚假双峰",
         "严禁把 DFT 真值画成彩色细线与 MLIP 曲线视觉混战"
-      ]
+      ],
+      "recommended_mode": "chart_grammar"
     },
     "arrhenius_transport": {
       "label_zh": "Arrhenius 热激活输运与扩散（log D vs 1000/T）",
       "domain": "transport_kinetics",
-      "recommended_templates": ["tpl_arrhenius_fit"],
+      "recommended_templates": [
+        "tpl_arrhenius_fit"
+      ],
       "recommended_theme": "science_aaas_grand",
       "recommended_layout": "1x1",
       "domain_schema": "横轴为 1000/T (K^-1)，纵轴强制启用 log10 对数标度；离散 MD/实验观测点采用纯符号（空心/实心），Arrhenius 线性拟合用无符号平滑直线并直接标注激活能 E_a。",
@@ -113,12 +133,16 @@
       "anti_patterns": [
         "严禁在 Arrhenius 图上使用线性 Y 轴，导致低温区指数衰减完全不可读",
         "严禁把含噪 MD 离散观测点用折线硬连冒充平滑 Arrhenius 拟合"
-      ]
+      ],
+      "recommended_mode": "xy_fit_and_band"
     },
     "device_iv_transfer": {
       "label_zh": "半导体器件转移/输出特性（I_DS-V_GS / I_DS-V_DS）",
       "domain": "semiconductor_device",
-      "recommended_templates": ["tpl_device_dual_y", "tpl_family_sweep"],
+      "recommended_templates": [
+        "tpl_device_dual_y",
+        "tpl_family_sweep"
+      ],
       "recommended_theme": "dft_mlip_nature",
       "recommended_layout": "1x1",
       "domain_schema": "转移特性 I_DS-V_GS 跨 >= 3 个数量级时左 Y 轴强制 log10（读亚阈值摆幅 SS 与开关比），右 Y 轴可选线性 I_DS 或跨导 g_m（读 V_th），左右轴与曲线严格对称绑色。",
@@ -132,12 +156,15 @@
       "anti_patterns": [
         "严禁对跨 4-8 个数量级的转移电流使用单一线性 Y 轴",
         "严禁双 Y 轴左右保持纯黑导致曲线归属不明"
-      ]
+      ],
+      "recommended_mode": "chart_grammar"
     },
     "md_rdf": {
       "label_zh": "径向分布函数 g(r) 结构对关联校验",
       "domain": "atomistic_structure",
-      "recommended_templates": ["tpl_md_rdf"],
+      "recommended_templates": [
+        "tpl_md_rdf"
+      ],
       "recommended_theme": "dft_mlip_nature",
       "recommended_layout": "1x1",
       "domain_schema": "MLMD 连续实线对比 AIMD 纯黑空心圆真值，保留 g(r)=1 水平渐近虚线；自动裁去首峰前无物理信息的近核零值死区（如 0-1.0 Å），突出第一/第二配位壳层峰位。",
@@ -149,12 +176,17 @@
       "anti_patterns": [
         "严禁将 g(r)=1 水平参考线放进图例",
         "严禁保留大段 0-1.2 Å 空白死区稀释第一配位壳峰分辨率"
-      ]
+      ],
+      "recommended_mode": "chart_grammar"
     },
     "general_scientific": {
       "label_zh": "通用科研定量对比/统计分布",
       "domain": "general",
-      "recommended_templates": ["tpl_line_band", "tpl_box_jitter", "tpl_dumbbell_delta"],
+      "recommended_templates": [
+        "tpl_line_band",
+        "tpl_box_jitter",
+        "tpl_dumbbell_delta"
+      ],
       "recommended_theme": "nature_editorial_open",
       "recommended_layout": "1x1",
       "domain_schema": "按数据形态择优（离散分布用盒须+抖动/小提琴，配对前后差值用哑铃图，误差带演化用均值±SD 阴影带），严禁裸柱状图掩盖分布。",
@@ -165,6 +197,177 @@
       ],
       "anti_patterns": [
         "严禁把辅助权重列、索引列或参考线直接当作数据曲线绘制"
+      ],
+      "recommended_mode": "chart_grammar"
+    },
+    "paired_dumbbell_delta": {
+      "label_zh": "前后配对差值 / 误差抵消哑铃图（Paired Before-After Dumbbell）",
+      "domain": "paired_comparison_f4p",
+      "recommended_mode": "dumbbell_slope_plot",
+      "recommended_templates": [
+        "tpl_dumbbell_delta"
+      ],
+      "recommended_theme": "nature_editorial_open",
+      "recommended_layout": "1x1",
+      "domain_schema": "横向配对哑铃图（dumbbell_slope_plot）：每行一个离散指标/路径，两端实心锚点分别编码基准态（如 DFT / Before）与模型/改进态（如 Apparent / After），连接杆直观表达净偏移并标注 Δ 值，严禁把无序分类连成折线。",
+      "range_focus_rule": "横轴覆盖两端极值并右侧预留 ~15% Δ 数字标注呼吸空间；跨零点时保留 x=0 竖向虚线基准。",
+      "ref_boundary_rule": "x=0 零误差基准线设 meta.skip_legend=true，图例仅保留配对两端的 2 个状态语义项。",
+      "guardrail_codes": [
+        "F4P_NO_CATEGORICAL_TREND_LINE",
+        "LEGEND_REFERENCE_LINE_LEAK"
+      ],
+      "anti_patterns": [
+        "严禁把无连续数值顺序的离散指标用折线串联暗示伪趋势",
+        "严禁在正负抵消对比中省略零基准或把差值柱与原值混在同一量纲无区分"
+      ]
+    },
+    "ablation_forest_ci": {
+      "label_zh": "异质性回归系数 / 消融效应 95% 置信区间森林图（Forest & Event-Study CI）",
+      "domain": "statistical_inference_f4p",
+      "recommended_mode": "forest_ablation_plot",
+      "recommended_templates": [
+        "tpl_forest_ci"
+      ],
+      "recommended_theme": "figures4papers_nmi",
+      "recommended_layout": "1x1",
+      "domain_schema": "遵循 figures4papers 统计绘图准则：离散子样本/消融项采用横向系数森林图（forest_ablation_plot），圆点编码点估计 β，水平线段编码 95% CI，x=null_value（默认 0）设弱化零效应参考线，长类别名置左纵轴，严禁把非时序离散子样本连线。",
+      "range_focus_rule": "横轴紧贴 min(ci_low) 至 max(ci_high) 并包含零效应线，突出效应方向与显著性跨零判据。",
+      "ref_boundary_rule": "零效应线（x=0）与基准期竖线一律设 meta.skip_legend=true，弱化线宽避免喧宾夺主。",
+      "guardrail_codes": [
+        "F4P_NO_CATEGORICAL_TREND_LINE",
+        "LEGEND_REFERENCE_LINE_LEAK"
+      ],
+      "anti_patterns": [
+        "严禁将地区、所有制、消融变体等无连续顺序的离散组别点估计用折线连接（figures4papers 核心统计禁忌）",
+        "严禁省略置信区间/误差棒仅画孤立点估计"
+      ]
+    },
+    "f4p_categorical_benchmark": {
+      "label_zh": "多方法/多指标定量对比柱状图（figures4papers Grouped Benchmark）",
+      "domain": "ai_ml_benchmark_f4p",
+      "recommended_mode": "bar_grouped_gradient",
+      "recommended_templates": [
+        "tpl_grouped_bar"
+      ],
+      "recommended_theme": "figures4papers_nmi",
+      "recommended_layout": "1x1",
+      "domain_schema": "遵循 figures4papers（figure_ImmunoStruct / figure_brainteaser）规范：去除顶/右边框（Open-L），无框图例，主推方法用锚点深蓝 #0F4D92、基线对比用暖红 #B64342 / 中性灰，柱体加清晰深色描边与柱顶精确数值标注，无需密集背景网格。",
+      "range_focus_rule": "当各方法得分聚集在窄区间（如 80%–95%）且非计数/堆叠图时，可按 figures4papers 动态聚焦策略收紧 Y 轴下限（如 min - 1.5*std）放大对比差异；若含重复实验散点优先用 stat_bar_dot_sig。",
+      "ref_boundary_rule": "随机基线/人类水平参考横线设 meta.skip_legend=true；多子图并排时可采用超宽画布（wide_2x1）统一共享无框图例。",
+      "guardrail_codes": [
+        "F4P_NO_CATEGORICAL_TREND_LINE"
+      ],
+      "anti_patterns": [
+        "严禁在多方法分类对比中使用高饱和彩虹色或封闭黑框密集网格干扰柱顶读数",
+        "若有原始重复样本分布且样本量小，避免仅画无误差棒的裸均值柱"
+      ]
+    },
+    "f4p_composition_breakdown": {
+      "label_zh": "构成占比 / 组分分解堆叠图（figures4papers Composition Breakdown）",
+      "domain": "composition_f4p",
+      "recommended_mode": "bar_stacked_100pct",
+      "recommended_templates": [
+        "tpl_grouped_bar"
+      ],
+      "recommended_theme": "figures4papers_nmi",
+      "recommended_layout": "1x1",
+      "domain_schema": "遵循 figures4papers（figure_ophthal_review / figure_CellSpliceNet）构成图范式：归一化百分比堆叠（bar_stacked_100pct）或绝对量堆叠（bar_stacked），Open-L 极简轴框，柱紧贴 0 基线（gap_mm=0），语义色阶区分核心构成与长尾类别。",
+      "range_focus_rule": "100% 构成图纵轴严格锁定 [0, 100]（严禁截断非零基线扭曲面积比例）。",
+      "ref_boundary_rule": "图例顺序与堆叠自下而上/自左而右视觉顺序保持一致。",
+      "guardrail_codes": [],
+      "anti_patterns": [
+        "严禁对构成堆叠柱状图截断非零 Y 轴基线",
+        "严禁超过 7 个碎块堆叠却不合并 Other 长尾项"
+      ]
+    },
+    "f4p_radar_profile": {
+      "label_zh": "多维能力包络雷达图（figures4papers Multi-Metric Radar）",
+      "domain": "multidim_profile_f4p",
+      "recommended_mode": "polar_radar_plot",
+      "recommended_templates": [
+        "tpl_grouped_bar"
+      ],
+      "recommended_theme": "figures4papers_nmi",
+      "recommended_layout": "square_1x1",
+      "domain_schema": "遵循 figures4papers（figure_VIGIL）雷达对比范式：原生 polar_radar_plot（subtype='radar'），>=4 个归一化能力维度辐条，主方法深蓝 #0F4D92 实线+低透明填充包络置于顶层，对比基线降透明度。",
+      "range_focus_rule": "各维度统一正向极性（越大越优）并归一化或锁定一致径向刻度 r_limits。",
+      "ref_boundary_rule": "对比方法控制在 2–4 条以内，避免多边形过度交叠难以辨认。",
+      "guardrail_codes": [],
+      "anti_patterns": [
+        "严禁把量纲相差几个数量级且未归一化的原始指标直接塞进同一雷达图",
+        "严禁少于 3 个维度强行画雷达图"
+      ]
+    },
+    "matrix_correlation_heatmap": {
+      "label_zh": "相关性 / 混淆 / 误差二维热图（figures4papers Matrix Heatmap）",
+      "domain": "matrix_field_f4p",
+      "recommended_mode": "matrix_heatmap",
+      "recommended_templates": [
+        "tpl_heatmap"
+      ],
+      "recommended_theme": "crameri_batlow",
+      "recommended_layout": "square_1x1",
+      "domain_schema": "遵循 figures4papers（figure_RNAGenScape / Tutorial 3）与顶刊色觉规范：原生 matrix_heatmap，正负有符号偏差强制零中心发散色板（center_zero=true），非负相关/注意力矩阵采用感知均匀连续色板，按密度开启格内精确数值标注与右侧独立色标条。",
+      "range_focus_rule": "有符号误差矩阵对称锁定 [-Vmax, +Vmax] 确保 0 值严格对应中性白/浅灰。",
+      "ref_boundary_rule": "色标条标题写明物理量与单位，与刻度数字保持净空不重叠。",
+      "guardrail_codes": [],
+      "anti_patterns": [
+        "严禁使用 Jet/Rainbow 彩虹色板制造虚假视觉边界",
+        "严禁正负误差热图零点偏离中性色"
+      ]
+    },
+    "distribution_raincloud_violin": {
+      "label_zh": "多组统计分布小提琴/雨云/箱线抖动图（Statistical Distribution & Raincloud）",
+      "domain": "statistical_distribution",
+      "recommended_mode": "stat_violin_raincloud",
+      "recommended_templates": [
+        "tpl_violin_dist",
+        "tpl_box_jitter"
+      ],
+      "recommended_theme": "nature_editorial_open",
+      "recommended_layout": "1x1",
+      "domain_schema": "展示核密度轮廓 + 四分位箱体/中位数 + 原始样本抖动散点（stat_violin_raincloud 或 stat_box_jitter），必要时叠加成对显著性括号（hide_ns=true），完整呈现偏态、双峰与离群特征。",
+      "range_focus_rule": "纵轴覆盖全部分布尾部并为顶部显著性星号/p 值支架预留 ~12% 头部空间。",
+      "ref_boundary_rule": "阈值/基线水平虚线设 meta.skip_legend=true。",
+      "guardrail_codes": [],
+      "anti_patterns": [
+        "严禁在小样本或双峰偏态数据上用纯柱状图掩盖真实样本分布"
+      ]
+    },
+    "multidim_bubble_pareto": {
+      "label_zh": "四维精度-成本气泡与帕累托前沿图（4D Bubble & Pareto Frontier）",
+      "domain": "ai_systems_pareto_f4p",
+      "recommended_mode": "bubble_4d_scatter",
+      "recommended_templates": [
+        "tpl_parity_scatter"
+      ],
+      "recommended_theme": "figures4papers_nmi",
+      "recommended_layout": "1x1",
+      "domain_schema": "遵循 figures4papers（figure_Dispersion）与 AI 系统论文规范：X 轴编码延迟/FLOPs/成本，Y 轴编码精度/性能，气泡面积编码参数量/规模（第 3 维），颜色编码色标或模型家族（第 4 维），叠加帕累托最优前沿折线（pareto_frontier=true）。",
+      "range_focus_rule": "成本跨数量级时 X 轴优先启用 log10，帕累托前沿左上/右上优胜角留出直接文本标注空间。",
+      "ref_boundary_rule": "帕累托包络线可弱化为虚线并优先直标核心模型名。",
+      "guardrail_codes": [],
+      "anti_patterns": [
+        "严禁用气泡半径而非面积线性映射数值导致体量夸大平方倍"
+      ]
+    },
+    "catalysis_free_energy_or_volcano": {
+      "label_zh": "催化自由能台阶图 / 火山图（Free-Energy Step & Volcano Plot）",
+      "domain": "catalysis_omics",
+      "recommended_mode": "free_energy_diagram",
+      "recommended_templates": [
+        "tpl_energy_pathway"
+      ],
+      "recommended_theme": "nature_editorial_open",
+      "recommended_layout": "1x1",
+      "domain_schema": "反应坐标离散中间态采用水平能级台阶 + 虚线斜连桥（free_energy_diagram，标注决速步 ΔG_PDS）；高通量描述符筛选或差异表达采用火山图（volcano_plot，双向阈值线 + Top 候选直标）。",
+      "range_focus_rule": "聚焦决速步能垒差或显著性阈值象限，避免无关极端离群点压缩主体。",
+      "ref_boundary_rule": "ΔG=0 eV 线与火山图阈值虚线一律设 meta.skip_legend=true。",
+      "guardrail_codes": [
+        "LEGEND_REFERENCE_LINE_LEAK"
+      ],
+      "anti_patterns": [
+        "严禁把离散反应中间态台阶画成三次样条过冲曲线（应与连续 NEB 坐标区分）"
       ]
     }
   }

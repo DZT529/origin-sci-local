@@ -224,7 +224,7 @@ WORKER = PersistentOriginWorker(idle_s=60, recycle_every=4)
 TOOLS: List[Dict[str, Any]] = [
     {
         "name": "origin_doctor",
-        "description": "Check OriginPro COM registration, installed Origin versions (2025/2026), upstream v9.7.3 health, optional Origin User Files Folder (UFF) hygiene audit, Python environment, and interactive vs -Embedding Origin sessions without launching Origin.",
+        "description": "Check OriginPro COM registration, installed Origin versions (2025/2026), upstream v9.7.4 health, optional Origin User Files Folder (UFF) hygiene audit, Python environment, and interactive vs -Embedding Origin sessions without launching Origin.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -236,11 +236,12 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "origin_inspect",
-        "description": "Inspect a scientific data file (dirty CSV/Excel, VASP neb.dat, LAMMPS log.lammps/rdf.dat) or Origin .opju/.otpu asset, infer physical scene & semantic column roles, and recommend theme & template.",
+        "description": "Inspect a scientific data file (dirty CSV/Excel, VASP neb.dat, LAMMPS log.lammps/rdf.dat), Origin .opju/.otpu asset, OR pure natural-language plotting intent; semantically match across all 52 upstream Origin modes, 9 figures4papers archetypes, and 27 local templates; optionally auto-compile ready-to-run JSON config.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "Path to CSV/Excel/OPJU file."},
+                "path": {"type": "string", "description": "Optional path to CSV/Excel/OPJU file (omit for pure intent semantic matching or catalog listing)."},
+                "list_catalog": {"type": "boolean", "default": False, "description": "Include the full unified 52-mode + 20-style + 9 figures4papers archetype catalog."},
                 "suggest": {"type": "boolean", "default": True},
                 "intent_hint": {"type": "string", "description": "Optional natural-language physics/plotting intent hint."},
                 "compile_config_out": {"type": "string", "description": "Optional output .json path to auto-compile a guardrail-clean figure config via init-preset auto."},
@@ -249,7 +250,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "aspect": {"type": "string", "enum": ["standard", "wide_2x1", "dos_narrow", "square_1x1"], "default": "standard"},
                 "color_lock": {"type": ["boolean", "string"], "default": False},
             },
-            "required": ["path"],
+            "required": [],
             "additionalProperties": False,
         },
     },
@@ -359,7 +360,16 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return _run_cmd(doc_cmd, timeout_s=90 if args.get("live") else 60)
 
     if name == "origin_inspect":
-        p = Path(str(args["path"]))
+        raw_path = str(args.get("path") or "").strip()
+        if not raw_path:
+            import physics_intent  # type: ignore
+            import semantic_catalog  # type: ignore
+            intent_only = physics_intent.analyze_physics_intent(None, intent_hint=str(args.get("intent_hint") or ""))
+            payload_q: Dict[str, Any] = {"status": "ok", "mode": "semantic_query", "intent_analysis": intent_only}
+            if args.get("list_catalog"):
+                payload_q["unified_catalog"] = semantic_catalog.load_unified_catalog()
+            return {"exit_code": 0, "stdout": json.dumps(payload_q, ensure_ascii=False, indent=2), "stderr": ""}
+        p = Path(raw_path)
         if not p.exists():
             return {"exit_code": 10, "stdout": json.dumps({"status": "error", "error_code": "FILE_NOT_FOUND", "path": str(p)}, ensure_ascii=False, indent=2), "stderr": ""}
         is_origin_asset = p.suffix.lower() in (".opju", ".opj", ".otpu", ".otp", ".oth")

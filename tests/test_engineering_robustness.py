@@ -407,17 +407,17 @@ def test_v14_version_consistency_grand_themes_smart_legend_and_visual_qa(tmp_pat
 
     # 1. Software & version self-consistency (v1.9.0 across pyproject, local_guard, themes, scenario_rules)
     pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.9.1"' in pyproject_txt
-    assert local_guard.SKILL_VERSION == "1.9.1"
+    assert 'version = "1.10.0"' in pyproject_txt
+    assert local_guard.SKILL_VERSION == "1.10.0"
     hc = local_guard.health_check()
-    assert hc["version"] == "1.9.1"
+    assert hc["version"] == "1.10.0"
     assert isinstance(hc["upstream_pipeline_ok"], bool)
     if not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
         assert hc["upstream_pipeline_ok"] is True
 
     # 2. All 10 themes & 3 newly absorbed grand editorial themes route and pass WCAG contrast screening
     themes = chart_templates.load_themes()
-    assert len(themes) == 10
+    assert len(themes) >= 11
     for j_name, expected_th in (
         ("joule", "cell_joule_editorial"),
         ("nature_materials", "nature_materials_airy"),
@@ -789,7 +789,7 @@ def test_v17_physics_intent_engine_and_five_guardrails(tmp_path: Path):
     sys.path.insert(0, str(REPO_ROOT / "mcp"))
     import server as mcp_server  # noqa: E402
 
-    assert local_guard.SKILL_VERSION == "1.9.1"
+    assert local_guard.SKILL_VERSION == "1.10.0"
 
     # 1. All 8 physical scenes + fallback classification + column role assignment
     cases = [
@@ -1332,3 +1332,107 @@ def test_ppt_unscaled_typography_and_demo_watermark_detection(tmp_path: Path) ->
     assert rep["cyan_demo_px"] == 1800
     assert any(w["code"] == "ORIGIN_DEMO_WATERMARK_DETECTED" for w in rep["warnings"])
     assert rep["visual_quality"]["aesthetic_score"] <= 75.0
+
+def test_v110_unified_52mode_and_figures4papers_semantic_matching(tmp_path: Path) -> None:
+    import sys
+    if str(SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS_DIR))
+    import chart_templates
+    import physics_intent
+    import semantic_catalog
+    import style_advisor
+
+    # 1. Unified catalog breadth: >=52 upstream modes/workflows, >=17 style presets, 9 figures4papers archetypes
+    uni = semantic_catalog.load_unified_catalog()
+    assert uni["upstream_modes_count"] >= 52
+    assert uni["upstream_style_presets_count"] >= 17
+    assert uni["figures4papers_archetypes_count"] == 9
+
+    # 2. figures4papers house theme & venue routing (NMI / NeurIPS / ICML)
+    rec_nmi = style_advisor.recommend_style(journal="neurips", n_series=4)
+    assert rec_nmi["recommended_theme"] == "figures4papers_nmi"
+    assert rec_nmi["recommended_palette"] == "figures4papers_semantic"
+    assert rec_nmi["palette_screen"]["bg_contrast_ok"] is True
+
+    # 3. Paired 4Vo categorical CSV -> auto-compiles native dumbbell_slope_plot (no 0.45 general_scientific fallback!)
+    db_csv = tmp_path / "fig06_4vo.csv"
+    db_csv.write_text(
+        "\n".join([
+            "Metric,Same-Geometry / DFT,Apparent / Model",
+            "4Vo(0) Formation,-140,-15",
+            "4 x Isolated Vo(0),-128,-108",
+            "Clustering Binding,-12,93",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    cfg_db, plan_db = chart_templates.build_auto_intent_config(db_csv, target="ppt", title="Neutral 4Vo Error Cancellation")
+    assert plan_db["scene_id"] == "paired_dumbbell_delta"
+    assert plan_db["confidence"] >= 0.80
+    assert cfg_db["mode"] == "dumbbell_slope_plot"
+    assert cfg_db["categories"] == ["4Vo(0) Formation", "4 x Isolated Vo(0)", "Clustering Binding"]
+    assert cfg_db["x_before"] == [-140.0, -128.0, -12.0]
+    assert cfg_db["x_after"] == [-15.0, -108.0, 93.0]
+
+    # 4. Heterogeneity / Ablation 95% CI CSV -> auto-compiles native forest_ablation_plot (figures4papers statistical rule)
+    fo_csv = tmp_path / "heterogeneity_ci.csv"
+    fo_csv.write_text(
+        "\n".join([
+            "Subsample,Estimate,CI_Low,CI_High",
+            "Full Sample,0.42,0.28,0.56",
+            "Eastern Region,0.51,0.31,0.71",
+            "Central & Western,0.19,-0.04,0.42",
+            "Private Firms,0.48,0.29,0.67",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    cfg_fo, plan_fo = chart_templates.build_auto_intent_config(fo_csv, target="journal")
+    assert plan_fo["scene_id"] == "ablation_forest_ci"
+    assert "F4P_NO_CATEGORICAL_TREND_LINE" in plan_fo["guardrail_codes"]
+    assert cfg_fo["mode"] == "forest_ablation_plot"
+    assert len(cfg_fo["items"]) == 4
+    assert cfg_fo["items"][0]["estimate"] == 0.42
+
+    # 5. 100% Composition Breakdown CSV -> auto-compiles native bar_stacked_100pct
+    comp_csv = tmp_path / "composition.csv"
+    comp_csv.write_text(
+        "\n".join([
+            "Dataset,3-Coord O,4-Coord O,Sub-Oxide",
+            "Pristine,66.7,33.3,0.0",
+            "2Vo Core,52.0,30.0,18.0",
+            "4Vo Filament,38.5,24.5,37.0",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    cfg_cp, plan_cp = chart_templates.build_auto_intent_config(comp_csv, target="journal")
+    assert plan_cp["scene_id"] == "f4p_composition_breakdown"
+    assert cfg_cp["mode"] == "bar_stacked_100pct"
+
+    # 6. Multi-method benchmark CSV -> auto-compiles bar_grouped_gradient with focused_y_limits
+    bm_csv = tmp_path / "benchmark_f4p.csv"
+    bm_csv.write_text(
+        "\n".join([
+            "Task,Ours,Baseline-A,Baseline-B",
+            "IEDB,91.4,86.2,84.5",
+            "CEDAR,89.8,85.0,83.1",
+            "Cancer,92.6,87.4,85.9",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    cfg_bm, plan_bm = chart_templates.build_auto_intent_config(bm_csv, target="journal")
+    assert plan_bm["scene_id"] == "f4p_categorical_benchmark"
+    assert cfg_bm["mode"] == "bar_grouped_gradient"
+    assert cfg_bm["theme"] == "figures4papers_nmi"
+    assert "focused_y_limits" in plan_bm["axis_suggestions"]
+
+    # 7. Band k-path discontinuity (K|U duplicate k) & spin-polarized column auto-detection + query-only matching
+    bd = semantic_catalog.detect_band_discontinuities_and_spin(
+        ["k", "band1_up", "band1_dn"],
+        [[0.0, 0.1, 0.2, 0.3, 0.3, 0.4, 0.5], [-1.2] * 7, [-1.0] * 7],
+    )
+    assert bd["break_before_rows"] == [4]
+    assert bd["spin_polarized"] is True
+
+    q_volc = physics_intent.analyze_physics_intent(None, intent_hint="差异表达火山图 log2FC 与 p-value")
+    assert q_volc["recommended_mode"] == "volcano_plot"
+    q_rad = physics_intent.analyze_physics_intent(None, intent_hint="多模型五维能力对比雷达图 figure_VIGIL")
+    assert q_rad["recommended_mode"] == "polar_radar_plot"

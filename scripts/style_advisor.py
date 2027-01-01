@@ -222,6 +222,8 @@ def recommend_style(
             chosen_key = "science_flagship_box"
         elif j_low in ("nature_materials", "nat_mater", "adv_mater", "wiley", "nature_nanotech") and dt not in ("diverging", "signed", "error_matrix", "heatmap", "sequential", "sweep", "continuous", "gradient", "dual_y", "coupled"):
             chosen_key = "materials_multifig_airy"
+        elif j_low in ("nmi", "nature_machine_intelligence", "nature machine intelligence", "neurips", "nips", "icml", "iclr", "cvpr", "eccv", "iccv", "acl", "emnlp", "aaai", "figures4papers", "f4p") and dt not in ("diverging", "signed", "error_matrix", "heatmap", "dual_y", "coupled"):
+            chosen_key = "ablation_heterogeneity_f4p" if dt in ("ablation", "heterogeneity", "forest", "ci", "event_study") else "ai_ml_benchmark_f4p"
         elif j_low in ("nc", "nature_communications", "npj", "npj_compumats") and dt not in ("diverging", "signed", "error_matrix", "heatmap", "sequential", "sweep", "continuous", "gradient", "dual_y", "coupled"):
             chosen_key = "nc_npj_editorial"
         elif dt in ("diverging", "signed", "error_matrix", "heatmap"):

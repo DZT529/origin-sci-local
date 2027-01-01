@@ -2981,7 +2981,7 @@ def build_auto_intent_config(
         sheet=sheet,
     )
     scene_id = str(plan.get("scene_id") or "general_scientific")
-    axis_sugg = plan.get("axis_suggestions") or {}
+    axis_sugg = plan.get("axis_suggestions") or plan.get("axis_and_range_suggestions") or {}
     col_roles = plan.get("column_roles") or []
 
     eff_theme = (theme_name or "").strip() or str(plan.get("recommended_theme") or get_default_theme_name())
@@ -3044,6 +3044,217 @@ def build_auto_intent_config(
             if physics_intent._DROP_AUX_COL_RE.match(hdr.strip()):
                 continue
             selected_y_indices.append(idx)
+
+    # v1.10.0: Compile native upstream domain modes directly for categorical & figures4papers scenes
+    rec_mode = str(plan.get("recommended_mode") or "chart_grammar")
+    fig_title_early = title or f"{plan.get('scene_label_zh') or plan.get('scene_label') or dp.stem}"
+    cat_col_vals: List[str] = []
+    for r in rows:
+        if x_idx < len(r) and str(r[x_idx]).strip():
+            cat_col_vals.append(str(r[x_idx]).strip())
+    x_is_categorical = len(cat_col_vals) >= 2 and all(_to_f(c) is None for c in cat_col_vals[: min(8, len(cat_col_vals))])
+
+    def _extract_col_floats_aligned(ci: int) -> Tuple[List[str], List[float]]:
+        cats_o: List[str] = []
+        vals_o: List[float] = []
+        for r in rows:
+            if x_idx < len(r) and ci < len(r):
+                c_txt = str(r[x_idx]).strip()
+                fv = _to_f(r[ci])
+                if c_txt and fv is not None:
+                    cats_o.append(c_txt)
+                    vals_o.append(float(fv))
+        return cats_o, vals_o
+
+    if x_is_categorical and scene_id == "paired_dumbbell_delta" and len(selected_y_indices) >= 2:
+        i_b, i_a = selected_y_indices[0], selected_y_indices[1]
+        cats_d, xb_d, xa_d = [], [], []
+        for r in rows:
+            if x_idx < len(r) and i_b < len(r) and i_a < len(r):
+                ct_s = str(r[x_idx]).strip()
+                vb, va = _to_f(r[i_b]), _to_f(r[i_a])
+                if ct_s and vb is not None and va is not None:
+                    cats_d.append(ct_s)
+                    xb_d.append(float(vb))
+                    xa_d.append(float(va))
+        if len(cats_d) >= 2:
+            xl_lbl, xl_u = _strip_unit_from_header(headers[i_a])
+            if not xl_u:
+                _, xl_u = _strip_unit_from_header(headers[i_b])
+            x_ax_lbl = f"Difference / Value ({xl_u})" if xl_u else (xl_lbl or "Value")
+            cfg_db: Dict[str, Any] = {
+                "$schema": SCHEMA_PATH_POSIX,
+                "mode": "dumbbell_slope_plot",
+                "variant": "dumbbell",
+                "title": fig_title_early,
+                "output_dir": out_dir,
+                "theme": t_key,
+                "style_preset": eff_style,
+                "style_architecture": "nature_editorial_open",
+                "journal_spec": jspec,
+                "categories": cats_d,
+                "x_before": xb_d,
+                "x_after": xa_d,
+                "before_label": _sanitize_series_name(headers[i_b]),
+                "after_label": _sanitize_series_name(headers[i_a]),
+                "show_delta": True,
+                "x_label": x_ax_lbl,
+                "export": exp,
+            }
+            return cfg_db, plan
+
+    if x_is_categorical and scene_id == "ablation_forest_ci" and len(selected_y_indices) >= 2:
+        # Locate estimate column and CI_low/CI_high or SE column
+        est_i = selected_y_indices[0]
+        lo_i: Optional[int] = None
+        hi_i: Optional[int] = None
+        se_i: Optional[int] = None
+        for yi in selected_y_indices:
+            hl = headers[yi].strip().lower()
+            if any(k in hl for k in ("est", "coef", "beta", "effect", "bias", "mean")):
+                est_i = yi
+            elif any(k in hl for k in ("ci_lo", "cilo", "lower", "lo_95", "min_ci")):
+                lo_i = yi
+            elif any(k in hl for k in ("ci_hi", "cihi", "upper", "hi_95", "max_ci")):
+                hi_i = yi
+            elif any(k in hl for k in ("se", "sd", "std", "err")):
+                se_i = yi
+        items_f: List[Dict[str, Any]] = []
+        for r_idx, r in enumerate(rows):
+            if x_idx >= len(r) or est_i >= len(r):
+                continue
+            nm_f = str(r[x_idx]).strip()
+            ev = _to_f(r[est_i])
+            if not nm_f or ev is None:
+                continue
+            if lo_i is not None and hi_i is not None and lo_i < len(r) and hi_i < len(r):
+                lv, hv = _to_f(r[lo_i]), _to_f(r[hi_i])
+            elif se_i is not None and se_i < len(r) and _to_f(r[se_i]) is not None:
+                sv = abs(float(_to_f(r[se_i])))
+                lv, hv = float(ev) - 1.96 * sv, float(ev) + 1.96 * sv
+            else:
+                lv, hv = float(ev) - 0.1 * max(1.0, abs(float(ev))), float(ev) + 0.1 * max(1.0, abs(float(ev)))
+            if lv is not None and hv is not None:
+                items_f.append({
+                    "name": nm_f,
+                    "estimate": round(float(ev), 6),
+                    "ci_low": round(float(lv), 6),
+                    "ci_high": round(float(hv), 6),
+                    "color": pal[r_idx % len(pal)],
+                })
+        if len(items_f) >= 2:
+            cfg_fo: Dict[str, Any] = {
+                "$schema": SCHEMA_PATH_POSIX,
+                "mode": "forest_ablation_plot",
+                "title": fig_title_early,
+                "output_dir": out_dir,
+                "theme": t_key,
+                "style_preset": eff_style,
+                "style_architecture": "nature_editorial_open",
+                "journal_spec": jspec,
+                "x_label": headers[est_i].strip(),
+                "y_label": "",
+                "null_value": 0.0,
+                "items": items_f,
+                "export": exp,
+            }
+            return cfg_fo, plan
+
+    if x_is_categorical and scene_id == "f4p_radar_profile" and len(selected_y_indices) >= 2:
+        # If rows >= 3, treat col0 as spokes (categories) and each numeric column as a model series;
+        # if rows < 3 and numeric cols >= 3, transpose so numeric column headers are spokes!
+        if len(cat_col_vals) >= 3:
+            spokes = list(cat_col_vals)
+            ser_r = []
+            for s_i, yi in enumerate(selected_y_indices):
+                _, vs = _extract_col_floats_aligned(yi)
+                if len(vs) == len(spokes):
+                    ser_r.append({"name": _sanitize_series_name(headers[yi]), "y": vs, "color": pal[s_i % len(pal)]})
+        else:
+            spokes = [_sanitize_series_name(headers[yi]) for yi in selected_y_indices]
+            ser_r = []
+            for r_i, r in enumerate(rows):
+                if x_idx < len(r):
+                    vs = [_to_f(r[yi]) for yi in selected_y_indices if yi < len(r)]
+                    if len(vs) == len(spokes) and all(v is not None for v in vs):
+                        ser_r.append({"name": str(r[x_idx]).strip(), "y": [float(v) for v in vs if v is not None], "color": pal[r_i % len(pal)]})
+        if len(spokes) >= 3 and ser_r:
+            return {
+                "$schema": SCHEMA_PATH_POSIX,
+                "mode": "polar_radar_plot",
+                "subtype": "radar",
+                "title": fig_title_early,
+                "output_dir": out_dir,
+                "theme": t_key,
+                "style_preset": eff_style,
+                "journal_spec": jspec,
+                "categories": spokes,
+                "series": ser_r,
+                "export": exp,
+            }, plan
+
+    if x_is_categorical and scene_id == "matrix_correlation_heatmap" and len(selected_y_indices) >= 2:
+        y_lbls_m: List[str] = []
+        mat_z: List[List[float]] = []
+        x_lbls_m = [_sanitize_series_name(headers[yi]) for yi in selected_y_indices]
+        for r in rows:
+            if x_idx < len(r):
+                vs = [_to_f(r[yi]) for yi in selected_y_indices if yi < len(r)]
+                if len(vs) == len(selected_y_indices) and all(v is not None for v in vs):
+                    y_lbls_m.append(str(r[x_idx]).strip())
+                    mat_z.append([float(v) for v in vs if v is not None])
+        if len(mat_z) >= 2:
+            has_neg_m = any(v < 0 for row_z in mat_z for v in row_z) and any(v > 0 for row_z in mat_z for v in row_z)
+            return {
+                "$schema": SCHEMA_PATH_POSIX,
+                "mode": "matrix_heatmap",
+                "title": fig_title_early,
+                "output_dir": out_dir,
+                "theme": t_key,
+                "style_preset": eff_style,
+                "journal_spec": jspec,
+                "center_zero": has_neg_m,
+                "show_value_labels": len(mat_z) * len(x_lbls_m) <= 64,
+                "series": [{
+                    "name": fig_title_early,
+                    "matrix_x": list(range(1, len(x_lbls_m) + 1)),
+                    "matrix_y": list(range(1, len(y_lbls_m) + 1)),
+                    "matrix_z": mat_z,
+                    "x_labels": x_lbls_m,
+                    "y_labels": y_lbls_m,
+                }],
+                "export": exp,
+            }, plan
+
+    if x_is_categorical and scene_id in ("f4p_categorical_benchmark", "f4p_composition_breakdown", "general_scientific") and len(selected_y_indices) >= 1:
+        cats_b = list(cat_col_vals)
+        ser_b: List[Dict[str, Any]] = []
+        for s_i, yi in enumerate(selected_y_indices):
+            _, vs_i = _extract_col_floats_aligned(yi)
+            if len(vs_i) == len(cats_b):
+                ser_b.append({"name": _sanitize_series_name(headers[yi]), "y": vs_i, "color": pal[s_i % len(pal)]})
+        if ser_b:
+            bar_mode = "bar_stacked_100pct" if (scene_id == "f4p_composition_breakdown" or rec_mode == "bar_stacked_100pct") else "bar_grouped_gradient"
+            y_lbl_b, y_u_b = _strip_unit_from_header(headers[selected_y_indices[0]])
+            cfg_bar: Dict[str, Any] = {
+                "$schema": SCHEMA_PATH_POSIX,
+                "mode": bar_mode,
+                "title": fig_title_early,
+                "output_dir": out_dir,
+                "theme": t_key,
+                "style_preset": eff_style,
+                "style_architecture": "nature_editorial_open",
+                "journal_spec": jspec,
+                "categories": cats_b,
+                "x_label": headers[x_idx].strip(),
+                "y_label": "Proportion (%)" if bar_mode == "bar_stacked_100pct" else (f"{y_lbl_b} ({y_u_b})" if y_u_b else y_lbl_b),
+                "show_value_labels": bar_mode == "bar_grouped_gradient" and (len(cats_b) * len(ser_b) <= 16),
+                "series": ser_b,
+                "export": exp,
+            }
+            if bar_mode == "bar_grouped_gradient" and axis_sugg.get("focused_y_limits"):
+                cfg_bar["y_limits"] = axis_sugg["focused_y_limits"]
+            return cfg_bar, plan
 
     positive_y = (scene_id == "arrhenius_transport") or (
         scene_id == "device_iv_transfer" and axis_sugg.get("y1_scale") == "log10"

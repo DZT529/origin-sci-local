@@ -356,6 +356,60 @@
       "anti_patterns": [
         "四面闭合框切忌把框线设得和曲线一样粗（框线 <= 1.0pt，曲线 >= 1.85pt 才显大气精密）"
       ]
+    },
+    "ai_ml_benchmark_f4p": {
+      "label_zh": "AI/ML 顶会与 NMI 定量基准对比（figures4papers 极简规范）",
+      "data_type": "categorical_benchmark_f4p",
+      "when_to_use": "Nature Machine Intelligence、ICML、NeurIPS、ICLR、CVPR、ECCV 等多模型/多指标定量对比柱状图、构成图、雷达图、训练趋势或帕累托气泡图。",
+      "recommended_theme": "figures4papers_nmi",
+      "recommended_palette": "figures4papers_semantic",
+      "fallback_palettes": [
+        "ggsci_jco",
+        "nature_editorial_print",
+        "paul_tol_bright"
+      ],
+      "recommended_templates": [
+        "tpl_grouped_bar",
+        "tpl_dumbbell_delta",
+        "tpl_line_band",
+        "tpl_parity_scatter"
+      ],
+      "max_recommended_series": 6,
+      "encoding_rules": {
+        "spines": "Top & right spines OFF (Open-L); frameless legend; zero background grid.",
+        "hero": "Anchor Blue #0F4D92 for proposed/primary method; Contrast Red #B64342 for key comparator; neutrals (#4D4D4D/#767676) for baselines.",
+        "bars": "Crisp dark bar borders, direct numeric annotations above bars, tightened comparative Y-range when non-stacked metrics cluster tightly."
+      },
+      "anti_patterns": [
+        "严禁把无连续顺序的模型或类别用折线串联",
+        "严禁封闭粗黑框叠加密集网格线掩盖柱顶直标读数"
+      ]
+    },
+    "ablation_heterogeneity_f4p": {
+      "label_zh": "消融递进与异质性回归系数/事件研究森林图（figures4papers 统计规范）",
+      "data_type": "ablation_heterogeneity_ci",
+      "when_to_use": "离散子样本异质性回归系数 + 95% CI、DID 事件研究动态处理效应、模块消融完整度递进对比。",
+      "recommended_theme": "figures4papers_nmi",
+      "recommended_palette": "figures4papers_ablation",
+      "fallback_palettes": [
+        "figures4papers_semantic",
+        "academic_restrained",
+        "nature_editorial_print"
+      ],
+      "recommended_templates": [
+        "tpl_forest_ci",
+        "tpl_dumbbell_delta",
+        "tpl_grouped_bar"
+      ],
+      "max_recommended_series": 6,
+      "encoding_rules": {
+        "forest": "Horizontal forest_ablation_plot: point = estimate, horizontal bar = 95% CI, subtle dashed vertical reference at x=0 (skip_legend=true), long labels on Y axis.",
+        "ablation": "Single-hue Anchor Blue progression (#0F4D92 -> #3775BA -> #2B7A84) for completeness levels + neutral gray baseline."
+      },
+      "anti_patterns": [
+        "严禁将地区、所有制、消融变体等无连续数值顺序的离散子样本点估计用折线连接（figures4papers 核心统计禁忌）",
+        "严禁省略置信区间或基准期说明"
+      ]
     }
   },
   "journal_layout_specs": {
@@ -444,6 +498,55 @@
       "font": "Arial",
       "min_pt": 7.0,
       "dpi": 600
+    },
+    "nmi": {
+      "single_col_mm": 88,
+      "double_col_mm": 180,
+      "font_family": "Arial",
+      "min_pt": 7.0,
+      "recommended_spec": "nature_single_89mm"
+    },
+    "neurips": {
+      "single_col_mm": 88,
+      "double_col_mm": 180,
+      "font_family": "Arial",
+      "min_pt": 7.0,
+      "recommended_spec": "nature_single_89mm"
+    },
+    "icml": {
+      "single_col_mm": 88,
+      "double_col_mm": 180,
+      "font_family": "Arial",
+      "min_pt": 7.0,
+      "recommended_spec": "nature_single_89mm"
+    },
+    "iclr": {
+      "single_col_mm": 88,
+      "double_col_mm": 180,
+      "font_family": "Arial",
+      "min_pt": 7.0,
+      "recommended_spec": "nature_single_89mm"
+    },
+    "cvpr": {
+      "single_col_mm": 88,
+      "double_col_mm": 180,
+      "font_family": "Arial",
+      "min_pt": 7.0,
+      "recommended_spec": "nature_single_89mm"
+    },
+    "eccv": {
+      "single_col_mm": 88,
+      "double_col_mm": 180,
+      "font_family": "Arial",
+      "min_pt": 7.0,
+      "recommended_spec": "nature_single_89mm"
+    },
+    "figures4papers": {
+      "single_col_mm": 88,
+      "double_col_mm": 180,
+      "font_family": "Arial",
+      "min_pt": 7.0,
+      "recommended_spec": "nature_single_89mm"
     }
   },
   "entity_color_lock_defaults": {

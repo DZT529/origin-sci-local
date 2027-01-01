@@ -151,6 +151,7 @@ def _score_scenes(
     col_nums: List[List[float]],
     intent_hint: str,
     format_detected: str,
+    table_rows: Optional[List[List[Any]]] = None,
 ) -> Tuple[str, float, List[str], Dict[str, Any]]:
     h_low = [h.strip().lower() for h in headers]
     h_join = " | ".join(h_low)
@@ -166,6 +167,15 @@ def _score_scenes(
         "arrhenius_transport": 0.0,
         "device_iv_transfer": 0.0,
         "md_rdf": 0.0,
+        "paired_dumbbell_delta": 0.0,
+        "ablation_forest_ci": 0.0,
+        "f4p_categorical_benchmark": 0.0,
+        "f4p_composition_breakdown": 0.0,
+        "f4p_radar_profile": 0.0,
+        "matrix_correlation_heatmap": 0.0,
+        "distribution_raincloud_violin": 0.0,
+        "multidim_bubble_pareto": 0.0,
+        "catalysis_free_energy_or_volcano": 0.0,
     }
     reasons: Dict[str, List[str]] = {k: [] for k in scores}
     extra: Dict[str, Any] = {}
@@ -276,6 +286,93 @@ def _score_scenes(
         scores["md_rdf"] += 2.5
         reasons["md_rdf"].append("Pair distance r paired with g(r) intensity.")
 
+    # 9-17. Extended Cross-Science & figures4papers Statistical/Benchmark Scenes (v1.10.0)
+    n_cols = len(headers)
+    n_rows = len(table_rows) if table_rows is not None else max((len(x) for x in col_nums), default=0)
+    col0_is_cat = bool(n_cols >= 2 and col_stats and not col_stats[0].get("is_numeric", True) and n_rows >= 2)
+    num_idxs = [i for i in range(1 if col0_is_cat else 0, min(n_cols, len(col_stats))) if col_stats[i].get("is_numeric")]
+
+    # 9. Ablation / Heterogeneity / Event-Study 95% CI Forest Plot (figures4papers statistical rule)
+    if any(tok in combined for tok in ("forest", "heterogeneity", "event study", "event-study", "coefficient plot", "95% ci", "odds ratio", "hazard ratio", "异质性", "回归系数", "事件研究", "森林图", "置信区间")):
+        scores["ablation_forest_ci"] += 5.2
+        reasons["ablation_forest_ci"].append("Intent/headers match horizontal coefficient / 95% CI forest plot (figures4papers rule).")
+    has_ci_lh = any(re.search(r"\b(ci_?low?|lower|lo_?95|min_?ci)\b", h) for h in h_low) and any(
+        re.search(r"\b(ci_?high?|upper|hi_?95|max_?ci)\b", h) for h in h_low
+    )
+    has_est_se = any(re.search(r"\b(est|estimate|coef|beta|effect|bias)\b", h) for h in h_low) and any(
+        re.search(r"\b(se|sd|std|err|error|ci|ci95)\b", h) for h in h_low
+    )
+    if col0_is_cat and (has_ci_lh or has_est_se):
+        scores["ablation_forest_ci"] += 5.5
+        reasons["ablation_forest_ci"].append("Categorical rows paired with point estimate + CI/SE columns.")
+
+    # 10. Paired Before/After or DFT-vs-Model Error Cancellation Dumbbell
+    if any(tok in combined for tok in ("dumbbell", "before after", "before/after", "error cancellation", "paired delta", "哑铃图", "前后对比", "配对差值", "误差抵消", "误差拆解")):
+        scores["paired_dumbbell_delta"] += 5.0
+        reasons["paired_dumbbell_delta"].append("Intent/headers match paired before/after or error-cancellation dumbbell plot.")
+    if col0_is_cat and len(num_idxs) == 2 and not has_ci_lh and not has_est_se and 2 <= n_rows <= 25:
+        h1, h2 = h_low[num_idxs[0]], h_low[num_idxs[1]]
+        paired_kw = any(k in f"{h1} {h2}" for k in ("before", "after", "dft", "model", "apparent", "baseline", "ours", "proposed", "pre", "post", "init", "final"))
+        scores["paired_dumbbell_delta"] += 4.6 if paired_kw else 3.6
+        reasons["paired_dumbbell_delta"].append(f"Categorical items ({n_rows}) with 2 paired state columns ('{headers[num_idxs[0]]}' vs '{headers[num_idxs[1]]}').")
+
+    # 11. Composition Breakdown (100% / Stacked Bar, figure_ophthal_review / figure_CellSpliceNet)
+    if any(tok in combined for tok in ("composition", "100% stacked", "stacked bar", "proportion", "breakdown", "构成图", "占比", "组分分解", "堆叠柱")):
+        scores["f4p_composition_breakdown"] += 4.8
+        reasons["f4p_composition_breakdown"].append("Intent/headers match part-to-whole composition breakdown.")
+    if col0_is_cat and len(num_idxs) >= 2 and table_rows:
+        r_sums = []
+        non_neg = True
+        for r in table_rows:
+            vs = [_to_float(r[ci]) for ci in num_idxs if ci < len(r)]
+            if len(vs) == len(num_idxs) and all(v is not None for v in vs):
+                fvs = [float(v) for v in vs if v is not None]
+                if any(v < -1e-6 for v in fvs):
+                    non_neg = False
+                r_sums.append(sum(fvs))
+        if non_neg and len(r_sums) >= 2 and (all(97.5 <= s <= 102.5 for s in r_sums) or all(0.975 <= s <= 1.025 for s in r_sums)):
+            scores["f4p_composition_breakdown"] += 5.6
+            reasons["f4p_composition_breakdown"].append("Categorical row sums equal 100% / 1.0 across non-negative component columns.")
+
+    # 12. Radar Multi-Metric Capability Profile (figure_VIGIL)
+    if any(tok in combined for tok in ("radar", "spider", "雷达图", "蛛网图", "多维能力", "能力画像")):
+        scores["f4p_radar_profile"] += 5.5
+        reasons["f4p_radar_profile"].append("Intent explicitly requests multi-spoke radar capability profile.")
+
+    # 13. 2D Matrix / Correlation / Confusion / Attention Heatmap (figure_RNAGenScape)
+    if any(tok in combined for tok in ("heatmap", "confusion matrix", "correlation matrix", "attention matrix", "error matrix", "热图", "热力图", "混淆矩阵", "相关性矩阵", "注意力矩阵", "误差矩阵")):
+        scores["matrix_correlation_heatmap"] += 5.4
+        reasons["matrix_correlation_heatmap"].append("Intent/headers match 2D matrix/correlation/confusion heatmap.")
+    if col0_is_cat and len(num_idxs) >= 3 and n_rows == len(num_idxs) and table_rows:
+        rl = [str(r[0]).strip().lower() for r in table_rows if r]
+        cl = [h_low[i] for i in num_idxs]
+        if rl == cl:
+            scores["matrix_correlation_heatmap"] += 5.8
+            reasons["matrix_correlation_heatmap"].append(f"Symmetric {n_rows}x{n_rows} labeled matrix detected.")
+
+    # 14. Categorical Multi-Method Quantitative Benchmark Bar (figure_ImmunoStruct / figure_brainteaser)
+    if any(tok in combined for tok in ("grouped bar", "bar chart", "benchmark", "sota", "ablation bar", "对比柱状图", "柱状图", "多方法对比", "基准测试")):
+        scores["f4p_categorical_benchmark"] += 4.2
+        reasons["f4p_categorical_benchmark"].append("Intent/headers match figures4papers quantitative grouped bar benchmark.")
+    if col0_is_cat and len(num_idxs) >= 3 and not (has_ci_lh or has_est_se) and 2 <= n_rows <= 30:
+        scores["f4p_categorical_benchmark"] += 3.9
+        reasons["f4p_categorical_benchmark"].append(f"Categorical table ({n_rows} categories x {len(num_idxs)} series) matches grouped benchmark comparison.")
+
+    # 15. Statistical Distribution (Violin / Raincloud / Box + Jitter)
+    if any(tok in combined for tok in ("violin", "raincloud", "boxplot", "box_jitter", "小提琴", "雨云图", "箱线图", "样本分布")):
+        scores["distribution_raincloud_violin"] += 5.2
+        reasons["distribution_raincloud_violin"].append("Intent matches full distribution violin/raincloud/box-jitter plot.")
+
+    # 16. 4D Bubble & Pareto Frontier (figure_Dispersion)
+    if any(tok in combined for tok in ("bubble", "pareto", "4d scatter", "flops", "气泡图", "帕累托", "精度延迟", "算力权衡")):
+        scores["multidim_bubble_pareto"] += 5.0
+        reasons["multidim_bubble_pareto"].append("Intent/headers match 4D performance-cost-size bubble / Pareto plot.")
+
+    # 17. Free-Energy Step Diagram / Volcano Plot
+    if any(tok in combined for tok in ("free energy", "gibbs", "energy step", "volcano", "log2fc", "sabatier", "自由能", "台阶图", "决速步", "火山图")):
+        scores["catalysis_free_energy_or_volcano"] += 5.2
+        reasons["catalysis_free_energy_or_volcano"].append("Intent/headers match catalysis free-energy step diagram or volcano plot.")
+
     best_scene = max(scores, key=lambda k: scores[k])
     best_score = scores[best_scene]
     if best_score < 3.0:
@@ -353,17 +450,20 @@ def classify_column_roles(
 
 
 def analyze_physics_intent(
-    source: Union[Path, str, List[str]],
+    source: Optional[Union[Path, str, List[str]]] = None,
     *,
     rows: Optional[List[List[Any]]] = None,
     intent_hint: str = "",
     journal: str = "nature",
     sheet: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Infer physical scene, column semantic roles, 4-line Physical Intent Brief, and axis/range suggestions."""
+    """Infer physical scene, column semantic roles, 52-mode/figures4papers matches, and 4-line Physical Intent Brief."""
     format_detected = "in_memory"
-    source_label = "<in_memory>"
-    if isinstance(source, (Path, str)):
+    source_label = "<query_only>" if source is None else "<in_memory>"
+    if source is None:
+        headers = []
+        table_rows = list(rows or [])
+    elif isinstance(source, (Path, str)) and str(source).strip():
         if str(LOCAL_ROOT / "scripts") not in sys.path:
             sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
         import data_adapter  # type: ignore
@@ -386,7 +486,7 @@ def analyze_physics_intent(
     col_nums = [[v for v in (_to_float(x) for x in vals) if v is not None] for vals in col_values]
 
     scene_id, confidence, evidence, extra = _score_scenes(
-        headers, col_stats, col_nums, intent_hint, format_detected
+        headers, col_stats, col_nums, intent_hint, format_detected, table_rows=table_rows
     )
     scenes = load_physics_scenes()
     scene_spec = scenes.get(scene_id) or scenes["general_scientific"]
@@ -434,6 +534,41 @@ def analyze_physics_intent(
         if nz and min(nz) > 0.6:
             axis_suggestions["x_min_trim_dead_zone"] = round(max(0.0, min(nz) - 0.3), 2)
 
+    if str(LOCAL_ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(LOCAL_ROOT / "scripts"))
+    import semantic_catalog  # type: ignore
+
+    if scene_id in ("band_pdos", "phonon_dispersion_phdos"):
+        bd_info = semantic_catalog.detect_band_discontinuities_and_spin(headers, col_nums)
+        if bd_info.get("break_before_rows"):
+            axis_suggestions["break_before_rows"] = bd_info["break_before_rows"]
+        if bd_info.get("spin_polarized"):
+            axis_suggestions["spin_polarized"] = True
+            axis_suggestions["spin_up_cols"] = bd_info.get("spin_up_cols", [])
+            axis_suggestions["spin_down_cols"] = bd_info.get("spin_down_cols", [])
+    elif scene_id == "f4p_categorical_benchmark":
+        flat_vals = [v for nums in col_nums[1:] for v in nums]
+        if len(flat_vals) >= 4 and min(flat_vals) > 0:
+            vmin_b, vmax_b = min(flat_vals), max(flat_vals)
+            if vmin_b > 0.55 * vmax_b and (vmax_b - vmin_b) > 1e-6:
+                span_b = vmax_b - vmin_b
+                axis_suggestions["focused_y_limits"] = [round(max(0.0, vmin_b - 0.35 * span_b), 3), round(vmax_b + 0.18 * span_b, 3)]
+
+    catalog_matches = semantic_catalog.match_semantic_catalog(
+        intent_hint,
+        headers=headers,
+        col_stats=col_stats,
+        col_nums=col_nums,
+        rows=table_rows,
+        top_k=5,
+    )
+    rec_mode = str(scene_spec.get("recommended_mode") or (catalog_matches[0]["mode"] if catalog_matches else "chart_grammar"))
+    if scene_id == "catalysis_free_energy_or_volcano" and catalog_matches and catalog_matches[0]["mode"] == "volcano_plot":
+        rec_mode = "volcano_plot"
+    elif scene_id == "general_scientific" and catalog_matches and catalog_matches[0]["confidence"] >= 0.72:
+        rec_mode = catalog_matches[0]["mode"]
+    f4p_arch = next((m["figures4papers_archetype"] for m in catalog_matches if m.get("figures4papers_archetype")), None)
+
     hero_desc = ", ".join(hero_cols) if hero_cols else (headers[1] if len(headers) > 1 else "主观测量")
     if truth_cols:
         hero_desc += f"（基准真值锚点：{', '.join(truth_cols)}）"
@@ -464,12 +599,16 @@ def analyze_physics_intent(
         "scene_label_zh": scene_spec.get("label_zh"),
         "confidence": confidence,
         "evidence": evidence,
+        "recommended_mode": rec_mode,
+        "figures4papers_archetype": f4p_arch,
         "recommended_templates": list(scene_spec.get("recommended_templates") or []),
         "recommended_theme": scene_spec.get("recommended_theme"),
         "recommended_layout": scene_spec.get("recommended_layout", "1x1"),
         "guardrail_codes": list(scene_spec.get("guardrail_codes") or []),
         "column_roles": col_roles,
         "axis_and_range_suggestions": axis_suggestions,
+        "axis_suggestions": axis_suggestions,
+        "semantic_catalog_matches": catalog_matches,
         "physical_intent_brief": brief,
         "physical_intent_brief_lines": brief_lines,
         "anti_mechanical_warnings": anti_warnings,
@@ -482,7 +621,7 @@ def main() -> int:
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Infer physical plotting scene, column roles, and 4-line Physical Intent Brief.")
-    parser.add_argument("input", type=Path, help="Input scientific data file (CSV/Excel/VASP/LAMMPS)")
+    parser.add_argument("input", nargs="?", default=None, type=Path, help="Optional input scientific data file (CSV/Excel/VASP/LAMMPS)")
     parser.add_argument("--intent", default="", help="Optional natural-language plotting intent hint")
     parser.add_argument("--journal", default="nature", help="Target journal style hint")
     parser.add_argument("--sheet", default=None, help="Optional Excel sheet name")

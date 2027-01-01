@@ -7,11 +7,18 @@ description: 本机首选 OriginPro 2025b/2026 科研绘图、顶刊多图拼版
 
 > **统一入口（`<LOCAL>`）**：`$local = Join-Path $env:USERPROFILE '.claude\skills\origin-sci-local\scripts\invoke_local.ps1'`，一律通过 `pwsh -NoProfile -File $local <subcommand> ...` 调用（自动绑定 `hfo2-plot` Python 环境与 UTF-8 管道，**所有子命令 `stdout` 均输出单一合法 JSON**，进度日志仅输出至 `stderr`）。
 
-## 1. 技能路由与职责边界
+## 1. 全量自动语义匹配与 Magpie 双技能并行路由（v1.10.0）
 
-- **优先使用本技能（`origin-sci-local`）**：用户给出原始数据（CSV/Excel/VASP `neb.dat`/LAMMPS `log.lammps`/`rdf.dat`/能带与 PDOS 数据）或文献参考图，制作新科研图、全论文跨图锁色（`--color-lock`）、非对称共 Y 轴 Band+PDOS 联立图（`--layout band_dos`）、叙事高亮带/标注框、89/180/183 mm 多面板大图（`plot-and-compose`）、可双击编辑 Origin OLE 汇报片（`plot-and-embed`）、或 3D 晶体结构+Origin 混合主图（`build-hybrid`）。**免用户手写 JSON**，由主模型探查数据、制定物理意图并生成校验配置。
-- **转交上游 `origin-sci-pipeline`**：仅当用户提供现成 `.opju` 要求原地局部 D1–D6 微调、提取外部 `.otpu/.oth` 样式、或执行 XPS/Raman 专用分峰工作流时调用。
-- **转交 `/academic-ppt` 或 `cell-ppt-local`**：需要含封面、目录与完整故事线的整套答辩 PPT 时，先用本技能产 `.opju`/高清图素材，再交由 PPT 策划技能编排。
+- **核心原则（免提示词点名图型）**：**严禁等用户在提示词里点名“用哑铃图/森林图/雷达图/加 K|U 断点”才去匹配！** 拿到数据或一句话研究诉求后，主模型必须先调 `inspect-intent [<数据文件>] --intent "<研究诉求>"`（或 MCP `origin_inspect`），在 **上游全部 52 种原生模式 + `ChenLiu-1996/figures4papers` 9 大顶刊/顶会图表原型 + 本地 27 套领域模板** 中自动完成语义匹配与参数编译（详见 `references/figures4papers_and_52modes_routing.md`）：
+  - 离散类别 + 前后/基准与模型两态差值（如误差抵消） → 自动编译原生 `dumbbell_slope_plot`；
+  - 无序子样本/消融变体 + 点估计与 95% CI/SE（如异质性回归、DID 事件研究） → 自动编译原生 `forest_ablation_plot`（严禁把无序类别连成折线）；
+  - 多方法定量对比 / 100% 构成占比 / 多维能力画像 / 相关性矩阵 / 四维算力帕累托 → 自动匹配 `figures4papers_nmi` 主题（Open-L 去顶右轴、锚点深蓝 `#0F4D92` + 对比红 `#B64342`、动态聚焦量程）及原生 `bar_grouped_gradient` / `bar_stacked_100pct` / `polar_radar_plot` / `matrix_heatmap` / `bubble_4d_scatter`；
+  - 能带 k 路径跳变（如 `K|U`）或 `up/down` 自旋极化列 → 自动提取 `k_path.break_before_rows` 无连桥真断点与 `Spin ↑/↓` 实虚线分组（原生 `band_structure`）；
+  - 其余跨学科专有场景（`parity_residual_plot`、`free_energy_diagram`、`volcano_plot`、`ternary_diagram`、`stat_violin_raincloud`、`marginal_joint_lshape`、`ridge_joyplot`、`broken_axis_plot`、`bode_dual_panel`、`kaplan_meier_plot`、`roc_pr_curve` 等）均由 `semantic_catalog_matches` 直接给出精确字段契约并交由 `run` / `run-parallel` 原生渲染。
+- **Magpie 双技能并行无冲突协同（`origin-sci-local` + `origin-sci-pipeline`）**：
+  - `origin-sci-pipeline` 由 Magpie 原生同步官方更新；`origin-sci-local` 只读复用其全部 52 种底层渲染能力，并叠加 VASP/LAMMPS 直读、跨图锁色（`--color-lock`）、Origin 2025b `LayoutPage` 冷重开保护、PPT `fixed=0` 字号比例校准及 `#00FFFF` Demo 水印检测。
+  - 涉及现成 `.opju` 原地 D1–D6 局部编辑（`plan-edit`/`apply-edit`）、外部 `.otpu/.oth` 样式提取（`extract-style`）、XPS/Raman 分峰或整篇论文一致性审计（`audit-paper`）时，直接并行调用上游 `origin-sci-pipeline` CLI。
+- **转交 `/academic-ppt` 或 `cell-ppt-local`**：需要整套汇报 PPT 时，先用本技能产无水印 `.opju`/高清图素材，再交由 PPT 技能编排。
 
 ## 2. 主模型物理意图指挥与品味提取协议（绘图前必过）
 

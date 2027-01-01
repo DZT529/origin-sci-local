@@ -182,7 +182,8 @@
         "nature_hero_accent",
         "crameri_batlow",
         "aps_prl_serif",
-        "ieee_bw_safe"
+        "ieee_bw_safe",
+        "figures4papers_nmi"
       ],
       "default": "dft_mlip_nature"
     },
