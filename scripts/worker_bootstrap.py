@@ -479,10 +479,10 @@ def _install_multi_instance_patch() -> None:
         _last_saved_ref: dict[str, Optional[Path]] = {"path": None}
         orig_open = getattr(op, "open", None)
         if callable(orig_open):
-            def _tracked_open(file: Any, readonly: bool = False, asksave: bool = False, *o_args: Any, **o_kwargs: Any) -> Any:
+            def _tracked_open(file: Any, readonly: bool = False, asksave: bool = False, **o_kwargs: Any) -> Any:
                 opju_polish.reset_session_state()
                 try:
-                    return orig_open(file, readonly=readonly, asksave=asksave, *o_args, **o_kwargs)
+                    return orig_open(file, readonly=readonly, asksave=asksave, **o_kwargs)
                 except SystemError:
                     if not asksave and hasattr(getattr(op, "po", None), "Load"):
                         return bool(op.po.Load(str(file), bool(readonly)))
